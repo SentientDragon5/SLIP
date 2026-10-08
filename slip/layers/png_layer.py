@@ -1,5 +1,5 @@
 """
-SLIP PNG Layer: Raster image layer with file metadata and menu registration info.
+SLIP PNG Layer: Raster image layer with file metadata and modular loader.
 """
 
 import os
@@ -11,8 +11,10 @@ from slip.layers.base_layer import BaseLayer
 class PNGLayer(BaseLayer):
     """Layer representing an imported PNG raster image."""
 
-    # Menu Registration Metadata
+    # Modular Layer Registration Metadata
     LAYER_TYPE = "PNG Image"
+    FILE_EXTENSIONS = (".png",)
+    CLI_FLAG = "--import_png"
     MENU_PARENT = ("&File", "&Import")
     MENU_LABEL = "&PNG"
     MENU_SHORTCUT = None
@@ -21,12 +23,14 @@ class PNGLayer(BaseLayer):
         layer_name = name or (os.path.basename(file_path) if file_path else "PNG Layer")
         super().__init__(name=layer_name)
         self.file_path = file_path
+
         if image is not None:
             self.image = image
-        elif file_path:
+        elif file_path and os.path.isfile(file_path):
             self.image = QImage(file_path)
         else:
             self.image = QImage()
+
         self.pixmap = QPixmap.fromImage(self.image)
         self.width = self.image.width()
         self.height = self.image.height()
@@ -36,15 +40,22 @@ class PNGLayer(BaseLayer):
         return not self.image.isNull()
 
     @classmethod
+    def from_file(cls, file_path: str):
+        """Modular constructor from a PNG file path."""
+        if os.path.isfile(file_path):
+            layer = cls(file_path=file_path)
+            if layer.is_valid:
+                return layer
+        return None
+
+    @classmethod
     def create_layer(cls, parent_widget=None):
-        """Prompt user with file dialog to create a new PNGLayer."""
+        """Interactive file dialog creation."""
         path, _ = QFileDialog.getOpenFileName(
             parent_widget, "Import PNG", "", "PNG Images (*.png);;All Files (*.*)"
         )
         if path:
-            layer = cls(path)
-            if layer.is_valid:
-                return layer
+            return cls.from_file(path)
         return None
 
     def __repr__(self) -> str:

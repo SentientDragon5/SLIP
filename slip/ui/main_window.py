@@ -115,12 +115,19 @@ class SlipMainWindow(QMainWindow):
                 current = current.addMenu(item)
         return current
 
-    def _import_layer_type(self, layer_cls):
-        """Invoke layer creation dialog and add to viewer & canvas."""
-        layer = layer_cls.create_layer(self)
-        if layer:
+    def add_layer(self, layer):
+        """Add any valid BaseLayer instance to canvas and viewer."""
+        if layer and getattr(layer, "is_valid", True):
             self.canvas.add_layer(layer)
             self.layer_viewer.add_layer(layer)
+            return layer
+        return None
+
+    def _import_layer_type(self, layer_cls):
+        """Invoke interactive creation dialog for a layer class and add to window."""
+        layer = layer_cls.create_layer(self)
+        if layer:
+            self.add_layer(layer)
 
     def _init_docks(self):
         # 1. Left Panel

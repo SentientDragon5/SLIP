@@ -8,7 +8,7 @@ import inspect
 from slip.layers.base_layer import BaseLayer
 
 
-def discover_layer_types():
+def discover_layer_types() -> list[type[BaseLayer]]:
     """Scan the layers directory and discover all BaseLayer subclasses with menu metadata."""
     layer_classes = []
     layers_dir = os.path.dirname(__file__)
@@ -21,9 +21,22 @@ def discover_layer_types():
                 for attr_name in dir(mod):
                     attr = getattr(mod, attr_name)
                     if inspect.isclass(attr) and issubclass(attr, BaseLayer) and attr is not BaseLayer:
-                        if hasattr(attr, "MENU_PARENT") and hasattr(attr, "create_layer"):
+                        if attr not in layer_classes:
                             layer_classes.append(attr)
             except Exception as e:
-                print(f"Error loading layer module {mod_name}: {e}")
+                print(f"[SLIP] Error loading layer module {mod_name}: {e}")
 
     return layer_classes
+
+
+def get_layer_class_for_file(file_path: str, layer_classes: list[type[BaseLayer]] = None) -> type[BaseLayer] | None:
+    """Find the matching layer class for a given file path based on supported file extensions."""
+    if layer_classes is None:
+        layer_classes = discover_layer_types()
+
+    ext = os.path.splitext(file_path)[1].lower()
+    for cls in layer_classes:
+        supported = [e.lower() for e in getattr(cls, "FILE_EXTENSIONS", ())]
+        if ext in supported:
+            return cls
+    return None
