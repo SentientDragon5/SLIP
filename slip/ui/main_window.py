@@ -1,18 +1,19 @@
 """
-SLIP Main Window: Base Dockable Windows GUI.
+SLIP Main Window: Base Dockable Windows GUI with Canvas.
 """
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu,
-    QApplication, QTabWidget
+    QApplication, QTabWidget, QFileDialog
 )
 from slip.ui.theme import COLOR_HIGHLIGHT
+from slip.ui.canvas import CanvasView
 
 
 class SlipMainWindow(QMainWindow):
-    """Main application window with dockable panes."""
+    """Main application window with dockable panes and central canvas."""
 
     def __init__(self):
         super().__init__()
@@ -26,10 +27,9 @@ class SlipMainWindow(QMainWindow):
         )
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
 
-        # Central Workspace
-        central = QLabel("Central Workspace", self, alignment=Qt.AlignCenter)
-        central.setObjectName("CentralWorkspace")
-        self.setCentralWidget(central)
+        # Central Canvas Workspace
+        self.canvas = CanvasView(self)
+        self.setCentralWidget(self.canvas)
 
         # File Menu
         file_menu = self.menuBar().addMenu("&File")
@@ -56,7 +56,8 @@ class SlipMainWindow(QMainWindow):
         file_menu.addSeparator()
 
         import_menu = file_menu.addMenu("&Import")
-        import_menu.addAction("&PNG")
+        import_png_act = import_menu.addAction("&PNG")
+        import_png_act.triggered.connect(self._import_png)
 
         export_menu = file_menu.addMenu("&Export")
         export_menu.addAction("&PNG")
@@ -91,6 +92,14 @@ class SlipMainWindow(QMainWindow):
         self._default_state = self.saveState()
         win_menu.addSeparator()
         win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
+
+    def _import_png(self):
+        """Open a file dialog and load a PNG onto the canvas."""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Import PNG", "", "PNG Images (*.png);;All Files (*.*)"
+        )
+        if file_path:
+            self.canvas.load_image(file_path)
 
     def _show_close_menu(self, dock):
         menu = QMenu(self)
