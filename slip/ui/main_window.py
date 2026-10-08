@@ -1,5 +1,5 @@
 """
-SLIP Main Window: Base Dockable Windows GUI with Canvas.
+SLIP Main Window: Base Dockable Workspace with Canvas.
 """
 
 from PySide6.QtCore import Qt
@@ -31,45 +31,48 @@ class SlipMainWindow(QMainWindow):
         self.canvas = CanvasView(self)
         self.setCentralWidget(self.canvas)
 
+        # Build Menus
+        self._init_menus()
+
+        # Build Docks
+        self._init_docks()
+
+        self._default_state = self.saveState()
+
+    def _init_menus(self):
+        mb = self.menuBar()
+
         # File Menu
-        file_menu = self.menuBar().addMenu("&File")
-
-        new_act = file_menu.addAction("&New")
-        new_act.setShortcut("Ctrl+N")
-
-        open_act = file_menu.addAction("&Open...")
-        open_act.setShortcut("Ctrl+O")
-
-        recent_act = file_menu.addAction("Open &Recent")
-        recent_act.setShortcut("Ctrl+Shift+O")
+        file_menu = mb.addMenu("&File")
+        for text, shortcut in [("&New", "Ctrl+N"), ("&Open...", "Ctrl+O"), ("Open &Recent", "Ctrl+Shift+O")]:
+            act = file_menu.addAction(text)
+            if shortcut:
+                act.setShortcut(shortcut)
 
         file_menu.addSeparator()
-
-        save_act = file_menu.addAction("&Save")
-        save_act.setShortcut("Ctrl+S")
-
-        save_as_act = file_menu.addAction("Save &As...")
-        save_as_act.setShortcut("Ctrl+Shift+S")
-
-        file_menu.addAction("Save &Copy...")
+        for text, shortcut in [("&Save", "Ctrl+S"), ("Save &As...", "Ctrl+Shift+S"), ("Save &Copy...", None)]:
+            act = file_menu.addAction(text)
+            if shortcut:
+                act.setShortcut(shortcut)
 
         file_menu.addSeparator()
-
         import_menu = file_menu.addMenu("&Import")
-        import_png_act = import_menu.addAction("&PNG")
-        import_png_act.triggered.connect(self._import_png)
+        import_menu.addAction("&PNG", self._import_png)
 
         export_menu = file_menu.addMenu("&Export")
         export_menu.addAction("&PNG")
 
         file_menu.addSeparator()
+        file_menu.addAction("&Quit", self.close, "Ctrl+Q")
 
-        quit_act = file_menu.addAction("&Quit")
-        quit_act.setShortcut("Ctrl+Q")
-        quit_act.triggered.connect(self.close)
+        # View Menu
+        view_menu = mb.addMenu("&View")
+        view_menu.addAction("&Recenter", self.canvas.recenter, ".")
 
-        # Window Menu & Base Docks
-        win_menu = self.menuBar().addMenu("&Window")
+        # Window Menu placeholder (populated in _init_docks)
+        self.win_menu = mb.addMenu("&Window")
+
+    def _init_docks(self):
         docks = [
             ("Left Panel", Qt.LeftDockWidgetArea),
             ("Right Top Panel", Qt.RightDockWidgetArea),
@@ -81,33 +84,25 @@ class SlipMainWindow(QMainWindow):
             dock = QDockWidget(title, self)
             dock.setObjectName(f"Dock_{title.replace(' ', '')}")
             dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+            
             lbl = QLabel(f"<b>{title}</b>", alignment=Qt.AlignTop)
             lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 12px; padding: 12px;")
-            lbl.setContextMenuPolicy(Qt.CustomContextMenu)
-            lbl.customContextMenuRequested.connect(lambda p, d=dock: self._show_close_menu(d))
             dock.setWidget(lbl)
+            
             self.addDockWidget(area, dock)
-            win_menu.addAction(dock.toggleViewAction())
+            self.win_menu.addAction(dock.toggleViewAction())
 
-        self._default_state = self.saveState()
-        win_menu.addSeparator()
-        win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
+        self.win_menu.addSeparator()
+        self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
 
     def _import_png(self):
         """Open a file dialog and load a PNG onto the canvas."""
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "Import PNG", "", "PNG Images (*.png);;All Files (*.*)"
-        )
-        if file_path:
-            self.canvas.load_image(file_path)
-
-    def _show_close_menu(self, dock):
-        menu = QMenu(self)
-        menu.addAction("Close Tab", dock.close)
-        menu.exec(QCursor.pos())
+        path, _ = QFileDialog.getOpenFileName(self, "Import PNG", "", "PNG Images (*.png);;All Files (*.*)")
+        if path:
+            self.canvas.load_image(path)
 
     def createPopupMenu(self):
-        """Right-click on dock titles or tab bars shows only 'Close Tab'."""
+        """Right-click on any dock pane, title, or tab bar shows only 'Close Tab'."""
         w = QApplication.widgetAt(QCursor.pos())
         dock = None
         while w:

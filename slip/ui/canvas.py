@@ -13,7 +13,6 @@ class CanvasView(QGraphicsView):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
-        # Unbounded scene area prevents scrollbar boundary jumping
         self.scene().setSceneRect(-50000, -50000, 100000, 100000)
         self.setTransformationAnchor(QGraphicsView.AnchorViewCenter)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
@@ -24,6 +23,7 @@ class CanvasView(QGraphicsView):
 
         self._is_panning = False
         self._pan_start = QPointF()
+        self._doc_rect = None
 
     def _create_checker_brush(self, tile_size: int = 8) -> QBrush:
         """Create Aseprite-style checkerboard sized proportionally to image scale."""
@@ -45,7 +45,7 @@ class CanvasView(QGraphicsView):
 
         self.scene().clear()
         w, h = img.width(), img.height()
-        doc_rect = QRectF(-w / 2.0, -h / 2.0, w, h)
+        self._doc_rect = QRectF(-w / 2.0, -h / 2.0, w, h)
 
         # Proportional checkerboard
         min_dim = min(w, h)
@@ -53,17 +53,21 @@ class CanvasView(QGraphicsView):
         checker_brush = self._create_checker_brush(tile_size)
 
         # Document background checkerboard with frame border
-        self.scene().addRect(doc_rect, QPen(QColor("#363A48"), 1), checker_brush)
+        self.scene().addRect(self._doc_rect, QPen(QColor("#363A48"), 1), checker_brush)
 
         # Image layer centered at (0, 0)
         pixmap_item = self.scene().addPixmap(QPixmap.fromImage(img))
         pixmap_item.setPos(-w / 2.0, -h / 2.0)
         pixmap_item.setTransformationMode(Qt.FastTransformation)
 
-        # Frame viewport centered on document
+        self.recenter()
+
+    def recenter(self):
+        """Reset rotation, zoom, and frame document in the viewport center."""
         self.resetTransform()
         self.centerOn(0, 0)
-        self.fitInView(doc_rect.adjusted(-40, -40, 40, 40), Qt.KeepAspectRatio)
+        if self._doc_rect:
+            self.fitInView(self._doc_rect.adjusted(-40, -40, 40, 40), Qt.KeepAspectRatio)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MiddleButton:
