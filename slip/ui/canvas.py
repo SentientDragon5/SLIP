@@ -1,14 +1,17 @@
 """
-SLIP Canvas: Interactive Viewport with Pan, Center-Zoom, Rotation, and Scaled Checkerboard.
+SLIP Canvas: Multi-Layer Viewport with Transform Support and Document Checkerboard.
 """
 
-from PySide6.QtCore import Qt, QRectF, QPointF
-from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
-from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
+from PySide6.QtCore import Qt, QRectF, QPointF, Signal
+from PySide6.QtGui import QPainter, QColor, QPixmap, QBrush, QPen, QTransform
+from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem
+from slip.layers.base_layer import BaseLayer
 
 
 class CanvasView(QGraphicsView):
-    """Central canvas viewport for image processing."""
+    """Central multi-layer canvas viewport for image processing."""
+    canvasSizeChanged = Signal(int, int)
+    canvasBgChanged = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -21,12 +24,19 @@ class CanvasView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
+        self.layers = []
+        self._layer_items = {}
+        self._bg_rect_item = None
+        self._doc_rect = None
+        self.canvas_width = 0
+        self.canvas_height = 0
+        self.bg_color = None  # None = transparent
+
         self._is_panning = False
         self._pan_start = QPointF()
-        self._doc_rect = None
 
     def _create_checker_brush(self, tile_size: int = 8) -> QBrush:
-        """Create Aseprite-style checkerboard sized proportionally to image scale."""
+        """Create Aseprite-style checkerboard sized proportionally."""
         tile = QPixmap(tile_size * 2, tile_size * 2)
         p = QPainter(tile)
         c1, c2 = QColor("#2A2D36"), QColor("#1E2028")
@@ -37,30 +47,80 @@ class CanvasView(QGraphicsView):
         p.end()
         return QBrush(tile)
 
-    def load_image(self, file_path: str):
-        """Load image centered at (0, 0) with crisp pixel scaling and proportional checkerboard."""
-        img = QImage(file_path)
-        if img.isNull():
+    def _get_bg_brush(self) -> QBrush:
+        """Get the current background brush (checkerboard or solid color)."""
+        if self.bg_color is not None:
+            return QBrush(self.bg_color)
+        min_dim = min(self.canvas_width, self.canvas_height) if (self.canvas_width and self.canvas_height) else 32
+        tile_size = 4 if min_dim <= 32 else (8 if min_dim <= 256 else 16)
+        return self._create_checker_brush(tile_size)
+
+    def set_canvas_size(self, width: int, height: int, recenter: bool = False):
+        """Set the canvas document dimensions."""
+        if width <= 0 or height <= 0:
+            return
+        self.canvas_width = width
+        self.canvas_height = height
+        self._doc_rect = QRectF(-width / 2.0, -height / 2.0, width, height)
+
+        if self._bg_rect_item is None:
+            self._bg_rect_item = self.scene().addRect(
+                self._doc_rect,
+                QPen(QColor("#363A48"), 1),
+                self._get_bg_brush()
+            )
+            self._bg_rect_item.setZValue(-1000)
+        else:
+            self._bg_rect_item.setRect(self._doc_rect)
+            self._bg_rect_item.setBrush(self._get_bg_brush())
+
+        self.canvasSizeChanged.emit(width, height)
+        if recenter:
+            self.recenter()
+
+    def set_canvas_bg(self, color: QColor | None):
+        """Set the canvas background color (None for transparent checkerboard)."""
+        self.bg_color = color
+        if self._bg_rect_item is not None:
+            self._bg_rect_item.setBrush(self._get_bg_brush())
+        self.canvasBgChanged.emit(color)
+
+    def add_layer(self, layer: BaseLayer):
+        """Add a layer to the canvas stack and render it."""
+        if not getattr(layer, "is_valid", True):
             return
 
-        self.scene().clear()
-        w, h = img.width(), img.height()
-        self._doc_rect = QRectF(-w / 2.0, -h / 2.0, w, h)
+        is_first_layer = len(self.layers) == 0
+        self.layers.append(layer)
 
-        # Proportional checkerboard
-        min_dim = min(w, h)
-        tile_size = 4 if min_dim <= 32 else (8 if min_dim <= 256 else 16)
-        checker_brush = self._create_checker_brush(tile_size)
+        # The first layer that is added determines the canvas size
+        if is_first_layer:
+            self.set_canvas_size(layer.width, layer.height, recenter=True)
 
-        # Document background checkerboard with frame border
-        self.scene().addRect(self._doc_rect, QPen(QColor("#363A48"), 1), checker_brush)
+        # Create graphics item for raster layers
+        if hasattr(layer, "pixmap") and not layer.pixmap.isNull():
+            item = self.scene().addPixmap(layer.pixmap)
+            item.setTransformationMode(Qt.FastTransformation)
+            item.setTransformOriginPoint(layer.width / 2.0, layer.height / 2.0)
+            item.setZValue(len(self.layers))
+            self._layer_items[layer] = item
+            self.update_layer(layer)
 
-        # Image layer centered at (0, 0)
-        pixmap_item = self.scene().addPixmap(QPixmap.fromImage(img))
-        pixmap_item.setPos(-w / 2.0, -h / 2.0)
-        pixmap_item.setTransformationMode(Qt.FastTransformation)
+        if is_first_layer:
+            self.recenter()
 
-        self.recenter()
+    def update_layer(self, layer: BaseLayer):
+        """Update graphics item transform, opacity, and visibility from layer model."""
+        item = self._layer_items.get(layer)
+        if not item:
+            return
+
+        w, h = layer.width, layer.height
+        item.setPos(layer.x - w / 2.0, layer.y - h / 2.0)
+        item.setRotation(layer.rotation)
+        item.setTransform(QTransform().scale(layer.scale_x, layer.scale_y))
+        item.setOpacity(layer.opacity)
+        item.setVisible(layer.visible)
 
     def recenter(self):
         """Reset rotation, zoom, and frame document in the viewport center."""
