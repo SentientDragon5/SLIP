@@ -21,12 +21,20 @@ def build_cli_parser(layer_classes):
             flag = f"--import_{ext}"
 
         if flag:
-            parser.add_argument(
-                flag,
-                action="append",
-                default=[],
-                help=f"Path to a {cls.LAYER_TYPE} file to import as a layer."
-            )
+            if getattr(cls, "FILE_EXTENSIONS", ()):
+                parser.add_argument(
+                    flag,
+                    action="append",
+                    default=[],
+                    help=f"Path to a {cls.LAYER_TYPE} file to import as a layer."
+                )
+            else:
+                parser.add_argument(
+                    flag,
+                    action="count",
+                    default=0,
+                    help=f"Add a new {cls.LAYER_TYPE} adjustment layer."
+                )
 
     parser.add_argument(
         "files",
@@ -58,16 +66,23 @@ def main(argv=None):
 
     # 4. Sequentially import layers from CLI flags
     for cls in layer_classes:
-        flag = getattr(cls, "CLI_FLAG", None) or (f"--import_{cls.FILE_EXTENSIONS[0].lstrip('.')}" if cls.FILE_EXTENSIONS else None)
+        flag = getattr(cls, "CLI_FLAG", None) or (f"--import_{cls.FILE_EXTENSIONS[0].lstrip('.')}" if getattr(cls, "FILE_EXTENSIONS", ()) else None)
         if flag:
             dest = flag.lstrip("-").replace("-", "_")
-            paths = getattr(args, dest, [])
-            for path in paths:
-                layer = cls.from_file(path)
-                if layer:
-                    window.add_layer(layer)
-                else:
-                    print(f"[SLIP] Warning: Failed to import {cls.LAYER_TYPE} from {path}")
+            if getattr(cls, "FILE_EXTENSIONS", ()):
+                paths = getattr(args, dest, [])
+                for path in paths:
+                    layer = cls.from_file(path)
+                    if layer:
+                        window.add_layer(layer)
+                    else:
+                        print(f"[SLIP] Warning: Failed to import {cls.LAYER_TYPE} from {path}")
+            else:
+                count = getattr(args, dest, 0)
+                for _ in range(count):
+                    layer = cls.create_layer()
+                    if layer:
+                        window.add_layer(layer)
 
     # 5. Sequentially import positional files by matching extensions
     for path in args.files:

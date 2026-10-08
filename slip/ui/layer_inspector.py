@@ -1,5 +1,5 @@
 """
-SLIP Layer Inspector: Godot-style Inspector with Vector2 Aspect-Lock, Revert/Reset buttons, and Transforms.
+SLIP Layer Inspector: Godot-style Inspector with Vector2 Aspect-Lock, Revert/Reset buttons, and Dynamic Layer Property Panels.
 """
 
 from PySide6.QtCore import Qt, Signal
@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
     QLineEdit, QSlider, QComboBox, QCheckBox, QPushButton
 )
 from slip.layers.base_layer import BaseLayer
+from slip.layers.transform_layer import TransformLayer
+from slip.layers.exposure_layer import ExposureLayer
 from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
 
 
@@ -140,7 +142,7 @@ class LayerInspector(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        # Header Pill
+        # 1. Header Pill
         header = QWidget()
         header.setStyleSheet("background-color: #22242B; border: 1px solid #2B2E37; border-radius: 4px;")
         h_layout = QHBoxLayout(header)
@@ -153,13 +155,18 @@ class LayerInspector(QWidget):
         h_layout.addWidget(self.name_edit, 1)
         layout.addWidget(header)
 
-        # Transform Section
-        layout.addWidget(self._section_header("Transform"))
+        # 2. Transform Section (for TransformLayer)
+        self.trans_group = QWidget()
+        t_layout = QVBoxLayout(self.trans_group)
+        t_layout.setContentsMargins(0, 0, 0, 0)
+        t_layout.setSpacing(8)
+        t_layout.addWidget(self._section_header("Transform"))
+
         self.pos_reset = ResetBtn("Reset Position")
         self.pos_edit = Vector2Edit(suffix=" px", single_step=1.0)
         self.pos_edit.valueChanged.connect(self._on_pos_changed)
         self.pos_reset.clicked.connect(lambda: (self.pos_edit.set_values(0, 0), self._on_pos_changed(0, 0)))
-        layout.addWidget(self._property_row("Position", self.pos_reset, self.pos_edit))
+        t_layout.addWidget(self._property_row("Position", self.pos_reset, self.pos_edit))
 
         self.rot_reset = ResetBtn("Reset Rotation")
         self.rot_spin = DraggableDoubleSpinBox()
@@ -167,19 +174,55 @@ class LayerInspector(QWidget):
         self.rot_spin.setSuffix("°")
         self.rot_spin.valueChanged.connect(self._on_rot_changed)
         self.rot_reset.clicked.connect(lambda: (self.rot_spin.setValue(0), self._on_rot_changed(0)))
-        layout.addWidget(self._property_row("Rotation", self.rot_reset, self.rot_spin))
+        t_layout.addWidget(self._property_row("Rotation", self.rot_reset, self.rot_spin))
 
         self.scale_reset = ResetBtn("Reset Scale")
         self.scale_edit = Vector2Edit(single_step=0.1, has_link=True, min_val=0.01, max_val=1000.0)
         self.scale_edit.valueChanged.connect(self._on_scale_changed)
         self.scale_reset.clicked.connect(lambda: (self.scale_edit.set_values(1, 1), self._on_scale_changed(1, 1)))
-        layout.addWidget(self._property_row("Scale", self.scale_reset, self.scale_edit))
+        t_layout.addWidget(self._property_row("Scale", self.scale_reset, self.scale_edit))
 
         self.size_lbl = QLabel("-")
         self.size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
-        layout.addWidget(self._property_row("Size", None, self.size_lbl))
+        t_layout.addWidget(self._property_row("Size", None, self.size_lbl))
+        layout.addWidget(self.trans_group)
 
-        # Appearance Section
+        # 3. Exposure Section (for ExposureLayer)
+        self.exp_group = QWidget()
+        e_layout = QVBoxLayout(self.exp_group)
+        e_layout.setContentsMargins(0, 0, 0, 0)
+        e_layout.setSpacing(8)
+        e_layout.addWidget(self._section_header("Exposure Adjustment"))
+
+        self.exp_reset = ResetBtn("Reset Exposure (0.0 EV)")
+        self.exp_spin = DraggableDoubleSpinBox()
+        self.exp_spin.setRange(-10.0, 10.0)
+        self.exp_spin.setSingleStep(0.1)
+        self.exp_spin.setSuffix(" EV")
+        self.exp_spin.valueChanged.connect(self._on_exposure_changed)
+        self.exp_reset.clicked.connect(lambda: (self.exp_spin.setValue(0.0), self._on_exposure_changed(0.0)))
+        e_layout.addWidget(self._property_row("Exposure", self.exp_reset, self.exp_spin))
+
+        self.off_reset = ResetBtn("Reset Offset (0.0)")
+        self.off_spin = DraggableDoubleSpinBox()
+        self.off_spin.setRange(-1.0, 1.0)
+        self.off_spin.setSingleStep(0.01)
+        self.off_spin.setDecimals(3)
+        self.off_spin.valueChanged.connect(self._on_offset_changed)
+        self.off_reset.clicked.connect(lambda: (self.off_spin.setValue(0.0), self._on_offset_changed(0.0)))
+        e_layout.addWidget(self._property_row("Offset", self.off_reset, self.off_spin))
+
+        self.gam_reset = ResetBtn("Reset Gamma (1.0)")
+        self.gam_spin = DraggableDoubleSpinBox()
+        self.gam_spin.setRange(0.01, 10.0)
+        self.gam_spin.setSingleStep(0.05)
+        self.gam_spin.setValue(1.0)
+        self.gam_spin.valueChanged.connect(self._on_gamma_changed)
+        self.gam_reset.clicked.connect(lambda: (self.gam_spin.setValue(1.0), self._on_gamma_changed(1.0)))
+        e_layout.addWidget(self._property_row("Gamma", self.gam_reset, self.gam_spin))
+        layout.addWidget(self.exp_group)
+
+        # 4. Appearance Section (Common to all layers)
         layout.addWidget(self._section_header("Appearance"))
 
         self.op_reset = ResetBtn("Reset Opacity")
@@ -248,17 +291,37 @@ class LayerInspector(QWidget):
 
         self._updating = True
         self.name_edit.setText(layer.name)
-        self.pos_edit.set_values(layer.x, layer.y)
-        self.pos_reset.setVisible(abs(layer.x) > 1e-3 or abs(layer.y) > 1e-3)
 
-        self.rot_spin.setValue(layer.rotation)
-        self.rot_reset.setVisible(abs(layer.rotation) > 1e-3)
+        # 1. Transform Section (only for TransformLayer)
+        if isinstance(layer, TransformLayer):
+            self.trans_group.show()
+            self.pos_edit.set_values(layer.x, layer.y)
+            self.pos_reset.setVisible(abs(layer.x) > 1e-3 or abs(layer.y) > 1e-3)
 
-        self.scale_edit.set_values(layer.scale_x, layer.scale_y)
-        self.scale_reset.setVisible(abs(layer.scale_x - 1) > 1e-3 or abs(layer.scale_y - 1) > 1e-3)
+            self.rot_spin.setValue(layer.rotation)
+            self.rot_reset.setVisible(abs(layer.rotation) > 1e-3)
 
-        self.size_lbl.setText(f"{layer.width} × {layer.height} px")
+            self.scale_edit.set_values(layer.scale_x, layer.scale_y)
+            self.scale_reset.setVisible(abs(layer.scale_x - 1) > 1e-3 or abs(layer.scale_y - 1) > 1e-3)
+            self.size_lbl.setText(f"{layer.width} × {layer.height} px")
+        else:
+            self.trans_group.hide()
 
+        # 2. Exposure Section (only for ExposureLayer)
+        if isinstance(layer, ExposureLayer):
+            self.exp_group.show()
+            self.exp_spin.setValue(layer.exposure)
+            self.exp_reset.setVisible(abs(layer.exposure) > 1e-3)
+
+            self.off_spin.setValue(layer.offset)
+            self.off_reset.setVisible(abs(layer.offset) > 1e-3)
+
+            self.gam_spin.setValue(layer.gamma)
+            self.gam_reset.setVisible(abs(layer.gamma - 1.0) > 1e-3)
+        else:
+            self.exp_group.hide()
+
+        # 3. Appearance Section
         op_pct = int(layer.opacity * 100)
         self.op_slider.setValue(op_pct)
         self.op_lbl.setText(f"{op_pct}%")
@@ -296,6 +359,18 @@ class LayerInspector(QWidget):
         if not self._updating and self._current_layer:
             self._current_layer.scale_x, self._current_layer.scale_y = sx, sy
             self.layerModified.emit(self._current_layer)
+
+    def _on_exposure_changed(self, val: float):
+        self.exp_reset.setVisible(abs(val) > 1e-3)
+        self._sync("exposure", val)
+
+    def _on_offset_changed(self, val: float):
+        self.off_reset.setVisible(abs(val) > 1e-3)
+        self._sync("offset", val)
+
+    def _on_gamma_changed(self, val: float):
+        self.gam_reset.setVisible(abs(val - 1.0) > 1e-3)
+        self._sync("gamma", val)
 
     def _on_op_changed(self, val: int):
         self.op_lbl.setText(f"{val}%")

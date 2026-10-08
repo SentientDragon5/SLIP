@@ -3,7 +3,7 @@ SLIP Canvas: Multi-Layer Viewport with Transform Support and Document Checkerboa
 """
 
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal
-from PySide6.QtGui import QPainter, QColor, QPixmap, QBrush, QPen, QTransform
+from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem
 from slip.layers.base_layer import BaseLayer
 
@@ -25,7 +25,7 @@ class CanvasView(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         self.layers = []
-        self._layer_items = {}
+        self._composite_item = None
         self._bg_rect_item = None
         self._doc_rect = None
         self.canvas_width = 0
@@ -74,6 +74,7 @@ class CanvasView(QGraphicsView):
             self._bg_rect_item.setRect(self._doc_rect)
             self._bg_rect_item.setBrush(self._get_bg_brush())
 
+        self.render_composite()
         self.canvasSizeChanged.emit(width, height)
         if recenter:
             self.recenter()
@@ -93,34 +94,75 @@ class CanvasView(QGraphicsView):
         is_first_layer = len(self.layers) == 0
         self.layers.append(layer)
 
-        # The first layer that is added determines the canvas size
-        if is_first_layer:
-            self.set_canvas_size(layer.width, layer.height, recenter=True)
+        # The first layer with dimensions determines the canvas size
+        if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
+            if self.canvas_width == 0 or self.canvas_height == 0:
+                self.set_canvas_size(layer.width, layer.height, recenter=True)
+            else:
+                self.render_composite()
+        elif self.canvas_width == 0 or self.canvas_height == 0:
+            self.set_canvas_size(512, 512, recenter=True)
+        else:
+            self.render_composite()
 
-        # Create graphics item for raster layers
-        if hasattr(layer, "pixmap") and not layer.pixmap.isNull():
-            item = self.scene().addPixmap(layer.pixmap)
-            item.setTransformationMode(Qt.FastTransformation)
-            item.setTransformOriginPoint(layer.width / 2.0, layer.height / 2.0)
-            item.setZValue(len(self.layers))
-            self._layer_items[layer] = item
-            self.update_layer(layer)
-
-        if is_first_layer:
+        if is_first_layer and self._doc_rect is not None:
             self.recenter()
 
-    def update_layer(self, layer: BaseLayer):
-        """Update graphics item transform, opacity, and visibility from layer model."""
-        item = self._layer_items.get(layer)
-        if not item:
+    def update_layer(self, layer: BaseLayer = None):
+        """Re-composite the document whenever any layer properties change."""
+        self.render_composite()
+
+    def render_composite(self):
+        """Re-composite all visible layers into the central document buffer."""
+        if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
 
-        w, h = layer.width, layer.height
-        item.setPos(layer.x - w / 2.0, layer.y - h / 2.0)
-        item.setRotation(layer.rotation)
-        item.setTransform(QTransform().scale(layer.scale_x, layer.scale_y))
-        item.setOpacity(layer.opacity)
-        item.setVisible(layer.visible)
+        comp = QImage(self.canvas_width, self.canvas_height, QImage.Format_ARGB32_Premultiplied)
+        comp.fill(Qt.transparent)
+
+        blend_modes = {
+            "Normal": QPainter.CompositionMode_SourceOver,
+            "Multiply": QPainter.CompositionMode_Multiply,
+            "Screen": QPainter.CompositionMode_Screen,
+            "Overlay": QPainter.CompositionMode_Overlay,
+            "Darken": QPainter.CompositionMode_Darken,
+            "Lighten": QPainter.CompositionMode_Lighten,
+        }
+
+        for layer in self.layers:
+            if not layer.visible:
+                continue
+
+            # Raster / Transform Layers (e.g., PNGLayer)
+            if hasattr(layer, "image") and not layer.image.isNull():
+                painter = QPainter(comp)
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                painter.setOpacity(layer.opacity)
+                painter.setCompositionMode(blend_modes.get(layer.blend_mode, QPainter.CompositionMode_SourceOver))
+
+                # Center in canvas + translate position
+                painter.translate(
+                    self.canvas_width / 2.0 + getattr(layer, "x", 0.0),
+                    self.canvas_height / 2.0 + getattr(layer, "y", 0.0)
+                )
+                painter.rotate(getattr(layer, "rotation", 0.0))
+                painter.scale(getattr(layer, "scale_x", 1.0), getattr(layer, "scale_y", 1.0))
+                painter.drawImage(-layer.width / 2.0, -layer.height / 2.0, layer.image)
+                painter.end()
+
+            # Adjustment Layers (e.g., ExposureLayer)
+            if hasattr(layer, "apply"):
+                layer.apply(comp)
+
+        pixmap = QPixmap.fromImage(comp)
+        if self._composite_item is None:
+            self._composite_item = self.scene().addPixmap(pixmap)
+            self._composite_item.setTransformationMode(Qt.FastTransformation)
+            self._composite_item.setZValue(0)
+        else:
+            self._composite_item.setPixmap(pixmap)
+
+        self._composite_item.setPos(-self.canvas_width / 2.0, -self.canvas_height / 2.0)
 
     def recenter(self):
         """Reset rotation, zoom, and frame document in the viewport center."""

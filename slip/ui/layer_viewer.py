@@ -39,10 +39,15 @@ class LayerViewer(QWidget):
         self.list_widget.currentRowChanged.connect(self._on_row_changed)
         layout.addWidget(self.list_widget)
 
+    def _get_layer_label(self, layer: BaseLayer) -> str:
+        if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
+            return f"{layer.name} ({layer.width}x{layer.height})"
+        return f"{layer.name} [{layer.LAYER_TYPE}]"
+
     def add_layer(self, layer: BaseLayer):
         """Add a layer to the top of the stack and select it."""
         self.layers.insert(0, layer)
-        item = QListWidgetItem(f"{layer.name} ({layer.width}x{layer.height})")
+        item = QListWidgetItem(self._get_layer_label(layer))
         self.list_widget.insertItem(0, item)
         self.list_widget.setCurrentRow(0)
 
@@ -51,7 +56,7 @@ class LayerViewer(QWidget):
         for i, layer in enumerate(self.layers):
             item = self.list_widget.item(i)
             if item:
-                item.setText(f"{layer.name} ({layer.width}x{layer.height})")
+                item.setText(self._get_layer_label(layer))
 
     def _on_row_changed(self, row: int):
         if 0 <= row < len(self.layers):

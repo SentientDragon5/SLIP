@@ -5,10 +5,10 @@ SLIP PNG Layer: Raster image layer with file metadata and modular loader.
 import os
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QFileDialog
-from slip.layers.base_layer import BaseLayer
+from slip.layers.transform_layer import TransformLayer
 
 
-class PNGLayer(BaseLayer):
+class PNGLayer(TransformLayer):
     """Layer representing an imported PNG raster image."""
 
     # Modular Layer Registration Metadata
