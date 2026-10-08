@@ -25,29 +25,42 @@ QMainWindow {{
 QMenuBar {{
     background-color: {COLOR_BG_DARK};
     border-bottom: 1px solid {COLOR_BORDER};
-    padding: 2px 6px;
+    padding: 2px 4px;
 }}
 
 QMenuBar::item {{
-    padding: 4px 8px;
+    padding: 4px 10px;
     border-radius: 4px;
 }}
 
-QMenuBar::item:selected, QMenu::item:selected {{
+QMenuBar::item:selected {{
     background-color: {COLOR_BG_ELEVATED};
-    color: {COLOR_HIGHLIGHT};
+    color: #FFFFFF;
 }}
 
 QMenu {{
     background-color: {COLOR_BG_PANEL};
     border: 1px solid {COLOR_BORDER};
-    border-radius: 4px;
-    padding: 4px;
+    border-radius: 6px;
+    padding: 4px 0px;
 }}
 
 QMenu::item {{
-    padding: 5px 18px;
-    border-radius: 3px;
+    padding: 5px 32px 5px 12px;
+    margin: 1px 4px;
+    border-radius: 4px;
+    color: {COLOR_TEXT_PRIMARY};
+}}
+
+QMenu::item:selected {{
+    background-color: #323644;
+    color: #FFFFFF;
+}}
+
+QMenu::separator {{
+    height: 1px;
+    background-color: {COLOR_BORDER};
+    margin: 4px 6px;
 }}
 
 /* Central Workspace */
@@ -63,6 +76,15 @@ QDockWidget {{
     background-color: transparent;
     font-size: 11px;
     color: {COLOR_TEXT_SECONDARY};
+}}
+
+QDockWidget::close-button, QDockWidget::float-button {{
+    width: 0px;
+    height: 0px;
+    margin: 0px;
+    padding: 0px;
+    border: none;
+    background: transparent;
 }}
 
 QDockWidget::title {{

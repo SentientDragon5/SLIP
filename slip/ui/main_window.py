@@ -31,7 +31,43 @@ class SlipMainWindow(QMainWindow):
         central.setObjectName("CentralWorkspace")
         self.setCentralWidget(central)
 
-        # Initialize Base Docks
+        # File Menu
+        file_menu = self.menuBar().addMenu("&File")
+
+        new_act = file_menu.addAction("&New")
+        new_act.setShortcut("Ctrl+N")
+
+        open_act = file_menu.addAction("&Open...")
+        open_act.setShortcut("Ctrl+O")
+
+        recent_act = file_menu.addAction("Open &Recent")
+        recent_act.setShortcut("Ctrl+Shift+O")
+
+        file_menu.addSeparator()
+
+        save_act = file_menu.addAction("&Save")
+        save_act.setShortcut("Ctrl+S")
+
+        save_as_act = file_menu.addAction("Save &As...")
+        save_as_act.setShortcut("Ctrl+Shift+S")
+
+        file_menu.addAction("Save &Copy...")
+
+        file_menu.addSeparator()
+
+        import_menu = file_menu.addMenu("&Import")
+        import_menu.addAction("&PNG")
+
+        export_menu = file_menu.addMenu("&Export")
+        export_menu.addAction("&PNG")
+
+        file_menu.addSeparator()
+
+        quit_act = file_menu.addAction("&Quit")
+        quit_act.setShortcut("Ctrl+Q")
+        quit_act.triggered.connect(self.close)
+
+        # Window Menu & Base Docks
         win_menu = self.menuBar().addMenu("&Window")
         docks = [
             ("Left Panel", Qt.LeftDockWidgetArea),
@@ -43,7 +79,7 @@ class SlipMainWindow(QMainWindow):
         for title, area in docks:
             dock = QDockWidget(title, self)
             dock.setObjectName(f"Dock_{title.replace(' ', '')}")
-            dock.setFeatures(QDockWidget.DockWidgetMovable)
+            dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
             lbl = QLabel(f"<b>{title}</b>", alignment=Qt.AlignTop)
             lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 12px; padding: 12px;")
             lbl.setContextMenuPolicy(Qt.CustomContextMenu)
