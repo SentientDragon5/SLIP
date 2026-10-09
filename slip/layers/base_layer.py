@@ -1,8 +1,28 @@
-"""
-SLIP Layer System: Base Layer Definition (No Inherent Transform).
-"""
-
+import os
+import time
 from PySide6.QtCore import QObject, Signal
+
+
+def get_unique_layer_name(candidate_name: str, existing_names: list[str], max_attempts: int = 10000) -> str:
+    """Generate a unique layer name with safe upper-bound escape condition.
+    1st: 'Exposure'
+    2nd: 'Exposure 1'
+    3rd: 'Exposure 2'
+    """
+    if candidate_name not in existing_names:
+        return candidate_name
+
+    base, ext = os.path.splitext(candidate_name)
+    if not ext or len(ext) > 5:
+        base = candidate_name
+        ext = ""
+
+    for counter in range(1, max_attempts + 1):
+        new_name = f"{base} {counter}{ext}"
+        if new_name not in existing_names:
+            return new_name
+
+    return f"{base}_{int(time.time())}{ext}"
 
 
 class BaseLayer(QObject):

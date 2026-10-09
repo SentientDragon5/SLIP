@@ -35,8 +35,13 @@ class CanvasView(QGraphicsView):
         self._is_panning = False
         self._pan_start = QPointF()
 
-    def _create_checker_brush(self, tile_size: int = 8) -> QBrush:
-        """Create Aseprite-style checkerboard sized proportionally."""
+    _CHECKER_CACHE: dict[int, QBrush] = {}
+
+    @classmethod
+    def _create_checker_brush(cls, tile_size: int = 8) -> QBrush:
+        """Create and cache Aseprite-style checkerboard sized proportionally."""
+        if tile_size in cls._CHECKER_CACHE:
+            return cls._CHECKER_CACHE[tile_size]
         tile = QPixmap(tile_size * 2, tile_size * 2)
         p = QPainter(tile)
         c1, c2 = QColor("#2A2D36"), QColor("#1E2028")
@@ -45,7 +50,9 @@ class CanvasView(QGraphicsView):
         p.fillRect(tile_size, 0, tile_size, tile_size, c2)
         p.fillRect(0, tile_size, tile_size, tile_size, c2)
         p.end()
-        return QBrush(tile)
+        brush = QBrush(tile)
+        cls._CHECKER_CACHE[tile_size] = brush
+        return brush
 
     def _get_bg_brush(self) -> QBrush:
         """Get the current background brush (checkerboard or solid color)."""
@@ -87,12 +94,12 @@ class CanvasView(QGraphicsView):
         self.canvasBgChanged.emit(color)
 
     def add_layer(self, layer: BaseLayer):
-        """Add a layer to the canvas stack and render it."""
+        """Add a layer to the top of canvas stack and render it."""
         if not getattr(layer, "is_valid", True):
             return
 
         is_first_layer = len(self.layers) == 0
-        self.layers.append(layer)
+        self.layers.insert(0, layer)
 
         # The first layer with dimensions determines the canvas size
         if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
@@ -108,12 +115,17 @@ class CanvasView(QGraphicsView):
         if is_first_layer and self._doc_rect is not None:
             self.recenter()
 
+    def set_layers(self, layers: list[BaseLayer]):
+        """Update layer stack ordering from external reordering (e.g. drag & drop)."""
+        self.layers = list(layers)
+        self.render_composite()
+
     def update_layer(self, layer: BaseLayer = None):
         """Re-composite the document whenever any layer properties change."""
         self.render_composite()
 
     def render_composite(self):
-        """Re-composite all visible layers into the central document buffer."""
+        """Re-composite all visible layers (bottom-to-top) into the central document buffer."""
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
 
@@ -129,7 +141,8 @@ class CanvasView(QGraphicsView):
             "Lighten": QPainter.CompositionMode_Lighten,
         }
 
-        for layer in self.layers:
+        # Render from bottom to top (index 0 in self.layers is visually on top)
+        for layer in reversed(self.layers):
             if not layer.visible:
                 continue
 

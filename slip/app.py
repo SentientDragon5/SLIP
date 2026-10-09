@@ -10,91 +10,49 @@ from slip.ui.theme import apply_theme
 from slip.ui.main_window import SlipMainWindow
 
 
-def build_cli_parser(layer_classes):
-    """Build dynamic CLI parser from discovered layer types."""
-    parser = argparse.ArgumentParser(description="SLIP: Scriptable Layered Image Processor")
-
-    for cls in layer_classes:
-        flag = getattr(cls, "CLI_FLAG", None)
-        if not flag and getattr(cls, "FILE_EXTENSIONS", ()):
-            ext = cls.FILE_EXTENSIONS[0].lstrip(".")
-            flag = f"--import_{ext}"
-
-        if flag:
-            if getattr(cls, "FILE_EXTENSIONS", ()):
-                parser.add_argument(
-                    flag,
-                    action="append",
-                    default=[],
-                    help=f"Path to a {cls.LAYER_TYPE} file to import as a layer."
-                )
-            else:
-                parser.add_argument(
-                    flag,
-                    action="count",
-                    default=0,
-                    help=f"Add a new {cls.LAYER_TYPE} adjustment layer."
-                )
-
-    parser.add_argument(
-        "files",
-        nargs="*",
-        default=[],
-        help="Optional positional image files to import sequentially."
-    )
-    return parser
-
-
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
 
-    # 1. Discover all modular layer classes
     layer_classes = discover_layer_types()
-    parser = build_cli_parser(layer_classes)
-    args, _ = parser.parse_known_args(argv)
+    parser = argparse.ArgumentParser(description="SLIP: Scriptable Layered Image Processor")
 
-    # 2. Initialize Qt Application
-    app = QApplication(sys.argv[:1])
-    app.setApplicationName("SLIP")
-    app.setOrganizationName("SLIP Project")
-    apply_theme(app)
-
-    # 3. Launch Main Window
-    window = SlipMainWindow()
-    window.show()
-
-    # 4. Sequentially import layers from CLI flags
     for cls in layer_classes:
         flag = getattr(cls, "CLI_FLAG", None) or (f"--import_{cls.FILE_EXTENSIONS[0].lstrip('.')}" if getattr(cls, "FILE_EXTENSIONS", ()) else None)
         if flag:
-            dest = flag.lstrip("-").replace("-", "_")
-            if getattr(cls, "FILE_EXTENSIONS", ()):
-                paths = getattr(args, dest, [])
-                for path in paths:
-                    layer = cls.from_file(path)
-                    if layer:
-                        window.add_layer(layer)
-                    else:
-                        print(f"[SLIP] Warning: Failed to import {cls.LAYER_TYPE} from {path}")
-            else:
-                count = getattr(args, dest, 0)
-                for _ in range(count):
-                    layer = cls.create_layer()
-                    if layer:
-                        window.add_layer(layer)
+            action = "append" if getattr(cls, "FILE_EXTENSIONS", ()) else "count"
+            parser.add_argument(flag, action=action, default=[] if action == "append" else 0)
 
-    # 5. Sequentially import positional files by matching extensions
-    for path in args.files:
-        cls = get_layer_class_for_file(path, layer_classes)
+    parser.add_argument("files", nargs="*", default=[])
+    args, _ = parser.parse_known_args(argv)
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("SLIP")
+    apply_theme(app)
+
+    window = SlipMainWindow()
+    window.show()
+
+    # CLI flag imports
+    for cls in layer_classes:
+        flag = getattr(cls, "CLI_FLAG", None) or (f"--import_{cls.FILE_EXTENSIONS[0].lstrip('.')}" if getattr(cls, "FILE_EXTENSIONS", ()) else None)
+        if flag:
+            val = getattr(args, flag.lstrip("-").replace("-", "_"), None)
+            if isinstance(val, list):
+                for p in val:
+                    l = cls.from_file(p)
+                    if l: window.add_layer(l)
+            elif isinstance(val, int) and val > 0:
+                for _ in range(val):
+                    l = cls.create_layer()
+                    if l: window.add_layer(l)
+
+    # Positional files
+    for p in args.files:
+        cls = get_layer_class_for_file(p, layer_classes)
         if cls:
-            layer = cls.from_file(path)
-            if layer:
-                window.add_layer(layer)
-            else:
-                print(f"[SLIP] Warning: Failed to import {cls.LAYER_TYPE} from {path}")
-        else:
-            print(f"[SLIP] Warning: No layer handler found for {path}")
+            l = cls.from_file(p)
+            if l: window.add_layer(l)
 
     sys.exit(app.exec())
 

@@ -3,7 +3,7 @@ SLIP PNG Layer: Raster image layer with file metadata and modular loader.
 """
 
 import os
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QFileDialog
 from slip.layers.transform_layer import TransformLayer
 
@@ -31,7 +31,6 @@ class PNGLayer(TransformLayer):
         else:
             self.image = QImage()
 
-        self.pixmap = QPixmap.fromImage(self.image)
         self.width = self.image.width()
         self.height = self.image.height()
 

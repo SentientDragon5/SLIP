@@ -75,37 +75,39 @@ QMenu::separator {{
 /* Dock Widgets */
 QDockWidget {{
     background-color: transparent;
-    font-size: 11px;
     color: {COLOR_TEXT_SECONDARY};
 }}
 
-QDockWidget::close-button, QDockWidget::float-button {{
-    width: 0px;
-    height: 0px;
-    margin: 0px;
-    padding: 0px;
-    border: none;
-    background: transparent;
-}}
-
 QDockWidget::title {{
-    background-color: {COLOR_BG_ELEVATED};
+    background-color: {COLOR_BG_PANEL};
     border: 1px solid {COLOR_BORDER};
+    border-bottom: none;
     border-top-left-radius: 4px;
     border-top-right-radius: 4px;
-    padding: 6px 10px;
+    padding: 5px 8px;
     color: {COLOR_TEXT_PRIMARY};
+    font-weight: 600;
     text-align: left;
-    margin: 2px 2px 0px 2px;
+    margin: 0px;
+}}
+
+QDockWidget::close-button, QDockWidget::float-button {{
+    background: transparent;
+    border: none;
+    padding: 2px;
+    margin: 0px 1px;
+    border-radius: 2px;
+}}
+
+QDockWidget::close-button:hover, QDockWidget::float-button:hover {{
+    background-color: {COLOR_BG_ELEVATED};
 }}
 
 QDockWidget > QWidget {{
     background-color: {COLOR_BG_PANEL};
     border: 1px solid {COLOR_BORDER};
-    border-top: none;
-    border-bottom-left-radius: 4px;
-    border-bottom-right-radius: 4px;
-    margin: 0px 2px 2px 2px;
+    border-radius: 4px;
+    margin: 0px;
 }}
 
 /* Group Box & Inspector Controls */
@@ -215,7 +217,7 @@ QTabWidget::pane {{
     border: 1px solid {COLOR_BORDER};
     background-color: {COLOR_BG_PANEL};
     border-radius: 4px;
-    margin: 0px 2px 2px 2px;
+    margin: 0px;
     top: -1px;
 }}
 
@@ -232,7 +234,7 @@ QTabBar::tab {{
     border-bottom: none;
     border-top-left-radius: 4px;
     border-top-right-radius: 4px;
-    padding: 6px 14px;
+    padding: 5px 12px;
     margin-right: 2px;
 }}
 
@@ -240,6 +242,43 @@ QTabBar::tab:selected {{
     color: {COLOR_HIGHLIGHT};
     background-color: {COLOR_BG_PANEL};
     border-bottom: 1px solid {COLOR_BG_PANEL};
+}}
+
+/* Scrollbars */
+QScrollBar:vertical {{
+    background-color: transparent;
+    width: 6px;
+    margin: 0px;
+}}
+
+QScrollBar::handle:vertical {{
+    background-color: {COLOR_BORDER};
+    min-height: 20px;
+    border-radius: 3px;
+}}
+
+QScrollBar::handle:vertical:hover {{
+    background-color: #3D4250;
+}}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0px;
+    border: none;
+    background: transparent;
+}}
+
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: transparent;
+}}
+
+/* Scroll Areas & Viewports */
+QScrollArea, QAbstractScrollArea {{
+    background-color: transparent;
+    border: none;
+}}
+
+QScrollArea > QWidget > QWidget {{
+    background-color: transparent;
 }}
 
 /* Dock Separator Resizers */
@@ -252,4 +291,24 @@ QMainWindow::separator {{
 
 
 def apply_theme(app):
+    from PySide6.QtGui import QPalette, QColor
+
+    font = app.font()
+    font.setFamily("Segoe UI")
+    font.setPointSize(9)
+    app.setFont(font)
+
+    # Set dark system palette to prevent any native Windows light/cream/yellow fallbacks
+    palette = QPalette()
+    palette.setColor(QPalette.Window, QColor(COLOR_BG_PANEL))
+    palette.setColor(QPalette.WindowText, QColor(COLOR_TEXT_PRIMARY))
+    palette.setColor(QPalette.Base, QColor(COLOR_BG_INPUT))
+    palette.setColor(QPalette.AlternateBase, QColor(COLOR_BG_ELEVATED))
+    palette.setColor(QPalette.Text, QColor(COLOR_TEXT_PRIMARY))
+    palette.setColor(QPalette.Button, QColor(COLOR_BG_ELEVATED))
+    palette.setColor(QPalette.ButtonText, QColor(COLOR_TEXT_PRIMARY))
+    palette.setColor(QPalette.Highlight, QColor(COLOR_HIGHLIGHT))
+    palette.setColor(QPalette.HighlightedText, QColor("#000000"))
+    app.setPalette(palette)
+
     app.setStyleSheet(SLIP_DARK_THEME_QSS)

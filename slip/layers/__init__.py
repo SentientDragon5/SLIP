@@ -5,7 +5,7 @@ SLIP Layers Package: Dynamic Layer Registry and Discovery.
 import os
 import importlib
 import inspect
-from slip.layers.base_layer import BaseLayer
+from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 
 

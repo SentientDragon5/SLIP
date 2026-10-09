@@ -1,0 +1,59 @@
+# Agent Guidelines for SLIP (Scriptable Layered Image Processor)
+
+These guidelines capture established project principles, design requirements, and engineering standards. Follow these rules when contributing to this repository.
+
+---
+
+## 1. UI/UX & Design Principles
+
+### **Zero-Emoji Policy**
+- **NEVER USE EMOJIS** anywhere in the user interface, buttons, labels, or logs.
+- Use crisp vector SVG icons rendered via `slip/ui/icons.py` using Qt's `QSvgRenderer`.
+
+### **Layer Hierarchy & Outliner (Blender-Inspired)**
+- **Thin, Compact Rows**: Layer items must remain thin (24px row height).
+- **Row Layout**:
+  - **Left**: Vector layer type icon (`layer_image` for raster, `layer_exposure` for adjustment).
+  - **Middle**: Layer name (editable/selectable).
+  - **Right**: Interactive visibility eye icon (`eye_open` / `eye_closed`). Clicking directly toggles layer visibility.
+- **Drag-and-Drop Reordering**: Layer stack must support smooth internal move reordering, directly synchronizing the canvas compositing order.
+
+### **Inspector & Properties (Godot-Inspired)**
+- **Vector2 Controls**: X (red) and Y (green) axes with a toggleable aspect-ratio link button (linked chain vs broken chain). Scale fields should be locked by default.
+- **Contextual Reset Buttons**: Show revert/reset icons (`↺`) next to modified property labels ONLY when their values differ from their default.
+- **Numeric Fields & Scrubbing (Blender-Style)**:
+  - Keep numbers directly editable.
+  - Do NOT display bulky up/down stepper arrows.
+  - Support horizontal mouse-locked click-and-drag scrubbing.
+
+### **Dockable Window Management**
+- Use clean, snappy dock options (`AllowNestedDocks | AllowTabbedDocks`).
+- Avoid sluggish animations (`AnimatedDocks`) and multi-window grouping locks (`GroupedDragging`).
+- Ensure tabbed docks do not show redundant stacked title bars.
+
+---
+
+## 2. Architecture & Layer System
+
+### **Modular Layer Hierarchy**
+- **`BaseLayer`**: Pure base class for all layers. Contains ONLY universal layer properties (`name`, `visible`, `opacity`, `blend_mode`, `is_valid`, `apply()`, `create_layer()`, `from_file()`). Contains **NO spatial transform properties**.
+- **`TransformLayer(BaseLayer)`**: Abstract base class for layers with dimensions and 2D transforms (`width`, `height`, `x`, `y`, `scale_x`, `scale_y`, `rotation`).
+- **Adjustment Layers (e.g. `ExposureLayer`)**: Inherit directly from `BaseLayer` (no spatial transform). Implement vectorized, high-performance in-place image processing in `apply(img: QImage) -> QImage`.
+
+### **Decoupled Discovery & CLI**
+- Do NOT hardcode concrete layer classes in `SlipMainWindow`.
+- Layers declare their registration metadata (`LAYER_TYPE`, `CLI_FLAG`, `MENU_PARENT`, `MENU_LABEL`, `FILE_EXTENSIONS`).
+- `discover_layer_types()` dynamically scans and populates menu items and CLI flags.
+
+---
+
+## 3. Engineering & Code Quality Standards
+
+### Keep It Lean (KISS & Anti-Bloat)
+- **No Double Solving**: Do not implement multiple overlapping solutions for the same issue.
+- **Use Native/Built-In Solutions**: Prefer built-in Qt / NumPy / Python capabilities over heavy custom reinventions.
+- **High Performance**: Use vectorized operations (such as NumPy 256-level LUTs for 8-bit channel operations) for real-time composite rendering.
+- **Zero Dead Code**: Regularly review code to eliminate orphaned classes, redundant signal chains, and duplicate wrapper logic.
+
+### Attribution
+- Always credit third-party libraries, icon sets (e.g. Lucide/Feather), and open-source inspirations in `credits.md`.
