@@ -1,7 +1,7 @@
 import os
 import time
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage, QPainter, QColor
 
 
 BLEND_MODES = {
@@ -80,17 +80,15 @@ class BaseLayer(QObject):
         """Create and return a QWidget containing layer-specific inspector controls."""
         return None
 
+    LAYER_PROPERTIES = ()
+
     def apply(self, img):
         """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""
         return img
 
     def render(self, target: QImage, render_child_fn=None):
-        """Render layer into target QImage.
-        Default implementation dispatches to self.apply(target) for adjustment layers.
-        Subclasses override to perform custom drawing or recursive compositing.
-        """
-        if hasattr(self, "apply"):
-            self.apply(target)
+        """Render layer into target QImage."""
+        self.apply(target)
 
     def set_opacity(self, op: float):
         self.opacity = max(0.0, min(1.0, float(op)))
@@ -99,3 +97,105 @@ class BaseLayer(QObject):
     def set_visible(self, vis: bool):
         self.visible = bool(vis)
         self.changed.emit()
+
+    @classmethod
+    def _get_all_properties(cls) -> tuple:
+        """Collect LAYER_PROPERTIES from all base classes in MRO."""
+        props = []
+        for base in reversed(cls.__mro__):
+            for p in getattr(base, "LAYER_PROPERTIES", ()):
+                if p not in props:
+                    props.append(p)
+        return tuple(props)
+
+    def clone(self) -> "BaseLayer":
+        """Create a deep copy of this layer without copying Qt signal bindings."""
+        new_l = self.__class__(name=self.name)
+        new_l.visible = self.visible
+        new_l.opacity = self.opacity
+        new_l.blend_mode = self.blend_mode
+        for prop in self._get_all_properties():
+            val = getattr(self, prop, None)
+            if hasattr(val, "copy") and callable(val.copy):
+                setattr(new_l, prop, val.copy())
+            elif isinstance(val, QColor):
+                setattr(new_l, prop, QColor(val))
+            else:
+                setattr(new_l, prop, val)
+        return new_l
+
+    def to_dict(self) -> dict:
+        """Serialize layer attributes to a clean dictionary for YAML and undo snapshots."""
+        d = {
+            "name": self.name,
+            "type": getattr(self, "LAYER_TYPE", "layer").lower().replace(" ", "_"),
+            "visible": bool(self.visible),
+            "opacity": round(float(self.opacity), 3),
+            "blend_mode": str(self.blend_mode),
+        }
+        for prop in self._get_all_properties():
+            val = getattr(self, prop, None)
+            if isinstance(val, QColor):
+                d[prop] = val.name().upper()
+            elif isinstance(val, float):
+                d[prop] = round(val, 4)
+            elif isinstance(val, (int, bool, str)):
+                d[prop] = val
+        return d
+
+    def update_from_dict(self, d: dict) -> bool:
+        """Update existing layer attributes in-place from dictionary. Returns True if modified."""
+        changed = False
+        if "name" in d and d["name"] != self.name:
+            self.name = str(d["name"])
+            changed = True
+        if "visible" in d and bool(d["visible"]) != self.visible:
+            self.visible = bool(d["visible"])
+            changed = True
+        if "opacity" in d and abs(float(d["opacity"]) - self.opacity) > 1e-4:
+            self.opacity = max(0.0, min(1.0, float(d["opacity"])))
+            changed = True
+        if "blend_mode" in d and d["blend_mode"] != self.blend_mode:
+            self.blend_mode = str(d["blend_mode"])
+            changed = True
+
+        for prop in self._get_all_properties():
+            if prop in d:
+                cur_val = getattr(self, prop, None)
+                new_val = d[prop]
+                if isinstance(cur_val, QColor):
+                    c = QColor(new_val)
+                    if c != cur_val:
+                        setattr(self, prop, c)
+                        changed = True
+                elif isinstance(cur_val, float):
+                    f = float(new_val)
+                    if abs(f - cur_val) > 1e-4:
+                        setattr(self, prop, f)
+                        changed = True
+                elif isinstance(cur_val, int) and not isinstance(cur_val, bool):
+                    i = int(new_val)
+                    if i != cur_val:
+                        setattr(self, prop, i)
+                        changed = True
+                elif isinstance(cur_val, bool):
+                    b = bool(new_val)
+                    if b != cur_val:
+                        setattr(self, prop, b)
+                        changed = True
+                elif cur_val != new_val:
+                    setattr(self, prop, new_val)
+                    changed = True
+
+        if changed:
+            self.changed.emit()
+        return changed
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "BaseLayer":
+        """Instantiate layer from dictionary."""
+        name = d.get("name", getattr(cls, "LAYER_TYPE", "Layer"))
+        layer = cls(name=name)
+        layer.update_from_dict(d)
+        return layer
+

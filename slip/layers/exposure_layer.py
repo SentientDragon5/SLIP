@@ -14,6 +14,7 @@ class ExposureLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Exposure"
     MENU_SHORTCUT = None
+    LAYER_PROPERTIES = ("exposure", "offset", "gamma")
 
     def __init__(self, name: str = "Exposure", exposure: float = 0.0, offset: float = 0.0, gamma: float = 1.0):
         super().__init__(name=name)
@@ -82,3 +83,4 @@ class ExposureLayer(BaseLayer):
 
     def __repr__(self) -> str:
         return f"<ExposureLayer '{self.name}' exp={self.exposure:+.2f} off={self.offset:+.2f} gam={self.gamma:.2f}>"
+

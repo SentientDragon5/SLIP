@@ -77,5 +77,32 @@ class GroupLayer(BaseLayer):
             painter.drawImage(0, 0, group_comp)
             painter.end()
 
+    def clone(self) -> "GroupLayer":
+        new_l = super().clone()
+        new_l.is_expanded = self.is_expanded
+        new_l.layers = [child.clone() for child in self.layers]
+        return new_l
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "group"
+        d["expanded"] = bool(self.is_expanded)
+        d["layers"] = [child.to_dict() for child in self.layers]
+        return d
+
+    def update_from_dict(self, d: dict) -> bool:
+        changed = super().update_from_dict(d)
+        if "expanded" in d and bool(d["expanded"]) != self.is_expanded:
+            self.is_expanded = bool(d["expanded"])
+            changed = True
+        elif "is_expanded" in d and bool(d["is_expanded"]) != self.is_expanded:
+            self.is_expanded = bool(d["is_expanded"])
+            changed = True
+        if changed:
+            self.changed.emit()
+        return changed
+
+
     def __repr__(self) -> str:
         return f"<GroupLayer '{self.name}' count={len(self.layers)}>"
+

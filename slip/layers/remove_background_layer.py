@@ -18,6 +18,7 @@ class RemoveBackgroundLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Remove Background"
     MENU_SHORTCUT = None
+    LAYER_PROPERTIES = ("key_color", "tolerance", "feather")
 
     def __init__(self, name: str = "Remove Background", key_color: str | QColor = "#FFFFFF", tolerance: float = 0.15, feather: float = 0.05):
         super().__init__(name=name)
@@ -97,3 +98,4 @@ class RemoveBackgroundLayer(BaseLayer):
 
     def __repr__(self) -> str:
         return f"<RemoveBackgroundLayer '{self.name}' key={self.key_color.name()} tol={self.tolerance:.2f}>"
+

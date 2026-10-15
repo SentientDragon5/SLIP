@@ -18,6 +18,7 @@ class SaturationLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Saturation"
     MENU_SHORTCUT = None
+    LAYER_PROPERTIES = ("saturation",)
 
     def __init__(self, name: str = "Saturation", saturation: float = 1.0):
         super().__init__(name=name)
@@ -69,3 +70,4 @@ class SaturationLayer(BaseLayer):
 
     def __repr__(self) -> str:
         return f"<SaturationLayer '{self.name}' sat={self.saturation:.2f}>"
+

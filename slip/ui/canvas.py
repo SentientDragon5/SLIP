@@ -1,19 +1,19 @@
 """
-SLIP Canvas: Multi-Layer Viewport with Transform Support and Document Checkerboard.
+SLIP Canvas: Multi-Layer Viewport with Decoupled Renderer and Interactive Pan/Zoom.
 """
 
-from PySide6.QtCore import Qt, QRectF, QPointF, Signal
-from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen, QTransform
+from PySide6.QtCore import Qt, QRectF, QPointF
+from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem
 from slip.layers.base_layer import BaseLayer
+from slip.core.renderer import SlipRenderer
+from slip.core.layer_tree import LayerTree
 
 
 class CanvasView(QGraphicsView):
     """Central multi-layer canvas viewport for image processing."""
-    canvasSizeChanged = Signal(int, int)
-    canvasBgChanged = Signal(object)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, layer_tree: LayerTree | None = None):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
         self.scene().setSceneRect(-50000, -50000, 100000, 100000)
@@ -24,7 +24,7 @@ class CanvasView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
-        self.layers = []
+        self.layer_tree = layer_tree
         self._composite_item = None
         self._bg_rect_item = None
         self._doc_rect = None
@@ -35,32 +35,36 @@ class CanvasView(QGraphicsView):
         self._is_panning = False
         self._pan_start = QPointF()
 
-    _CHECKER_CACHE: dict[int, QBrush] = {}
+        if layer_tree:
+            self.bind_layer_tree(layer_tree)
 
-    @classmethod
-    def _create_checker_brush(cls, tile_size: int = 8) -> QBrush:
-        """Create and cache Aseprite-style checkerboard sized proportionally."""
-        if tile_size in cls._CHECKER_CACHE:
-            return cls._CHECKER_CACHE[tile_size]
-        tile = QPixmap(tile_size * 2, tile_size * 2)
-        p = QPainter(tile)
-        c1, c2 = QColor("#2A2D36"), QColor("#1E2028")
-        p.fillRect(0, 0, tile_size, tile_size, c1)
-        p.fillRect(tile_size, tile_size, tile_size, tile_size, c1)
-        p.fillRect(tile_size, 0, tile_size, tile_size, c2)
-        p.fillRect(0, tile_size, tile_size, tile_size, c2)
-        p.end()
-        brush = QBrush(tile)
-        cls._CHECKER_CACHE[tile_size] = brush
-        return brush
+    def bind_layer_tree(self, layer_tree: LayerTree):
+        """Bind canvas viewport directly to backend LayerTree model."""
+        self.layer_tree = layer_tree
+        self.canvas_width = layer_tree.width
+        self.canvas_height = layer_tree.height
+        self.bg_color = layer_tree.bg_color
 
-    def _get_bg_brush(self) -> QBrush:
-        """Get the current background brush (checkerboard or solid color)."""
-        if self.bg_color is not None:
-            return QBrush(self.bg_color)
-        min_dim = min(self.canvas_width, self.canvas_height) if (self.canvas_width and self.canvas_height) else 32
-        tile_size = 4 if min_dim <= 32 else (8 if min_dim <= 256 else 16)
-        return self._create_checker_brush(tile_size)
+        layer_tree.topology_changed.connect(self._on_tree_changed)
+        layer_tree.node_modified.connect(self._on_node_changed)
+        layer_tree.document_resized.connect(self._on_doc_resized)
+        layer_tree.document_bg_changed.connect(self._on_doc_bg_changed)
+
+        if layer_tree.width > 0 and layer_tree.height > 0:
+            self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
+        self.render_composite()
+
+    def _on_tree_changed(self):
+        self.render_composite()
+
+    def _on_node_changed(self, node=None):
+        self.render_composite()
+
+    def _on_doc_resized(self, w: int, h: int):
+        self.set_canvas_size(w, h, recenter=False)
+
+    def _on_doc_bg_changed(self, color: QColor | None):
+        self.set_canvas_bg(color)
 
     def set_canvas_size(self, width: int, height: int, recenter: bool = False):
         """Set the canvas document dimensions."""
@@ -70,19 +74,19 @@ class CanvasView(QGraphicsView):
         self.canvas_height = height
         self._doc_rect = QRectF(-width / 2.0, -height / 2.0, width, height)
 
+        bg_brush = SlipRenderer.get_bg_brush(width, height, self.bg_color)
         if self._bg_rect_item is None:
             self._bg_rect_item = self.scene().addRect(
                 self._doc_rect,
                 QPen(QColor("#363A48"), 1),
-                self._get_bg_brush()
+                bg_brush
             )
             self._bg_rect_item.setZValue(-1000)
         else:
             self._bg_rect_item.setRect(self._doc_rect)
-            self._bg_rect_item.setBrush(self._get_bg_brush())
+            self._bg_rect_item.setBrush(bg_brush)
 
         self.render_composite()
-        self.canvasSizeChanged.emit(width, height)
         if recenter:
             self.recenter()
 
@@ -90,57 +94,15 @@ class CanvasView(QGraphicsView):
         """Set the canvas background color (None for transparent checkerboard)."""
         self.bg_color = color
         if self._bg_rect_item is not None:
-            self._bg_rect_item.setBrush(self._get_bg_brush())
-        self.canvasBgChanged.emit(color)
-
-    def add_layer(self, layer: BaseLayer):
-        """Add a layer to the top of canvas stack and render it."""
-        if not getattr(layer, "is_valid", True):
-            return
-
-        is_first_layer = len(self.layers) == 0
-        self.layers.insert(0, layer)
-
-        # The first layer with dimensions determines the canvas size
-        if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
-            if self.canvas_width == 0 or self.canvas_height == 0:
-                self.set_canvas_size(layer.width, layer.height, recenter=True)
-            else:
-                self.render_composite()
-        elif self.canvas_width == 0 or self.canvas_height == 0:
-            self.set_canvas_size(512, 512, recenter=True)
-        else:
-            self.render_composite()
-
-        if is_first_layer and self._doc_rect is not None:
-            self.recenter()
-
-    def set_layers(self, layers: list[BaseLayer]):
-        """Update layer stack ordering from external reordering (e.g. drag & drop)."""
-        self.layers = list(layers)
-        self.render_composite()
-
-    def update_layer(self, layer: BaseLayer = None):
-        """Re-composite the document whenever any layer properties change."""
-        self.render_composite()
-
-    def _render_layer(self, layer: BaseLayer, target_comp: QImage):
-        """Recursively render a layer into the target composite buffer."""
-        if not layer.visible or layer.opacity <= 0.0:
-            return
-        layer.render(target_comp, self._render_layer)
+            self._bg_rect_item.setBrush(SlipRenderer.get_bg_brush(self.canvas_width, self.canvas_height, color))
 
     def render_composite(self):
-        """Re-composite all visible layers (bottom-to-top) into the central document buffer."""
+        """Re-composite all visible layers using the decoupled headless SlipRenderer."""
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
 
-        comp = QImage(self.canvas_width, self.canvas_height, QImage.Format_ARGB32_Premultiplied)
-        comp.fill(Qt.transparent)
-
-        # Render from bottom to top (index 0 in self.layers is visually on top)
-        for layer in reversed(self.layers):
-            self._render_layer(layer, comp)
+        source_layers = self.layer_tree.root_layers if self.layer_tree else []
+        comp = SlipRenderer.render(source_layers, self.canvas_width, self.canvas_height)
 
         pixmap = QPixmap.fromImage(comp)
         if self._composite_item is None:

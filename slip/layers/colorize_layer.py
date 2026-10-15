@@ -18,6 +18,7 @@ class ColorizeLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Colorize"
     MENU_SHORTCUT = None
+    LAYER_PROPERTIES = ("color", "strength")
 
     def __init__(self, name: str = "Colorize", color: str | QColor = "#00E599", strength: float = 1.0):
         super().__init__(name=name)
@@ -78,3 +79,4 @@ class ColorizeLayer(BaseLayer):
 
     def __repr__(self) -> str:
         return f"<ColorizeLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"
+

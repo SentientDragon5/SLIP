@@ -61,6 +61,35 @@ class ImportLayer(TransformLayer):
             return cls.from_file(path)
         return None
 
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "import"
+        d["path"] = self.file_path
+        return d
+
+    def update_from_dict(self, d: dict) -> bool:
+        changed = super().update_from_dict(d)
+        new_path = d.get("path", d.get("file_path", None))
+        if new_path and new_path != self.file_path and os.path.isfile(new_path):
+            self.file_path = new_path
+            self.image = QImage(new_path)
+            self.width = self.image.width()
+            self.height = self.image.height()
+            changed = True
+        if changed:
+            self.changed.emit()
+        return changed
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ImportLayer":
+        path = d.get("path", d.get("file_path", ""))
+        name = d.get("name", None)
+        layer = cls(file_path=path, name=name)
+        layer.update_from_dict(d)
+        return layer
+
     def __repr__(self) -> str:
         return f"<ImportLayer '{self.name}' ({self.width}x{self.height}) pos=({self.x},{self.y})>"
+
 

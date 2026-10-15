@@ -13,6 +13,7 @@ from slip.ui.inspector_widgets import (
 
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
+    LAYER_PROPERTIES = ("width", "height", "x", "y", "scale_x", "scale_y", "rotation")
 
     def __init__(self, name: str = "Transform Layer"):
         super().__init__(name=name)
@@ -100,3 +101,48 @@ class TransformLayer(BaseLayer):
         painter.scale(self.scale_x, self.scale_y)
         painter.drawImage(-self.width / 2.0, -self.height / 2.0, self.image)
         painter.end()
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["position"] = [round(self.x, 2), round(self.y, 2)]
+        d["rotation"] = round(self.rotation, 2)
+        d["scale"] = [round(self.scale_x, 3), round(self.scale_y, 3)]
+        return d
+
+    def update_from_dict(self, d: dict) -> bool:
+        changed = super().update_from_dict(d)
+        if "position" in d:
+            pos = d["position"]
+            if isinstance(pos, (list, tuple)) and len(pos) >= 2:
+                nx, ny = float(pos[0]), float(pos[1])
+                if abs(nx - self.x) > 1e-4 or abs(ny - self.y) > 1e-4:
+                    self.x, self.y = nx, ny
+                    changed = True
+        elif "x" in d or "y" in d:
+            nx = float(d.get("x", self.x))
+            ny = float(d.get("y", self.y))
+            if abs(nx - self.x) > 1e-4 or abs(ny - self.y) > 1e-4:
+                self.x, self.y = nx, ny
+                changed = True
+
+        if "rotation" in d and abs(float(d["rotation"]) - self.rotation) > 1e-4:
+            self.rotation = float(d["rotation"])
+            changed = True
+
+        if "scale" in d:
+            sc = d["scale"]
+            if isinstance(sc, (int, float)):
+                nsx, nsy = float(sc), float(sc)
+            elif isinstance(sc, (list, tuple)) and len(sc) >= 2:
+                nsx, nsy = float(sc[0]), float(sc[1])
+            else:
+                nsx, nsy = self.scale_x, self.scale_y
+            if abs(nsx - self.scale_x) > 1e-4 or abs(nsy - self.scale_y) > 1e-4:
+                self.scale_x, self.scale_y = nsx, nsy
+                changed = True
+
+        if changed:
+            self.changed.emit()
+        return changed
+
+
