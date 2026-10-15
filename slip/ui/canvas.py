@@ -61,7 +61,7 @@ class CanvasView(QGraphicsView):
         self.render_composite()
 
     def _on_doc_resized(self, w: int, h: int):
-        self.set_canvas_size(w, h, recenter=False)
+        self.set_canvas_size(w, h, recenter=True)
 
     def _on_doc_bg_changed(self, color: QColor | None):
         self.set_canvas_bg(color)

@@ -11,6 +11,10 @@ from PySide6.QtWidgets import (
 from slip.layers.base_layer import BaseLayer
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
 from slip.ui.icons import get_pixmap
+from slip.ui.theme import (
+    COLOR_BG_ELEVATED, COLOR_BORDER, COLOR_HIGHLIGHT,
+    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED
+)
 
 
 class LayerInspector(QWidget):
@@ -29,7 +33,7 @@ class LayerInspector(QWidget):
 
         self.placeholder = QLabel("No Layer Selected", self)
         self.placeholder.setAlignment(Qt.AlignCenter)
-        self.placeholder.setStyleSheet("color: #555968; font-size: 11px; padding: 24px;")
+        self.placeholder.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 11px; padding: 24px;")
         main_layout.addWidget(self.placeholder)
 
         self.scroll_area = QScrollArea(self)
@@ -48,7 +52,7 @@ class LayerInspector(QWidget):
         # 1. Header Pill (Name + Icon)
         header = QWidget()
         header.setFixedHeight(28)
-        header.setStyleSheet("background-color: #22242B; border: 1px solid #2B2E37; border-radius: 4px;")
+        header.setStyleSheet(f"background-color: {COLOR_BG_ELEVATED}; border: 1px solid {COLOR_BORDER}; border-radius: 4px;")
         hl = QHBoxLayout(header)
         hl.setContentsMargins(8, 2, 8, 2)
         hl.setSpacing(6)
@@ -59,7 +63,7 @@ class LayerInspector(QWidget):
         hl.addWidget(self.type_icon)
 
         self.name_edit = QLineEdit()
-        self.name_edit.setStyleSheet("background: transparent; border: none; font-weight: 600; color: #EDEFF4; padding: 0px;")
+        self.name_edit.setStyleSheet(f"background: transparent; border: none; font-weight: 600; color: {COLOR_TEXT_PRIMARY}; padding: 0px;")
         self.name_edit.textChanged.connect(self._on_name_changed)
         hl.addWidget(self.name_edit, 1)
         self.c_layout.addWidget(header)
@@ -82,7 +86,7 @@ class LayerInspector(QWidget):
         self.op_slider = QSlider(Qt.Horizontal)
         self.op_slider.setRange(0, 100)
         self.op_lbl = QLabel("100%")
-        self.op_lbl.setStyleSheet("color: #00E599; font-weight: 600; min-width: 35px;")
+        self.op_lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-weight: 600; min-width: 35px;")
         self.op_reset = make_reset_btn(lambda: self.op_slider.setValue(100), "Reset Opacity")
         self.op_slider.valueChanged.connect(self._on_op)
         opl.addWidget(self.op_slider)
@@ -134,7 +138,7 @@ class LayerInspector(QWidget):
         # Header Pill
         self.name_edit.setText(layer.name)
         icon_name = getattr(layer, "ICON_NAME", "layer_image")
-        self.type_icon.setPixmap(get_pixmap(icon_name, "#00E599", 16))
+        self.type_icon.setPixmap(get_pixmap(icon_name, COLOR_HIGHLIGHT, 16))
 
         # Dynamic Layer-Specific Inspector Widget
         self._clear_custom_widget()

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QDockWidget, QMainWindow
 )
 from slip.ui.icons import get_icon
-from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_BORDER, COLOR_BG_PANEL, COLOR_BG_ELEVATED
+from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_BORDER, COLOR_BG_PANEL, COLOR_BG_ELEVATED, COLOR_TEXT_PRIMARY
 
 
 def pop_out_dock(dock: QDockWidget):
@@ -45,7 +45,7 @@ class SlipDockTitleBar(QWidget):
 
         self.tab_label = QLabel(f" {dock.windowTitle()} ")
         self.tab_label.setFixedHeight(26)
-        self.tab_label.setStyleSheet(f"background-color: {COLOR_BG_PANEL}; color: {COLOR_HIGHLIGHT}; border: 1px solid {COLOR_BORDER}; border-bottom: 1px solid {COLOR_BG_PANEL}; border-top-left-radius: 4px; border-top-right-radius: 4px; padding: 3px 12px; font-weight: 600; font-size: 11px;")
+        self.tab_label.setStyleSheet(f"background-color: {COLOR_BG_PANEL}; color: {COLOR_TEXT_PRIMARY}; border: 1px solid {COLOR_BORDER}; border-bottom: 1px solid {COLOR_BG_PANEL}; border-top: 2px solid {COLOR_HIGHLIGHT}; border-top-left-radius: 4px; border-top-right-radius: 4px; padding: 3px 12px; font-weight: 600; font-size: 11px;")
         layout.addWidget(self.tab_label)
 
         filler = QWidget()

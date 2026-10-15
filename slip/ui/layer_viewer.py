@@ -14,6 +14,10 @@ from slip.layers.base_layer import BaseLayer
 from slip.layers.group_layer import GroupLayer
 from slip.core.layer_tree import LayerTree
 from slip.ui.icons import get_icon, get_pixmap
+from slip.ui.theme import (
+    TREE_VIEW_STYLE, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
+    COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_BG_HOVER
+)
 
 
 class LayerItemWidget(QWidget):
@@ -38,7 +42,7 @@ class LayerItemWidget(QWidget):
             self.fold_btn.setFixedSize(16, 16)
             self.fold_btn.setCursor(Qt.PointingHandCursor)
             self.fold_btn.setFocusPolicy(Qt.NoFocus)
-            self.fold_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 2px; padding: 1px; } QPushButton:hover { background-color: #2D303B; }")
+            self.fold_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; border-radius: 2px; padding: 1px; }} QPushButton:hover {{ background-color: {COLOR_BG_HOVER}; }}")
             self.fold_btn.clicked.connect(self._toggle_fold)
             layout.addWidget(self.fold_btn)
 
@@ -48,14 +52,14 @@ class LayerItemWidget(QWidget):
         layout.addWidget(self.type_icon)
 
         self.name_lbl = QLabel(layer.name)
-        self.name_lbl.setStyleSheet("color: #EDEFF4; font-size: 11px; font-weight: 500;")
+        self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; font-weight: 500;")
         layout.addWidget(self.name_lbl, 1)
 
         self.eye_btn = QPushButton()
         self.eye_btn.setFixedSize(20, 20)
         self.eye_btn.setCursor(Qt.PointingHandCursor)
         self.eye_btn.setFocusPolicy(Qt.NoFocus)
-        self.eye_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 3px; padding: 2px; } QPushButton:hover { background-color: #2D303B; }")
+        self.eye_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; border-radius: 3px; padding: 2px; }} QPushButton:hover {{ background-color: {COLOR_BG_HOVER}; }}")
         self.eye_btn.clicked.connect(self._toggle_visible)
         layout.addWidget(self.eye_btn)
 
@@ -64,7 +68,7 @@ class LayerItemWidget(QWidget):
     def update_state(self):
         self.name_lbl.setText(self.layer.name)
         icon_name = getattr(self.layer, "ICON_NAME", "layer_image")
-        col = "#00E599" if self.layer.visible else "#555968"
+        col = COLOR_HIGHLIGHT if self.layer.visible else COLOR_TEXT_MUTED
         self.type_icon.setPixmap(get_pixmap(icon_name, col, 14))
         self.eye_btn.setIcon(get_icon("eye_open" if self.layer.visible else "eye_closed", col, 14))
         self.eye_btn.setToolTip("Toggle Visibility" if self.layer.visible else "Layer Hidden")
@@ -72,7 +76,7 @@ class LayerItemWidget(QWidget):
         if isinstance(self.layer, GroupLayer) and hasattr(self, "fold_btn") and self.tree_item:
             is_exp = self.tree_item.isExpanded()
             fold_icon = "chevron_down" if is_exp else "chevron_right"
-            self.fold_btn.setIcon(get_icon(fold_icon, "#8E95A5", 12))
+            self.fold_btn.setIcon(get_icon(fold_icon, COLOR_TEXT_SECONDARY, 12))
             self.fold_btn.setToolTip("Fold Closed" if is_exp else "Unfold Open")
 
     def _toggle_fold(self):
@@ -183,13 +187,7 @@ class LayerViewer(QWidget):
         self.tree.setDropIndicatorShown(True)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._show_context_menu)
-        self.tree.setStyleSheet(
-            "QTreeWidget { background-color: transparent; border: none; padding: 4px; outline: none; } "
-            "QTreeWidget::item { background-color: #22242B; border: 1px solid #2B2E37; border-radius: 4px; margin-bottom: 3px; min-height: 24px; } "
-            "QTreeWidget::item:hover { border-color: #3D4250; background-color: #2D303B; } "
-            "QTreeWidget::item:selected { background-color: #262933; border: 1px solid #00E599; } "
-            "QTreeWidget::branch { background: transparent; }"
-        )
+        self.tree.setStyleSheet(TREE_VIEW_STYLE)
 
         self.tree.currentItemChanged.connect(self._on_current_item_changed)
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
@@ -397,11 +395,6 @@ class LayerViewer(QWidget):
         if not item:
             if self.has_clipboard():
                 menu = QMenu(self)
-                menu.setStyleSheet("""
-                    QMenu { background-color: #22242B; border: 1px solid #2B2E37; border-radius: 4px; padding: 4px; }
-                    QMenu::item { color: #EDEFF4; padding: 4px 20px 4px 10px; border-radius: 2px; font-size: 11px; }
-                    QMenu::item:selected { background-color: #00E599; color: #121316; }
-                """)
                 act_paste = menu.addAction("Paste")
                 act_paste.setShortcut(QKeySequence("Ctrl+V"))
                 act_paste.triggered.connect(self.paste)
@@ -417,14 +410,6 @@ class LayerViewer(QWidget):
         any_visible = any(getattr(it.layer, "visible", True) for it in selected if hasattr(it, "layer"))
 
         menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu { background-color: #22242B; border: 1px solid #2B2E37; border-radius: 4px; padding: 4px; }
-            QMenu::item { color: #EDEFF4; padding: 4px 20px 4px 10px; border-radius: 2px; font-size: 11px; }
-            QMenu::item:selected { background-color: #00E599; color: #121316; }
-            QMenu::item:disabled { color: #555968; }
-            QMenu::separator { height: 1px; background-color: #2B2E37; margin: 4px 0px; }
-        """)
-
         act_cut = menu.addAction("Cut")
         act_cut.setShortcut(QKeySequence("Ctrl+X"))
         act_cut.triggered.connect(self.cut_selection)

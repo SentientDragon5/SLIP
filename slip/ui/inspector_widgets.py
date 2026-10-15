@@ -10,6 +10,11 @@ from PySide6.QtWidgets import (
 )
 from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
 from slip.ui.icons import get_icon
+from slip.ui.theme import (
+    COLOR_BG_INPUT, COLOR_BG_HOVER, COLOR_BORDER, COLOR_BORDER_LIGHT,
+    COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
+    INSPECTOR_HEADER_STYLE, ICON_BUTTON_STYLE
+)
 
 
 def make_reset_btn(slot, tooltip="Reset to default") -> QPushButton:
@@ -18,17 +23,17 @@ def make_reset_btn(slot, tooltip="Reset to default") -> QPushButton:
     btn.setFixedSize(16, 16)
     btn.setCursor(Qt.PointingHandCursor)
     btn.setToolTip(tooltip)
-    btn.setIcon(get_icon("reset", "#8E95A5", 12))
-    btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 2px; } QPushButton:hover { background-color: #2D303B; }")
+    btn.setIcon(get_icon("reset", COLOR_TEXT_SECONDARY, 12))
+    btn.setStyleSheet(ICON_BUTTON_STYLE)
     btn.clicked.connect(slot)
     btn.hide()
     return btn
 
 
 def inspector_header(text: str) -> QLabel:
-    """Section header label with SLIP theme accent."""
+    """Section header label with centralized theme style."""
     lbl = QLabel(text)
-    lbl.setStyleSheet("color: #00E599; font-weight: 700; font-size: 11px; padding: 6px 0 2px 0;")
+    lbl.setStyleSheet(INSPECTOR_HEADER_STYLE)
     return lbl
 
 
@@ -153,7 +158,7 @@ class Vector2Edit(QWidget):
     def _sub_box(self, label, color, suffix, step, min_val, max_val, slot):
         w = QWidget()
         w.setFixedHeight(24)
-        w.setStyleSheet("QWidget { background-color: #16171B; border: 1px solid #2B2E37; border-radius: 3px; } QWidget:hover { border-color: #363A48; }")
+        w.setStyleSheet(f"QWidget {{ background-color: {COLOR_BG_INPUT}; border: 1px solid {COLOR_BORDER}; border-radius: 3px; }} QWidget:hover {{ border-color: {COLOR_BORDER_LIGHT}; }}")
         wl = QHBoxLayout(w)
         wl.setContentsMargins(6, 0, 4, 0)
         wl.setSpacing(4)
@@ -166,7 +171,7 @@ class Vector2Edit(QWidget):
         spin.setDecimals(2)
         if suffix:
             spin.setSuffix(suffix)
-        spin.setStyleSheet("background: transparent; border: none; padding: 0px; color: #EDEFF4;")
+        spin.setStyleSheet(f"background: transparent; border: none; padding: 0px; color: {COLOR_TEXT_PRIMARY};")
         spin.valueChanged.connect(slot)
 
         wl.addWidget(lbl)
@@ -182,9 +187,9 @@ class Vector2Edit(QWidget):
 
     def _update_link(self):
         icon = "chain_linked" if self.is_locked else "chain_unlinked"
-        color = "#00E599" if self.is_locked else "#555968"
-        bg = "#262933" if self.is_locked else "transparent"
-        border = "#00E599" if self.is_locked else "#2B2E37"
+        color = COLOR_HIGHLIGHT if self.is_locked else COLOR_TEXT_SECONDARY
+        bg = "#232938" if self.is_locked else "transparent"
+        border = COLOR_HIGHLIGHT if self.is_locked else COLOR_BORDER
         self.link_btn.setIcon(get_icon(icon, color, 14))
         self.link_btn.setToolTip(f"Lock Aspect Ratio ({'Locked' if self.is_locked else 'Unlocked'})")
         self.link_btn.setStyleSheet(f"QPushButton {{ background-color: {bg}; border: 1px solid {border}; border-radius: 4px; padding: 2px; }}")

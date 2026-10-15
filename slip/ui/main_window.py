@@ -14,6 +14,7 @@ from slip.ui.layer_viewer import LayerViewer
 from slip.ui.layer_inspector import LayerInspector
 from slip.ui.text_editor import LayerTextEditor
 from slip.ui.canvas_settings import CanvasSettings
+from slip.ui.status_bar import SlipStatusBar
 from slip.ui.dock_title_bar import SlipDockTitleBar, create_dock_context_menu
 
 
@@ -77,7 +78,25 @@ class SlipMainWindow(QMainWindow):
         self.canvas_settings.sizeChanged.connect(self.layer_tree.set_canvas_size)
         self.canvas_settings.bgChanged.connect(self.layer_tree.set_canvas_bg)
 
+        # VS Code-Style Bottom Status Bar
+        self.status_bar = SlipStatusBar(self)
+        self.setStatusBar(self.status_bar)
+
+        self.undo_stack.indexChanged.connect(self._update_status_bar_last_action)
+        self.status_bar.undoRequested.connect(self.undo_stack.undo)
+
+        self.text_editor.parseStatusChanged.connect(self.status_bar.set_parse_status)
+        self.status_bar.autoSyncToggled.connect(self.text_editor.set_auto_sync)
+        self.text_editor.autoSyncChanged.connect(self.status_bar.set_auto_sync)
+        self.status_bar.parseStatusClicked.connect(self.text_editor.reveal_problems_or_jump)
+
         self._default_state = self.saveState()
+
+    def _update_status_bar_last_action(self, index=0):
+        if self.undo_stack.canUndo():
+            self.status_bar.set_last_action(self.undo_stack.undoText(), can_undo=True)
+        else:
+            self.status_bar.set_last_action(None, can_undo=False)
 
     def _on_tree_selection_changed(self, selected: list):
         layer = selected[0] if selected else None

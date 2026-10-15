@@ -3,13 +3,14 @@ SLIP Import Layer: Raster image layer with file metadata and modular loader for 
 """
 
 import os
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtWidgets import QFileDialog
 from slip.layers.transform_layer import TransformLayer
+from slip.core.image_loader import ImageLoader
 
 
 class ImportLayer(TransformLayer):
-    """Layer representing an imported raster image (PNG, JPG, JPEG)."""
+    """Layer representing an imported raster image (PNG, JPG, JPEG) with background loading."""
 
     # Modular Layer Registration Metadata
     LAYER_TYPE = "Import Layer"
@@ -27,17 +28,43 @@ class ImportLayer(TransformLayer):
 
         if image is not None:
             self.image = image
+            self.width = self.image.width()
+            self.height = self.image.height()
         elif file_path and os.path.isfile(file_path):
-            self.image = QImage(file_path)
+            cached = ImageLoader.instance().get_cached(file_path)
+            if cached is not None and not cached.isNull():
+                self.image = cached
+                self.width = self.image.width()
+                self.height = self.image.height()
+            else:
+                # Read dimensions instantly from header (<1ms) so layer and document canvas sizing are accurate
+                reader = QImageReader(file_path)
+                header_size = reader.size()
+                if header_size.isValid() and header_size.width() > 0 and header_size.height() > 0:
+                    self.width = header_size.width()
+                    self.height = header_size.height()
+                else:
+                    self.width = 0
+                    self.height = 0
+
+                self.image = QImage()
+                ImageLoader.instance().load_async(file_path, self._on_image_loaded)
         else:
             self.image = QImage()
+            self.width = 0
+            self.height = 0
 
-        self.width = self.image.width()
-        self.height = self.image.height()
+    def _on_image_loaded(self, img: QImage):
+        if img and not img.isNull():
+            self.image = img
+            if self.width <= 0 or self.height <= 0:
+                self.width = img.width()
+                self.height = img.height()
+            self.changed.emit()
 
     @property
     def is_valid(self) -> bool:
-        return not self.image.isNull()
+        return (not self.image.isNull()) or (bool(self.file_path) and os.path.isfile(self.file_path))
 
     @classmethod
     def from_file(cls, file_path: str):
@@ -62,6 +89,11 @@ class ImportLayer(TransformLayer):
         return None
 
 
+    def clone(self) -> "ImportLayer":
+        new_l = super().clone()
+        new_l.file_path = self.file_path
+        return new_l
+
     def to_dict(self) -> dict:
         d = super().to_dict()
         d["type"] = "import"
@@ -73,10 +105,20 @@ class ImportLayer(TransformLayer):
         new_path = d.get("path", d.get("file_path", None))
         if new_path and new_path != self.file_path and os.path.isfile(new_path):
             self.file_path = new_path
-            self.image = QImage(new_path)
-            self.width = self.image.width()
-            self.height = self.image.height()
-            changed = True
+            cached = ImageLoader.instance().get_cached(new_path)
+            if cached is not None and not cached.isNull():
+                self.image = cached
+                self.width = cached.width()
+                self.height = cached.height()
+                changed = True
+            else:
+                reader = QImageReader(new_path)
+                header_size = reader.size()
+                if header_size.isValid() and header_size.width() > 0 and header_size.height() > 0:
+                    self.width = header_size.width()
+                    self.height = header_size.height()
+                    changed = True
+                ImageLoader.instance().load_async(new_path, self._on_image_loaded)
         if changed:
             self.changed.emit()
         return changed

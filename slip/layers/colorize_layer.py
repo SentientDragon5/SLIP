@@ -20,7 +20,7 @@ class ColorizeLayer(BaseLayer):
     MENU_SHORTCUT = None
     LAYER_PROPERTIES = ("color", "strength")
 
-    def __init__(self, name: str = "Colorize", color: str | QColor = "#00E599", strength: float = 1.0):
+    def __init__(self, name: str = "Colorize", color: str | QColor = "#4C8BF5", strength: float = 1.0):
         super().__init__(name=name)
         self.color = QColor(color) if isinstance(color, str) else color
         self.strength = float(strength)  # 0.0 to 1.0
@@ -40,7 +40,7 @@ class ColorizeLayer(BaseLayer):
             self.color = c
             self.changed.emit()
 
-        layout.addWidget(inspector_color_row("Tint Color", lambda: self.color, set_col, QColor("#00E599"), widget))
+        layout.addWidget(inspector_color_row("Tint Color", lambda: self.color, set_col, QColor("#4C8BF5"), widget))
 
         def set_str(v):
             self.strength = v

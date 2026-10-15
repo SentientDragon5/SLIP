@@ -13,7 +13,7 @@ from slip.ui.inspector_widgets import (
 
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
-    LAYER_PROPERTIES = ("width", "height", "x", "y", "scale_x", "scale_y", "rotation")
+    LAYER_PROPERTIES = ()
 
     def __init__(self, name: str = "Transform Layer"):
         super().__init__(name=name)
@@ -101,6 +101,19 @@ class TransformLayer(BaseLayer):
         painter.scale(self.scale_x, self.scale_y)
         painter.drawImage(-self.width / 2.0, -self.height / 2.0, self.image)
         painter.end()
+
+    def clone(self) -> "TransformLayer":
+        new_l = super().clone()
+        new_l.width = self.width
+        new_l.height = self.height
+        new_l.x = self.x
+        new_l.y = self.y
+        new_l.scale_x = self.scale_x
+        new_l.scale_y = self.scale_y
+        new_l.rotation = self.rotation
+        if hasattr(self, "image") and not self.image.isNull():
+            new_l.image = self.image.copy()
+        return new_l
 
     def to_dict(self) -> dict:
         d = super().to_dict()

@@ -10,7 +10,26 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QImage
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
-from slip.layers import create_layer_from_dict, discover_layer_types
+
+
+class IndentedYamlDumper(yaml.SafeDumper):
+    """YAML Dumper ensuring sequence blocks indent with 2 spaces and short coordinate lists use flow style."""
+    def increase_indent(self, flow=False, indentless=False):
+        return super().increase_indent(flow, False)
+
+
+def _flow_seq_rep(dumper, data):
+    return dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=True)
+
+
+IndentedYamlDumper.add_representer(
+    list,
+    lambda dumper, data: (
+        _flow_seq_rep(dumper, data)
+        if all(isinstance(x, (int, float)) for x in data) and len(data) <= 4
+        else dumper.represent_list(data)
+    ),
+)
 
 
 class LayerTree(QObject):
@@ -216,6 +235,10 @@ class LayerTree(QObject):
     def _on_node_changed(self, node: BaseLayer):
         """Internal callback when a layer's changed signal fires."""
         if not self._is_updating:
+            # If document was unconfigured or defaulted to 512x512 with only 1 root layer and node now has dimensions:
+            if (self.width <= 0 or self.height <= 0 or (self.width == 512 and self.height == 512 and len(self.root_layers) == 1)):
+                if node and hasattr(node, "width") and hasattr(node, "height") and node.width > 0 and node.height > 0:
+                    self.set_canvas_size(node.width, node.height)
             self.node_modified.emit(node)
 
     # -------------------------------------------------------------------------
@@ -234,8 +257,8 @@ class LayerTree(QObject):
         }
 
     def to_yaml(self) -> str:
-        """Serialize document to a formatted YAML string."""
-        return yaml.safe_dump(self.to_dict(), sort_keys=False, default_flow_style=False, indent=2)
+        """Serialize document to a formatted YAML string with clean indentation and vector formatting."""
+        return yaml.dump(self.to_dict(), Dumper=IndentedYamlDumper, sort_keys=False, default_flow_style=False, indent=2)
 
     def from_dict(self, data: dict):
         """Reconstruct document directly from dictionary in-place."""
@@ -567,6 +590,7 @@ class LayerTree(QObject):
                     topology_changed = True
             else:
                 # New layer created
+                from slip.layers import create_layer_from_dict
                 new_l = create_layer_from_dict(d)
                 if new_l:
                     new_l.changed.connect(lambda l=new_l: self._on_node_changed(l))

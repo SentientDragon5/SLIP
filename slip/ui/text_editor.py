@@ -9,6 +9,7 @@ Features:
 """
 
 import re
+import yaml
 from PySide6.QtCore import Qt, QTimer, Signal, QRect, QSize, QRegularExpression
 from PySide6.QtGui import (
     QFont, QTextCursor, QColor, QKeySequence, QShortcut,
@@ -21,8 +22,13 @@ from PySide6.QtWidgets import (
 )
 from slip.core.layer_tree import LayerTree
 from slip.ui.theme import (
-    COLOR_BG_INPUT, COLOR_BORDER, COLOR_HIGHLIGHT,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY
+    COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_HOVER,
+    COLOR_BORDER, COLOR_BORDER_FOCUS, COLOR_HIGHLIGHT, COLOR_SELECTION,
+    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
+    COLOR_WARNING, COLOR_WARNING_BG, COLOR_WARNING_BORDER, COLOR_INFO,
+    CODE_EDITOR_STYLE, ERROR_PANEL_STYLE, ERROR_LIST_STYLE, ERROR_BADGE_STYLE,
+    BUTTON_PRIMARY_STYLE, BUTTON_STYLE,
+    SYNTAX_PALETTE
 )
 
 
@@ -56,48 +62,48 @@ class YamlSyntaxHighlighter(QSyntaxHighlighter):
                 f.setFontItalic(True)
             return f
 
-        # 1. Keys (e.g. 'document:', 'layers:', 'exposure:') -> Highlight green/mint
+        # 1. Keys (e.g. 'document:', 'layers:', 'exposure:') -> Studio Blue
         self.rules.append((
             QRegularExpression(r"^\s*(-?\s*)([a-zA-Z0-9_\-]+)\s*:"),
-            fmt("#00E599", bold=True)
+            fmt(SYNTAX_PALETTE["key"], bold=True)
         ))
         self.rules.append((
             QRegularExpression(r"\b([a-zA-Z0-9_\-]+)\s*:"),
-            fmt("#00E599", bold=True)
+            fmt(SYNTAX_PALETTE["key"], bold=True)
         ))
 
         # 2. List bullet '-'
         self.rules.append((
             QRegularExpression(r"^\s*-\s+"),
-            fmt("#E5C07B", bold=True)
+            fmt(SYNTAX_PALETTE["bullet"], bold=True)
         ))
 
         # 3. Numeric values (integers, floats, negative values)
         self.rules.append((
             QRegularExpression(r"\b-?[0-9]+(\.[0-9]+)?\b"),
-            fmt("#D19A66")
+            fmt(SYNTAX_PALETTE["number"])
         ))
 
         # 4. Booleans & Null
         self.rules.append((
             QRegularExpression(r"\b(true|false|null|True|False|None)\b"),
-            fmt("#C678DD", bold=True)
+            fmt(SYNTAX_PALETTE["boolean"], bold=True)
         ))
 
         # 5. Strings ("..." or '...')
         self.rules.append((
             QRegularExpression(r'"[^"\\]*(\\.[^"\\]*)*"'),
-            fmt("#98C379")
+            fmt(SYNTAX_PALETTE["string"])
         ))
         self.rules.append((
             QRegularExpression(r"'[^'\\]*(\\.[^'\\]*)*'"),
-            fmt("#98C379")
+            fmt(SYNTAX_PALETTE["string"])
         ))
 
         # 6. Comments (# ...)
         self.rules.append((
             QRegularExpression(r"#[^\n]*"),
-            fmt("#5C6370", italic=True)
+            fmt(SYNTAX_PALETTE["comment"], italic=True)
         ))
 
     def highlightBlock(self, text: str):
@@ -115,24 +121,14 @@ class YamlCodeEditor(QPlainTextEdit):
         super().__init__(parent)
         self.setLineWrapMode(QPlainTextEdit.NoWrap)
 
-        font = QFont("Consolas, Cascadia Code, Courier New, monospace", 10)
+        font = QFont()
+        font.setFamilies(["Cascadia Code", "Consolas", "Courier New", "monospace"])
+        font.setPointSize(10)
         font.setStyleHint(QFont.Monospace)
         self.setFont(font)
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(' ') * 2)
 
-        self.setStyleSheet(f"""
-            QPlainTextEdit {{
-                background-color: {COLOR_BG_INPUT};
-                color: {COLOR_TEXT_PRIMARY};
-                border: 1px solid {COLOR_BORDER};
-                border-radius: 4px;
-                selection-background-color: #2D303B;
-                selection-color: {COLOR_HIGHLIGHT};
-            }}
-            QPlainTextEdit:focus {{
-                border-color: {COLOR_HIGHLIGHT};
-            }}
-        """)
+        self.setStyleSheet(CODE_EDITOR_STYLE)
 
         # Components
         self._error_line: int | None = None
@@ -196,8 +192,8 @@ class YamlCodeEditor(QPlainTextEdit):
 
     def line_number_area_paint_event(self, event):
         painter = QPainter(self.line_number_area)
-        painter.fillRect(event.rect(), QColor("#16171B"))
-        painter.setPen(QColor("#2B2E37"))
+        painter.fillRect(event.rect(), QColor(COLOR_BG_INPUT))
+        painter.setPen(QColor(COLOR_BORDER))
         painter.drawLine(self.line_number_area.width() - 1, event.rect().top(), self.line_number_area.width() - 1, event.rect().bottom())
 
         block = self.firstVisibleBlock()
@@ -215,13 +211,13 @@ class YamlCodeEditor(QPlainTextEdit):
 
                 if is_error:
                     # Draw red accent bar on gutter left edge
-                    painter.fillRect(0, top + 1, 3, self.fontMetrics().height() - 2, QColor("#FF4555"))
-                    painter.setPen(QColor("#FF6B7A"))
+                    painter.fillRect(0, top + 1, 3, self.fontMetrics().height() - 2, QColor(COLOR_WARNING))
+                    painter.setPen(QColor(COLOR_WARNING))
                     err_font = QFont(self.font())
                     err_font.setBold(True)
                     painter.setFont(err_font)
                 else:
-                    painter.setPen(QColor("#00E599") if is_current else QColor("#555968"))
+                    painter.setPen(QColor(COLOR_HIGHLIGHT) if is_current else QColor(COLOR_TEXT_MUTED))
                     painter.setFont(self.font())
 
                 painter.drawText(0, top, self.line_number_area.width() - 8, self.fontMetrics().height(), Qt.AlignRight, number)
@@ -236,7 +232,7 @@ class YamlCodeEditor(QPlainTextEdit):
         if not self.isReadOnly():
             # 1. Current cursor line selection
             selection = QTextEdit.ExtraSelection()
-            line_color = QColor("#1D2028")
+            line_color = QColor(COLOR_BG_HOVER)
             selection.format.setBackground(line_color)
             selection.format.setProperty(QTextFormat.FullWidthSelection, True)
             selection.cursor = self.textCursor()
@@ -248,7 +244,7 @@ class YamlCodeEditor(QPlainTextEdit):
                 err_block = self.document().findBlockByNumber(self._error_line - 1)
                 if err_block.isValid():
                     err_sel = QTextEdit.ExtraSelection()
-                    err_sel.format.setBackground(QColor("#3A1921"))
+                    err_sel.format.setBackground(QColor(COLOR_WARNING_BG))
                     err_sel.format.setProperty(QTextFormat.FullWidthSelection, True)
                     err_sel.cursor = QTextCursor(err_block)
                     err_sel.cursor.clearSelection()
@@ -344,17 +340,35 @@ class YamlCodeEditor(QPlainTextEdit):
         super().keyPressEvent(event)
 
     def _handle_enter(self):
-        """Auto-indent newline to match current block, plus 2 spaces if line ends with colon."""
+        """Auto-indent newline to match current block, plus smart list item property alignment."""
         cursor = self.textCursor()
         block_text = cursor.block().text()
         col = cursor.positionInBlock()
         preceding = block_text[:col]
 
-        # Extract leading spaces
+        # 1. If user pressed enter on an empty bullet line (e.g. '  - '), delete bullet and dedent
+        m_empty_bullet = re.match(r"^(\s*)-\s*$", preceding)
+        if m_empty_bullet:
+            base_indent = m_empty_bullet.group(1)
+            cursor.movePosition(QTextCursor.StartOfLine)
+            cursor.movePosition(QTextCursor.EndOfLine, QTextCursor.KeepAnchor)
+            cursor.insertText(base_indent)
+            self.setTextCursor(cursor)
+            return
+
+        # 2. Check if line starts a list item (e.g. '  - name: ...')
+        m_item = re.match(r"^(\s*)-\s+", preceding)
+        if m_item:
+            base_indent = m_item.group(1)
+            # Subsequent lines of this item align with the key after "- "
+            indent = base_indent + "    " if preceding.rstrip().endswith(":") else base_indent + "  "
+            cursor.insertText("\n" + indent)
+            self.setTextCursor(cursor)
+            return
+
+        # 3. Standard indentation
         match = re.match(r"^(\s*)", block_text)
         indent = match.group(1) if match else ""
-
-        # If preceding text ends with ':', increase indent by 2 spaces
         if preceding.rstrip().endswith(":"):
             indent += "  "
 
@@ -489,28 +503,19 @@ class ErrorItemWidget(QWidget):
         loc_str = f"Line {line}, Col {col}" if line is not None else "General"
 
         badge = QLabel(loc_str)
-        badge.setStyleSheet("""
-            background-color: #381920;
-            color: #FF6B7A;
-            font-size: 10px;
-            font-weight: 700;
-            font-family: Consolas, Cascadia Code, monospace;
-            padding: 2px 7px;
-            border-radius: 3px;
-            border: 1px solid #5C222E;
-        """)
+        badge.setStyleSheet(ERROR_BADGE_STYLE)
         row1.addWidget(badge)
 
         prob_text = err.get("problem") or err.get("message", "Error")
         problem_lbl = QLabel(prob_text)
-        problem_lbl.setStyleSheet("color: #F0F2F5; font-size: 11px; font-weight: 600;")
+        problem_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; font-weight: 600;")
         problem_lbl.setWordWrap(True)
         row1.addWidget(problem_lbl, 1)
 
         err_type = err.get("type", "").upper()
         if err_type:
             type_lbl = QLabel(err_type)
-            type_lbl.setStyleSheet("color: #7B8194; font-size: 9px; font-weight: 700;")
+            type_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 9px; font-weight: 700;")
             row1.addWidget(type_lbl)
 
         layout.addLayout(row1)
@@ -526,7 +531,7 @@ class ErrorItemWidget(QWidget):
 
         if sub_items:
             sub_lbl = QLabel("  •  ".join(sub_items))
-            sub_lbl.setStyleSheet("color: #8C92A4; font-size: 10px; font-family: Consolas, monospace;")
+            sub_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-family: Consolas, monospace;")
             sub_lbl.setWordWrap(True)
             layout.addWidget(sub_lbl)
 
@@ -538,13 +543,7 @@ class ErrorPanel(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("ErrorPanel")
-        self.setStyleSheet("""
-            QFrame#ErrorPanel {
-                background-color: #15161A;
-                border: 1px solid #381C23;
-                border-radius: 4px;
-            }
-        """)
+        self.setStyleSheet(ERROR_PANEL_STYLE)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -557,31 +556,31 @@ class ErrorPanel(QFrame):
         hl.setContentsMargins(6, 0, 4, 0)
         hl.setSpacing(6)
 
-        self.title_lbl = QLabel("⚠ Problems (0)")
-        self.title_lbl.setStyleSheet("color: #FF6B7A; font-size: 11px; font-weight: 700;")
+        self.title_lbl = QLabel("Problems (0)")
+        self.title_lbl.setStyleSheet(f"color: {COLOR_WARNING}; font-size: 11px; font-weight: 700;")
         hl.addWidget(self.title_lbl, 1)
 
         hint_lbl = QLabel("Click an error to jump to line")
-        hint_lbl.setStyleSheet("color: #6C7284; font-size: 10px; font-style: italic;")
+        hint_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-style: italic;")
         hl.addWidget(hint_lbl)
 
-        close_btn = QPushButton("✕")
+        close_btn = QPushButton("X")
         close_btn.setFixedSize(18, 18)
         close_btn.setToolTip("Dismiss Problems panel")
         close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet("""
-            QPushButton {
+        close_btn.setStyleSheet(f"""
+            QPushButton {{
                 background-color: transparent;
                 border: none;
-                color: #808698;
+                color: {COLOR_TEXT_SECONDARY};
                 font-size: 11px;
                 font-weight: 700;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 color: #FFFFFF;
-                background-color: #2D2126;
+                background-color: {COLOR_BG_HOVER};
                 border-radius: 3px;
-            }
+            }}
         """)
         close_btn.clicked.connect(self.hide)
         hl.addWidget(close_btn)
@@ -590,24 +589,7 @@ class ErrorPanel(QFrame):
 
         # Error List Widget
         self.list_widget = QListWidget()
-        self.list_widget.setStyleSheet("""
-            QListWidget {
-                background-color: #191A20;
-                border: 1px solid #282128;
-                border-radius: 3px;
-                outline: none;
-            }
-            QListWidget::item {
-                border-bottom: 1px solid #232028;
-                padding: 0px;
-            }
-            QListWidget::item:hover {
-                background-color: #24222B;
-            }
-            QListWidget::item:selected {
-                background-color: #331F27;
-            }
-        """)
+        self.list_widget.setStyleSheet(ERROR_LIST_STYLE)
         self.list_widget.setMaximumHeight(140)
         self.list_widget.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.list_widget)
@@ -620,7 +602,7 @@ class ErrorPanel(QFrame):
 
         count = len(errors)
         err_word = "Problem" if count == 1 else "Problems"
-        self.title_lbl.setText(f"⚠ {err_word} ({count})")
+        self.title_lbl.setText(f"{err_word} ({count})")
 
         for err in errors:
             item = QListWidgetItem()
@@ -640,12 +622,15 @@ class ErrorPanel(QFrame):
 class LayerTextEditor(QWidget):
     """Declarative YAML Text Editor dock widget interfacing directly with the backend LayerTree."""
     stateCommitted = Signal(str)
+    parseStatusChanged = Signal(bool, int)
+    autoSyncChanged = Signal(bool)
 
     def __init__(self, layer_tree: LayerTree, parent=None):
         super().__init__(parent)
         self.layer_tree = layer_tree
         self.setAttribute(Qt.WA_StyledBackground, True)
 
+        self.auto_sync_enabled = True
         self._is_syncing_from_backend = False
         self._debounce_timer = QTimer(self)
         self._debounce_timer.setSingleShot(True)
@@ -673,7 +658,7 @@ class LayerTextEditor(QWidget):
         bl.setContentsMargins(4, 0, 4, 0)
         bl.setSpacing(6)
 
-        self.status_lbl = QLabel("✓ Synced")
+        self.status_lbl = QLabel("Synced")
         self.status_lbl.setCursor(Qt.PointingHandCursor)
         self.status_lbl.mousePressEvent = self._on_status_clicked
         self.status_lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 11px; font-weight: 500;")
@@ -683,22 +668,7 @@ class LayerTextEditor(QWidget):
         self.apply_btn.setFixedHeight(20)
         self.apply_btn.setToolTip("Apply YAML changes immediately (Ctrl+Enter)")
         self.apply_btn.setCursor(Qt.PointingHandCursor)
-        self.apply_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: #22242B;
-                border: 1px solid {COLOR_BORDER};
-                border-radius: 3px;
-                padding: 2px 10px;
-                font-size: 11px;
-                font-weight: 600;
-                color: {COLOR_TEXT_PRIMARY};
-            }}
-            QPushButton:hover {{
-                background-color: {COLOR_HIGHLIGHT};
-                color: #121316;
-                border-color: {COLOR_HIGHLIGHT};
-            }}
-        """)
+        self.apply_btn.setStyleSheet(BUTTON_PRIMARY_STYLE)
         self.apply_btn.clicked.connect(self._apply_text_to_backend)
         bl.addWidget(self.apply_btn)
 
@@ -752,13 +722,55 @@ class LayerTextEditor(QWidget):
         finally:
             self._is_syncing_from_backend = False
 
+    def set_auto_sync(self, enabled: bool):
+        """Set whether text edits automatically apply on typing or wait for manual apply."""
+        self.auto_sync_enabled = bool(enabled)
+        self.autoSyncChanged.emit(self.auto_sync_enabled)
+        if self.auto_sync_enabled:
+            # If there are unapplied changes, apply now
+            self._apply_text_to_backend()
+        else:
+            self._debounce_timer.stop()
+            self.status_lbl.setText("Auto Sync: OFF (Wait for Apply)")
+            self.status_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
+
+    def reveal_problems_or_jump(self):
+        """Show error list panel or jump to first problem line."""
+        if self.error_panel.list_widget.count() > 0:
+            self.error_panel.setVisible(True)
+            item = self.error_panel.list_widget.item(0)
+            if item:
+                card = self.error_panel.list_widget.itemWidget(item)
+                if card and hasattr(card, "err"):
+                    self._on_error_selected(card.err)
+
     def _on_text_edited(self):
-        """User modified text in the editor -> debounce apply."""
+        """User modified text in the editor -> debounce apply if auto-sync enabled, else validate syntax."""
         if self._is_syncing_from_backend:
             return
-        self.status_lbl.setText("✎ Editing...")
-        self.status_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
-        self._debounce_timer.start(400)
+
+        self._validate_syntax_live()
+
+        if self.auto_sync_enabled:
+            self.status_lbl.setText("Editing...")
+            self.status_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
+            self._debounce_timer.start(400)
+        else:
+            self.status_lbl.setText("Unapplied Changes (Click Apply or Ctrl+Enter)")
+            self.status_lbl.setStyleSheet(f"color: {COLOR_INFO}; font-size: 11px; font-weight: 500;")
+
+    def _validate_syntax_live(self):
+        """Lightweight live syntax validation while typing to update parse status."""
+        text = self.editor.toPlainText().strip()
+        if not text:
+            return
+        try:
+            yaml.safe_load(text)
+            self.parseStatusChanged.emit(True, 0)
+        except yaml.YAMLError as e:
+            pm = getattr(e, "problem_mark", None)
+            line = (pm.line + 1) if pm else None
+            self.parseStatusChanged.emit(False, 1)
 
     def _apply_text_to_backend(self):
         """Apply current text to backend LayerTree via diff-aware reconciliation."""
@@ -787,9 +799,10 @@ class LayerTextEditor(QWidget):
             self._set_status_error(errors)
 
     def _set_status_ok(self):
-        self.status_lbl.setText("✓ Synced")
+        self.status_lbl.setText("Synced")
         self.status_lbl.setToolTip("YAML matches backend state and is completely valid.")
         self.status_lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 11px; font-weight: 500;")
+        self.parseStatusChanged.emit(True, 0)
 
     def _set_status_error(self, errors: list[dict]):
         count = len(errors)
@@ -798,6 +811,7 @@ class LayerTextEditor(QWidget):
         first_line = errors[0].get("line") if errors else None
         loc_str = f"Line {first_line}: " if first_line else ""
 
-        self.status_lbl.setText(f"⚠ {count} {err_word} — {loc_str}{first_prob}")
+        self.status_lbl.setText(f"{count} {err_word} - {loc_str}{first_prob}")
         self.status_lbl.setToolTip(f"{count} {err_word} found. Click here to toggle the Problems panel.")
-        self.status_lbl.setStyleSheet("color: #FF6B7A; font-size: 11px; font-weight: 600;")
+        self.status_lbl.setStyleSheet(f"color: {COLOR_WARNING}; font-size: 11px; font-weight: 600;")
+        self.parseStatusChanged.emit(False, count)
