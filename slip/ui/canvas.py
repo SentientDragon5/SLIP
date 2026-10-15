@@ -146,7 +146,7 @@ class CanvasView(QGraphicsView):
             if not layer.visible:
                 continue
 
-            # Raster / Transform Layers (e.g., PNGLayer)
+            # Raster / Transform Layers (e.g., ImportLayer)
             if hasattr(layer, "image") and not layer.image.isNull():
                 painter = QPainter(comp)
                 painter.setRenderHint(QPainter.SmoothPixmapTransform)

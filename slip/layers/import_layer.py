@@ -1,5 +1,5 @@
 """
-SLIP PNG Layer: Raster image layer with file metadata and modular loader.
+SLIP Import Layer: Raster image layer with file metadata and modular loader for PNG, JPG, and JPEG.
 """
 
 import os
@@ -8,19 +8,19 @@ from PySide6.QtWidgets import QFileDialog
 from slip.layers.transform_layer import TransformLayer
 
 
-class PNGLayer(TransformLayer):
-    """Layer representing an imported PNG raster image."""
+class ImportLayer(TransformLayer):
+    """Layer representing an imported raster image (PNG, JPG, JPEG)."""
 
     # Modular Layer Registration Metadata
-    LAYER_TYPE = "PNG Image"
-    FILE_EXTENSIONS = (".png",)
-    CLI_FLAG = "--import_png"
+    LAYER_TYPE = "Import Layer"
+    FILE_EXTENSIONS = (".png", ".jpg", ".jpeg")
+    CLI_FLAG = "--import"
     MENU_PARENT = ("&File", "&Import")
-    MENU_LABEL = "&PNG"
+    MENU_LABEL = "&Import Layer"
     MENU_SHORTCUT = None
 
     def __init__(self, file_path: str = "", name: str = None, image: QImage = None):
-        layer_name = name or (os.path.basename(file_path) if file_path else "PNG Layer")
+        layer_name = name or (os.path.basename(file_path) if file_path else "Import Layer")
         super().__init__(name=layer_name)
         self.file_path = file_path
 
@@ -40,7 +40,7 @@ class PNGLayer(TransformLayer):
 
     @classmethod
     def from_file(cls, file_path: str):
-        """Modular constructor from a PNG file path."""
+        """Modular constructor from an image file path (PNG, JPG, JPEG)."""
         if os.path.isfile(file_path):
             layer = cls(file_path=file_path)
             if layer.is_valid:
@@ -51,11 +51,15 @@ class PNGLayer(TransformLayer):
     def create_layer(cls, parent_widget=None):
         """Interactive file dialog creation."""
         path, _ = QFileDialog.getOpenFileName(
-            parent_widget, "Import PNG", "", "PNG Images (*.png);;All Files (*.*)"
+            parent_widget,
+            "Import Image",
+            "",
+            "Image Files (*.png *.jpg *.jpeg);;PNG Images (*.png);;JPEG Images (*.jpg *.jpeg);;All Files (*.*)"
         )
         if path:
             return cls.from_file(path)
         return None
 
     def __repr__(self) -> str:
-        return f"<PNGLayer '{self.name}' ({self.width}x{self.height}) pos=({self.x},{self.y})>"
+        return f"<ImportLayer '{self.name}' ({self.width}x{self.height}) pos=({self.x},{self.y})>"
+

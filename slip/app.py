@@ -18,10 +18,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="SLIP: Scriptable Layered Image Processor")
 
     for cls in layer_classes:
-        flag = getattr(cls, "CLI_FLAG", None) or (f"--import_{cls.FILE_EXTENSIONS[0].lstrip('.')}" if getattr(cls, "FILE_EXTENSIONS", ()) else None)
+        flag = getattr(cls, "CLI_FLAG", None)
         if flag:
             action = "append" if getattr(cls, "FILE_EXTENSIONS", ()) else "count"
-            parser.add_argument(flag, action=action, default=[] if action == "append" else 0)
+            dest = flag.lstrip("-").replace("-", "_")
+            parser.add_argument(flag, dest=dest, action=action, default=[] if action == "append" else 0)
 
     parser.add_argument("files", nargs="*", default=[])
     args, _ = parser.parse_known_args(argv)
@@ -35,7 +36,7 @@ def main(argv=None):
 
     # CLI flag imports
     for cls in layer_classes:
-        flag = getattr(cls, "CLI_FLAG", None) or (f"--import_{cls.FILE_EXTENSIONS[0].lstrip('.')}" if getattr(cls, "FILE_EXTENSIONS", ()) else None)
+        flag = getattr(cls, "CLI_FLAG", None)
         if flag:
             val = getattr(args, flag.lstrip("-").replace("-", "_"), None)
             if isinstance(val, list):

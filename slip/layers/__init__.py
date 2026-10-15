@@ -7,6 +7,7 @@ import importlib
 import inspect
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
+from slip.layers.import_layer import ImportLayer
 
 
 def discover_layer_types() -> list[type[BaseLayer]]:

@@ -353,6 +353,7 @@ class LayerInspector(QWidget):
             "Saturation": "layer_saturation",
             "Colorize": "layer_colorize",
             "Remove Background": "layer_remove_bg",
+            "Import Layer": "layer_image",
         }
         icon_name = icons.get(getattr(layer, "LAYER_TYPE", ""), "layer_image")
         self.type_icon.setPixmap(get_pixmap(icon_name, "#00E599", 16))

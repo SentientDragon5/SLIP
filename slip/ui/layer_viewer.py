@@ -47,6 +47,7 @@ class LayerItemWidget(QWidget):
             "Saturation": "layer_saturation",
             "Colorize": "layer_colorize",
             "Remove Background": "layer_remove_bg",
+            "Import Layer": "layer_image",
         }
         icon_name = icons.get(getattr(self.layer, "LAYER_TYPE", ""), "layer_image")
         col = "#00E599" if self.layer.visible else "#555968"
