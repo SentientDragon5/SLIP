@@ -2,7 +2,7 @@
 SLIP Canvas Settings: Document Dimensions and Background Color Inspector Tab.
 """
 
-from PySide6.QtCore import Signal, QSize
+from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QGroupBox, QFormLayout, QCheckBox, QPushButton, QColorDialog
 from slip.ui.draggable_spinbox import DraggableSpinBox
@@ -15,6 +15,7 @@ class CanvasSettings(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self._updating = False
         self._custom_color = QColor("#FFFFFF")
 

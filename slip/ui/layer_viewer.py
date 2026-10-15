@@ -42,7 +42,13 @@ class LayerItemWidget(QWidget):
 
     def update_state(self):
         self.name_lbl.setText(self.layer.name)
-        icon_name = "layer_exposure" if isinstance(self.layer, ExposureLayer) else "layer_image"
+        icons = {
+            "Exposure": "layer_exposure",
+            "Saturation": "layer_saturation",
+            "Colorize": "layer_colorize",
+            "Remove Background": "layer_remove_bg",
+        }
+        icon_name = icons.get(getattr(self.layer, "LAYER_TYPE", ""), "layer_image")
         col = "#00E599" if self.layer.visible else "#555968"
         self.type_icon.setPixmap(get_pixmap(icon_name, col, 14))
         self.eye_btn.setIcon(get_icon("eye_open" if self.layer.visible else "eye_closed", col, 14))
@@ -62,6 +68,7 @@ class LayerViewer(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.layers: list[BaseLayer] = []
 
         layout = QVBoxLayout(self)

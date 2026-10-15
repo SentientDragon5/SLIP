@@ -153,6 +153,7 @@ class SlipMainWindow(QMainWindow):
             dock.setMinimumWidth(min_w)
         if isinstance(widget, QLabel):
             widget.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 12px; padding: 12px;")
+        widget.setAttribute(Qt.WA_StyledBackground, True)
         dock.setWidget(widget)
         dock._tab_titlebar = SlipDockTitleBar(dock, self)
         dock._empty_titlebar = QWidget()

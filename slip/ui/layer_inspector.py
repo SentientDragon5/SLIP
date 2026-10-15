@@ -3,14 +3,18 @@ SLIP Layer Inspector: Godot-style Inspector with ScrollArea, Vector2 Aspect-Lock
 """
 
 from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QSlider, QComboBox, QCheckBox, QPushButton,
-    QScrollArea, QFrame
+    QScrollArea, QFrame, QColorDialog
 )
 from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.exposure_layer import ExposureLayer
+from slip.layers.saturation_layer import SaturationLayer
+from slip.layers.colorize_layer import ColorizeLayer
+from slip.layers.remove_background_layer import RemoveBackgroundLayer
 from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
 from slip.ui.icons import get_icon, get_pixmap
 
@@ -130,6 +134,7 @@ class LayerInspector(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self._current_layer = None
         self._updating = False
 
@@ -209,7 +214,47 @@ class LayerInspector(QWidget):
         self.gam_spin, self.gam_reset = self._spin_row("Gamma", 0.01, 10.0, 0.05, 1.0, "", "gamma", el, 2)
         c_layout.addWidget(self.exp_group)
 
-        # 4. Appearance Section
+        # 4. Saturation Section
+        self.sat_group = QWidget()
+        sl = QVBoxLayout(self.sat_group)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(4)
+        sl.addWidget(self._header("Saturation Adjustment"))
+        self.sat_spin, self.sat_reset = self._spin_row("Saturation", 0.0, 5.0, 0.05, 1.0, "x", "saturation", sl, 2)
+        c_layout.addWidget(self.sat_group)
+
+        # 5. Colorize Section
+        self.col_group = QWidget()
+        cl = QVBoxLayout(self.col_group)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(4)
+        cl.addWidget(self._header("Colorize Adjustment"))
+
+        self.col_btn = QPushButton(" #00E599 ")
+        self.col_btn.setFixedHeight(24)
+        self.col_btn.clicked.connect(self._pick_colorize_color)
+        cl.addWidget(self._row("Tint Color", self.col_btn))
+
+        self.col_strength_spin, self.col_strength_reset = self._spin_row("Strength", 0.0, 1.0, 0.05, 1.0, "", "strength", cl, 2)
+        c_layout.addWidget(self.col_group)
+
+        # 6. Remove Background Section
+        self.rm_bg_group = QWidget()
+        rl = QVBoxLayout(self.rm_bg_group)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(4)
+        rl.addWidget(self._header("Remove Background"))
+
+        self.rm_key_btn = QPushButton(" #FFFFFF ")
+        self.rm_key_btn.setFixedHeight(24)
+        self.rm_key_btn.clicked.connect(self._pick_key_color)
+        rl.addWidget(self._row("Key Color", self.rm_key_btn))
+
+        self.rm_tol_spin, self.rm_tol_reset = self._spin_row("Tolerance", 0.0, 1.0, 0.01, 0.15, "", "tolerance", rl, 3)
+        self.rm_feather_spin, self.rm_feather_reset = self._spin_row("Feather", 0.0, 0.5, 0.01, 0.05, "", "feather", rl, 3)
+        c_layout.addWidget(self.rm_bg_group)
+
+        # 7. Appearance Section
         c_layout.addWidget(self._header("Appearance"))
 
         op_w = QWidget()
@@ -303,7 +348,13 @@ class LayerInspector(QWidget):
         self.placeholder.hide()
         self.name_edit.setText(layer.name)
 
-        icon_name = "layer_exposure" if isinstance(layer, ExposureLayer) else "layer_image"
+        icons = {
+            "Exposure": "layer_exposure",
+            "Saturation": "layer_saturation",
+            "Colorize": "layer_colorize",
+            "Remove Background": "layer_remove_bg",
+        }
+        icon_name = icons.get(getattr(layer, "LAYER_TYPE", ""), "layer_image")
         self.type_icon.setPixmap(get_pixmap(icon_name, "#00E599", 16))
 
         # Transform
@@ -329,6 +380,31 @@ class LayerInspector(QWidget):
             self.gam_spin.setValue(layer.gamma)
             self.gam_reset.setVisible(abs(layer.gamma - 1.0) > 1e-3)
 
+        # Saturation
+        is_sat = isinstance(layer, SaturationLayer)
+        self.sat_group.setVisible(is_sat)
+        if is_sat:
+            self.sat_spin.setValue(layer.saturation)
+            self.sat_reset.setVisible(abs(layer.saturation - 1.0) > 1e-3)
+
+        # Colorize
+        is_col = isinstance(layer, ColorizeLayer)
+        self.col_group.setVisible(is_col)
+        if is_col:
+            self._update_color_btn(self.col_btn, layer.color)
+            self.col_strength_spin.setValue(layer.strength)
+            self.col_strength_reset.setVisible(abs(layer.strength - 1.0) > 1e-3)
+
+        # Remove Background
+        is_rm_bg = isinstance(layer, RemoveBackgroundLayer)
+        self.rm_bg_group.setVisible(is_rm_bg)
+        if is_rm_bg:
+            self._update_color_btn(self.rm_key_btn, layer.key_color)
+            self.rm_tol_spin.setValue(layer.tolerance)
+            self.rm_tol_reset.setVisible(abs(layer.tolerance - 0.15) > 1e-3)
+            self.rm_feather_spin.setValue(layer.feather)
+            self.rm_feather_reset.setVisible(abs(layer.feather - 0.05) > 1e-3)
+
         # Appearance
         op_pct = int(layer.opacity * 100)
         self.op_slider.setValue(op_pct)
@@ -341,6 +417,29 @@ class LayerInspector(QWidget):
 
         self._updating = False
         self.scroll_area.show()
+
+    def _update_color_btn(self, btn: QPushButton, color: QColor):
+        h = color.name().upper()
+        lum = (color.red() * 299 + color.green() * 587 + color.blue() * 114) / 1000
+        fg = "#000000" if lum > 128 else "#FFFFFF"
+        btn.setText(f" {h} ")
+        btn.setStyleSheet(f"QPushButton {{ background-color: {h}; color: {fg}; font-weight: 600; border: 1px solid #363A48; border-radius: 3px; padding: 2px; }}")
+
+    def _pick_colorize_color(self):
+        if isinstance(self._current_layer, ColorizeLayer):
+            dlg = QColorDialog(self._current_layer.color, self)
+            if dlg.exec():
+                self._current_layer.color = dlg.selectedColor()
+                self._update_color_btn(self.col_btn, self._current_layer.color)
+                self.layerModified.emit(self._current_layer)
+
+    def _pick_key_color(self):
+        if isinstance(self._current_layer, RemoveBackgroundLayer):
+            dlg = QColorDialog(self._current_layer.key_color, self)
+            if dlg.exec():
+                self._current_layer.key_color = dlg.selectedColor()
+                self._update_color_btn(self.rm_key_btn, self._current_layer.key_color)
+                self.layerModified.emit(self._current_layer)
 
     def _sync(self, attr: str, val):
         if not self._updating and self._current_layer:
