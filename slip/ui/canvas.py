@@ -124,6 +124,12 @@ class CanvasView(QGraphicsView):
         """Re-composite the document whenever any layer properties change."""
         self.render_composite()
 
+    def _render_layer(self, layer: BaseLayer, target_comp: QImage):
+        """Recursively render a layer into the target composite buffer."""
+        if not layer.visible or layer.opacity <= 0.0:
+            return
+        layer.render(target_comp, self._render_layer)
+
     def render_composite(self):
         """Re-composite all visible layers (bottom-to-top) into the central document buffer."""
         if self.canvas_width <= 0 or self.canvas_height <= 0:
@@ -132,40 +138,9 @@ class CanvasView(QGraphicsView):
         comp = QImage(self.canvas_width, self.canvas_height, QImage.Format_ARGB32_Premultiplied)
         comp.fill(Qt.transparent)
 
-        blend_modes = {
-            "Normal": QPainter.CompositionMode_SourceOver,
-            "Multiply": QPainter.CompositionMode_Multiply,
-            "Screen": QPainter.CompositionMode_Screen,
-            "Overlay": QPainter.CompositionMode_Overlay,
-            "Darken": QPainter.CompositionMode_Darken,
-            "Lighten": QPainter.CompositionMode_Lighten,
-        }
-
         # Render from bottom to top (index 0 in self.layers is visually on top)
         for layer in reversed(self.layers):
-            if not layer.visible:
-                continue
-
-            # Raster / Transform Layers (e.g., ImportLayer)
-            if hasattr(layer, "image") and not layer.image.isNull():
-                painter = QPainter(comp)
-                painter.setRenderHint(QPainter.SmoothPixmapTransform)
-                painter.setOpacity(layer.opacity)
-                painter.setCompositionMode(blend_modes.get(layer.blend_mode, QPainter.CompositionMode_SourceOver))
-
-                # Center in canvas + translate position
-                painter.translate(
-                    self.canvas_width / 2.0 + getattr(layer, "x", 0.0),
-                    self.canvas_height / 2.0 + getattr(layer, "y", 0.0)
-                )
-                painter.rotate(getattr(layer, "rotation", 0.0))
-                painter.scale(getattr(layer, "scale_x", 1.0), getattr(layer, "scale_y", 1.0))
-                painter.drawImage(-layer.width / 2.0, -layer.height / 2.0, layer.image)
-                painter.end()
-
-            # Adjustment Layers (e.g., ExposureLayer)
-            if hasattr(layer, "apply"):
-                layer.apply(comp)
+            self._render_layer(layer, comp)
 
         pixmap = QPixmap.fromImage(comp)
         if self._composite_item is None:

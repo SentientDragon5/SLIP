@@ -89,7 +89,7 @@ class SlipMainWindow(QMainWindow):
 
     def add_layer(self, layer):
         if layer and getattr(layer, "is_valid", True):
-            layer.name = get_unique_layer_name(layer.name, [l.name for l in self.layer_viewer.layers])
+            layer.name = get_unique_layer_name(layer.name, [l.name for l in self.layer_viewer.all_layers()])
             self.canvas.add_layer(layer)
             self.layer_viewer.add_layer(layer)
             return layer

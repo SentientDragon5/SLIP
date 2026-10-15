@@ -1,0 +1,81 @@
+"""
+SLIP Group Layer: Container layer acting as a folder for organizing and compositing child layers.
+"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
+from slip.layers.base_layer import BaseLayer, get_composition_mode
+from slip.ui.inspector_widgets import inspector_header, inspector_row
+
+
+class GroupLayer(BaseLayer):
+    """Container layer acting as a folder for child layers."""
+
+    LAYER_TYPE = "Group"
+    ICON_NAME = "layer_group"
+    CLI_FLAG = "--add_group"
+    MENU_PARENT = ("&Layer",)
+    MENU_LABEL = "&Group Layer"
+    MENU_SHORTCUT = None
+
+    def __init__(self, name: str = "Group"):
+        super().__init__(name=name)
+        self.layers: list[BaseLayer] = []
+        self.is_expanded: bool = True
+
+    @classmethod
+    def create_layer(cls, parent_widget=None):
+        return cls(name="Group")
+
+    def add_layer(self, layer: BaseLayer, index: int = -1):
+        """Add child layer to the group."""
+        if index < 0 or index > len(self.layers):
+            self.layers.insert(0, layer)
+        else:
+            self.layers.insert(index, layer)
+        self.changed.emit()
+
+    def remove_layer(self, layer: BaseLayer):
+        """Remove child layer from the group."""
+        if layer in self.layers:
+            self.layers.remove(layer)
+            self.changed.emit()
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Group Info"))
+
+        count_lbl = QLabel(f"{len(self.layers)} child layer(s)")
+        count_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
+        layout.addWidget(inspector_row("Contents", count_lbl))
+
+        return widget
+
+    def render(self, target: QImage, render_child_fn=None):
+        """Recursively render child layers into target, using an isolated buffer if group opacity or blend mode is active."""
+        if not self.layers or render_child_fn is None:
+            return
+
+        if self.opacity >= 0.999 and self.blend_mode == "Normal":
+            for child in reversed(self.layers):
+                render_child_fn(child, target)
+        else:
+            w, h = target.width(), target.height()
+            group_comp = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+            group_comp.fill(Qt.transparent)
+
+            for child in reversed(self.layers):
+                render_child_fn(child, group_comp)
+
+            painter = QPainter(target)
+            painter.setOpacity(self.opacity)
+            painter.setCompositionMode(get_composition_mode(self.blend_mode))
+            painter.drawImage(0, 0, group_comp)
+            painter.end()
+
+    def __repr__(self) -> str:
+        return f"<GroupLayer '{self.name}' count={len(self.layers)}>"

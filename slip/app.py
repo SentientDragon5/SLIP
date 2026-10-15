@@ -27,7 +27,7 @@ def main(argv=None):
     parser.add_argument("files", nargs="*", default=[])
     args, _ = parser.parse_known_args(argv)
 
-    app = QApplication(sys.argv[:1])
+    app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("SLIP")
     apply_theme(app)
 

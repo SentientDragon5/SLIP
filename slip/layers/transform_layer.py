@@ -2,8 +2,9 @@
 SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transform.
 """
 
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
-from slip.layers.base_layer import BaseLayer
+from slip.layers.base_layer import BaseLayer, get_composition_mode
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_row, inspector_spin_row,
     make_reset_btn, Vector2Edit
@@ -82,3 +83,20 @@ class TransformLayer(BaseLayer):
         layout.addWidget(inspector_row("Size", size_lbl))
 
         return widget
+
+    def render(self, target: QImage, render_child_fn=None):
+        """Render transformed image into target buffer."""
+        if not hasattr(self, "image") or self.image.isNull():
+            return
+
+        w, h = target.width(), target.height()
+        painter = QPainter(target)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.setOpacity(self.opacity)
+        painter.setCompositionMode(get_composition_mode(self.blend_mode))
+
+        painter.translate(w / 2.0 + self.x, h / 2.0 + self.y)
+        painter.rotate(self.rotation)
+        painter.scale(self.scale_x, self.scale_y)
+        painter.drawImage(-self.width / 2.0, -self.height / 2.0, self.image)
+        painter.end()

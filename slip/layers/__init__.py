@@ -8,6 +8,7 @@ import inspect
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
+from slip.layers.group_layer import GroupLayer
 
 
 def discover_layer_types() -> list[type[BaseLayer]]:
