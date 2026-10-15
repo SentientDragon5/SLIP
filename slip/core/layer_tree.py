@@ -41,6 +41,7 @@ class LayerTree(QObject):
     document_resized = Signal(int, int)
     document_bg_changed = Signal(object)
     selection_changed = Signal(list)
+    fake_user_changed = Signal(str, bool)
 
     def __init__(self, width: int = 0, height: int = 0, bg_color: QColor | None = None, parent=None):
         super().__init__(parent)
@@ -51,6 +52,25 @@ class LayerTree(QObject):
         self.selected_layers: list[BaseLayer] = []
         self.clipboard: list[BaseLayer] = []
         self._is_updating = False
+        self.fake_user_textures: set[str] = set()
+
+    def has_fake_user(self, file_path: str) -> bool:
+        """Check if a texture file has a fake user enabled."""
+        if not file_path:
+            return False
+        return os.path.abspath(file_path) in self.fake_user_textures
+
+    def set_fake_user(self, file_path: str, enabled: bool):
+        """Set or remove fake user for a texture file."""
+        if not file_path:
+            return
+        norm = os.path.abspath(file_path)
+        if enabled:
+            self.fake_user_textures.add(norm)
+        else:
+            self.fake_user_textures.discard(norm)
+        self.fake_user_changed.emit(norm, enabled)
+        self.topology_changed.emit()
 
     def all_layers(self) -> list[BaseLayer]:
         """Return a flat list of all layers across the entire tree hierarchy."""
@@ -247,7 +267,7 @@ class LayerTree(QObject):
 
     def to_dict(self) -> dict:
         """Serialize full document model to a structured dictionary."""
-        return {
+        data = {
             "document": {
                 "width": int(self.width),
                 "height": int(self.height),
@@ -255,6 +275,9 @@ class LayerTree(QObject):
             },
             "layers": [l.to_dict() for l in self.root_layers],
         }
+        if self.fake_user_textures:
+            data["textures"] = [{"path": p, "fake_user": True} for p in sorted(self.fake_user_textures)]
+        return data
 
     def to_yaml(self) -> str:
         """Serialize document to a formatted YAML string with clean indentation and vector formatting."""
@@ -274,6 +297,17 @@ class LayerTree(QObject):
             self.width = int(w)
             self.height = int(h)
             self.bg_color = QColor(bg) if bg else None
+
+            # Restore fake user textures
+            self.fake_user_textures = set()
+            if "textures" in data and isinstance(data["textures"], list):
+                for item in data["textures"]:
+                    if isinstance(item, dict) and item.get("fake_user", False):
+                        p = item.get("path")
+                        if p:
+                            self.fake_user_textures.add(os.path.abspath(p))
+                    elif isinstance(item, str):
+                        self.fake_user_textures.add(os.path.abspath(item))
 
             layers_data = data.get("layers", [])
             reconciled, _, _ = self._reconcile_layer_list(layers_data, self.root_layers)
@@ -392,6 +426,20 @@ class LayerTree(QObject):
             self.root_layers = reconciled_layers
             topology_altered = topo_changed
             property_altered = prop_changed
+
+            # 6. Reconcile fake users from textures section
+            if "textures" in data and isinstance(data["textures"], list):
+                new_fake = set()
+                for item in data["textures"]:
+                    if isinstance(item, dict) and item.get("fake_user", False):
+                        p = item.get("path")
+                        if p:
+                            new_fake.add(os.path.abspath(p))
+                    elif isinstance(item, str):
+                        new_fake.add(os.path.abspath(item))
+                if new_fake != self.fake_user_textures:
+                    self.fake_user_textures = new_fake
+                    topology_altered = True
         except Exception as e:
             return False, [{
                 "type": "validation",
@@ -477,6 +525,21 @@ class LayerTree(QObject):
                             "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                             "message": "Invalid document height.",
                         })
+
+        # Check textures section
+        if "textures" in data:
+            texs = data["textures"]
+            if not isinstance(texs, list):
+                l, c = find_loc("textures")
+                errors.append({
+                    "type": "validation",
+                    "line": l,
+                    "column": c,
+                    "problem": "'textures' must be a list of texture objects.",
+                    "context": "Texture library",
+                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                    "message": "Invalid 'textures' format.",
+                })
 
         # Check layers section
         if "layers" in data:

@@ -15,6 +15,7 @@ from slip.ui.layer_inspector import LayerInspector
 from slip.ui.text_editor import LayerTextEditor
 from slip.ui.canvas_settings import CanvasSettings
 from slip.ui.status_bar import SlipStatusBar
+from slip.ui.texture_picker import TexturePicker
 from slip.ui.dock_title_bar import SlipDockTitleBar, create_dock_context_menu
 
 
@@ -192,6 +193,10 @@ class SlipMainWindow(QMainWindow):
         return None
 
     def _init_docks(self):
+        # 0. Texture Picker (Left Tab Dock)
+        self.texture_picker = TexturePicker(self.layer_tree, self)
+        dock_textures = self._add_dock("Texture Picker", "Dock_TexturePicker", self.texture_picker, Qt.LeftDockWidgetArea, min_w=240)
+
         # 1. Layer Viewer (Outliner)
         self.layer_viewer = LayerViewer(self, layer_tree=self.layer_tree)
         dock_viewer = self._add_dock("Layer Viewer", "Dock_LayerViewer", self.layer_viewer, Qt.RightDockWidgetArea, min_w=240)
@@ -213,7 +218,7 @@ class SlipMainWindow(QMainWindow):
         self.tabifyDockWidget(dock_text_editor, dock_canvas)
         dock_inspector.raise_()
 
-        self.resizeDocks([dock_viewer, dock_inspector], [280, 280], Qt.Horizontal)
+        self.resizeDocks([dock_textures, dock_viewer, dock_inspector], [260, 260, 260], Qt.Horizontal)
 
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
