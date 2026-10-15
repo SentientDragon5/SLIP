@@ -4,13 +4,16 @@ SLIP Colorize Layer: Adjustment layer for tinting document with a target hue/col
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_color_row
 
 
 class ColorizeLayer(BaseLayer):
     """Adjustment layer tinting luminance with a single target color."""
 
     LAYER_TYPE = "Colorize"
+    ICON_NAME = "layer_colorize"
     CLI_FLAG = "--add_colorize"
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Colorize"
@@ -24,6 +27,26 @@ class ColorizeLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Colorize")
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Colorize Adjustment"))
+
+        def set_col(c):
+            self.color = c
+            self.changed.emit()
+
+        layout.addWidget(inspector_color_row("Tint Color", lambda: self.color, set_col, QColor("#00E599"), widget))
+
+        def set_str(v):
+            self.strength = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Strength", 0.0, 1.0, 0.05, 1.0, "", lambda: self.strength, set_str, 2))
+        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply color tint across document luminance."""

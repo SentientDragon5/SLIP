@@ -31,6 +31,7 @@ class BaseLayer(QObject):
 
     # Modular Layer Registration Metadata
     LAYER_TYPE = "Layer"
+    ICON_NAME = "layer_image"
     FILE_EXTENSIONS = ()
     CLI_FLAG = None
     MENU_PARENT = None
@@ -58,6 +59,10 @@ class BaseLayer(QObject):
     def create_layer(cls, parent_widget=None):
         """Interactive or default layer creation."""
         return cls()
+
+    def create_inspector_widget(self, parent=None):
+        """Create and return a QWidget containing layer-specific inspector controls."""
+        return None
 
     def apply(self, img):
         """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""

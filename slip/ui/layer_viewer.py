@@ -5,7 +5,6 @@ SLIP Layer Viewer: Blender-style Thin Layer Stack with Drag-and-Drop Reordering.
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QAbstractItemView
 from slip.layers.base_layer import BaseLayer
-from slip.layers.exposure_layer import ExposureLayer
 from slip.ui.icons import get_icon, get_pixmap
 
 
@@ -42,14 +41,7 @@ class LayerItemWidget(QWidget):
 
     def update_state(self):
         self.name_lbl.setText(self.layer.name)
-        icons = {
-            "Exposure": "layer_exposure",
-            "Saturation": "layer_saturation",
-            "Colorize": "layer_colorize",
-            "Remove Background": "layer_remove_bg",
-            "Import Layer": "layer_image",
-        }
-        icon_name = icons.get(getattr(self.layer, "LAYER_TYPE", ""), "layer_image")
+        icon_name = getattr(self.layer, "ICON_NAME", "layer_image")
         col = "#00E599" if self.layer.visible else "#555968"
         self.type_icon.setPixmap(get_pixmap(icon_name, col, 14))
         self.eye_btn.setIcon(get_icon("eye_open" if self.layer.visible else "eye_closed", col, 14))

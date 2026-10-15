@@ -1,0 +1,213 @@
+"""
+SLIP Inspector Widgets: Standardized UI components for layer inspectors.
+"""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QColorDialog
+)
+from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
+from slip.ui.icons import get_icon
+
+
+def make_reset_btn(slot, tooltip="Reset to default") -> QPushButton:
+    """Create a reset button hidden by default."""
+    btn = QPushButton()
+    btn.setFixedSize(16, 16)
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setToolTip(tooltip)
+    btn.setIcon(get_icon("reset", "#8E95A5", 12))
+    btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 2px; } QPushButton:hover { background-color: #2D303B; }")
+    btn.clicked.connect(slot)
+    btn.hide()
+    return btn
+
+
+def inspector_header(text: str) -> QLabel:
+    """Section header label with SLIP theme accent."""
+    lbl = QLabel(text)
+    lbl.setStyleSheet("color: #00E599; font-weight: 700; font-size: 11px; padding: 6px 0 2px 0;")
+    return lbl
+
+
+def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> QWidget:
+    """Standard inspector row with fixed label, field widget, and optional reset button."""
+    row = QWidget()
+    rl = QHBoxLayout(row)
+    rl.setContentsMargins(0, 2, 0, 2)
+    rl.setSpacing(6)
+
+    lbl = QLabel(label)
+    lbl.setFixedWidth(68)
+    lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+    lbl.setStyleSheet("color: #8E95A5; font-size: 11px; padding-top: 3px;")
+    rl.addWidget(lbl)
+    rl.addWidget(field, 1)
+
+    rc = QWidget()
+    rc.setFixedWidth(18)
+    rcl = QVBoxLayout(rc)
+    rcl.setContentsMargins(0, 3, 0, 0)
+    rcl.setSpacing(0)
+    if reset_btn:
+        rcl.addWidget(reset_btn, 0, Qt.AlignTop | Qt.AlignCenter)
+    rl.addWidget(rc)
+    return row
+
+
+def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
+                       suffix: str, get_val: callable, set_val: callable, decimals: int = 2) -> QWidget:
+    """Create a numeric spin row with draggable spinbox, reset button, and automatic sync."""
+    spin = DraggableDoubleSpinBox()
+    spin.setRange(min_val, max_val)
+    spin.setSingleStep(step)
+    spin.setDecimals(decimals)
+    current = get_val()
+    spin.setValue(current)
+    spin.setFixedHeight(24)
+    if suffix:
+        spin.setSuffix(suffix)
+
+    reset = make_reset_btn(lambda: (spin.setValue(default_val), set_val(default_val)), f"Reset {label}")
+    reset.setVisible(abs(current - default_val) > 1e-3)
+
+    def on_change(v):
+        reset.setVisible(abs(v - default_val) > 1e-3)
+        set_val(v)
+
+    spin.valueChanged.connect(on_change)
+    return inspector_row(label, spin, reset)
+
+
+def inspector_color_row(label: str, get_color: callable, set_color: callable,
+                        default_color: QColor, parent_dialog: QWidget = None) -> QWidget:
+    """Create a color picker row with colored button, hex display, and reset button."""
+    btn = QPushButton()
+    btn.setFixedHeight(24)
+
+    def update_btn(c: QColor):
+        h = c.name().upper()
+        lum = (c.red() * 299 + c.green() * 587 + c.blue() * 114) / 1000
+        fg = "#000000" if lum > 128 else "#FFFFFF"
+        btn.setText(f" {h} ")
+        btn.setStyleSheet(f"QPushButton {{ background-color: {h}; color: {fg}; font-weight: 600; border: 1px solid #363A48; border-radius: 3px; padding: 2px; }}")
+
+    cur_col = get_color()
+    update_btn(cur_col)
+
+    reset = make_reset_btn(lambda: on_reset(), f"Reset {label}")
+    reset.setVisible(cur_col != default_color)
+
+    def on_reset():
+        update_btn(default_color)
+        reset.setVisible(False)
+        set_color(default_color)
+
+    def on_click():
+        dlg = QColorDialog(get_color(), parent_dialog)
+        if dlg.exec():
+            selected = dlg.selectedColor()
+            update_btn(selected)
+            reset.setVisible(selected != default_color)
+            set_color(selected)
+
+    btn.clicked.connect(on_click)
+    return inspector_row(label, btn, reset)
+
+
+class Vector2Edit(QWidget):
+    """Godot-style Vector2 editor with X (red) stacked over Y (green), plus aspect lock."""
+    valueChanged = Signal(float, float)
+
+    def __init__(self, suffix="", single_step=1.0, has_link=False, min_val=-10000.0, max_val=10000.0, parent=None):
+        super().__init__(parent)
+        self.has_link = has_link
+        self.is_locked = bool(has_link)
+        self._ratio = 1.0
+        self._updating = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        boxes = QVBoxLayout()
+        boxes.setContentsMargins(0, 0, 0, 0)
+        boxes.setSpacing(3)
+
+        self._wrap_x, self.spin_x = self._sub_box("X", "#E06C75", suffix, single_step, min_val, max_val, self._on_x)
+        self._wrap_y, self.spin_y = self._sub_box("Y", "#98C379", suffix, single_step, min_val, max_val, self._on_y)
+        boxes.addWidget(self._wrap_x)
+        boxes.addWidget(self._wrap_y)
+        layout.addLayout(boxes, 1)
+
+        if has_link:
+            self.link_btn = QPushButton(self)
+            self.link_btn.setFixedSize(22, 51)
+            self.link_btn.setCursor(Qt.PointingHandCursor)
+            self.link_btn.clicked.connect(self._toggle_lock)
+            self._update_link()
+            layout.addWidget(self.link_btn)
+
+    def _sub_box(self, label, color, suffix, step, min_val, max_val, slot):
+        w = QWidget()
+        w.setFixedHeight(24)
+        w.setStyleSheet("QWidget { background-color: #16171B; border: 1px solid #2B2E37; border-radius: 3px; } QWidget:hover { border-color: #363A48; }")
+        wl = QHBoxLayout(w)
+        wl.setContentsMargins(6, 0, 4, 0)
+        wl.setSpacing(4)
+
+        lbl = QLabel(label)
+        lbl.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 10px; border: none; background: transparent;")
+        spin = DraggableDoubleSpinBox()
+        spin.setRange(min_val, max_val)
+        spin.setSingleStep(step)
+        spin.setDecimals(2)
+        if suffix:
+            spin.setSuffix(suffix)
+        spin.setStyleSheet("background: transparent; border: none; padding: 0px; color: #EDEFF4;")
+        spin.valueChanged.connect(slot)
+
+        wl.addWidget(lbl)
+        wl.addWidget(spin, 1)
+        return w, spin
+
+    def _toggle_lock(self):
+        self.is_locked = not self.is_locked
+        if self.is_locked:
+            vx, vy = self.spin_x.value(), self.spin_y.value()
+            self._ratio = (vy / vx) if abs(vx) > 1e-6 else 1.0
+        self._update_link()
+
+    def _update_link(self):
+        icon = "chain_linked" if self.is_locked else "chain_unlinked"
+        color = "#00E599" if self.is_locked else "#555968"
+        bg = "#262933" if self.is_locked else "transparent"
+        border = "#00E599" if self.is_locked else "#2B2E37"
+        self.link_btn.setIcon(get_icon(icon, color, 14))
+        self.link_btn.setToolTip(f"Lock Aspect Ratio ({'Locked' if self.is_locked else 'Unlocked'})")
+        self.link_btn.setStyleSheet(f"QPushButton {{ background-color: {bg}; border: 1px solid {border}; border-radius: 4px; padding: 2px; }}")
+
+    def _on_x(self, val: float):
+        if not self._updating:
+            if self.has_link and self.is_locked:
+                self._updating = True
+                self.spin_y.setValue(val * self._ratio)
+                self._updating = False
+            self.valueChanged.emit(self.spin_x.value(), self.spin_y.value())
+
+    def _on_y(self, val: float):
+        if not self._updating:
+            if self.has_link and self.is_locked:
+                self._updating = True
+                self.spin_x.setValue((val / self._ratio) if abs(self._ratio) > 1e-6 else val)
+                self._updating = False
+            self.valueChanged.emit(self.spin_x.value(), self.spin_y.value())
+
+    def set_values(self, x: float, y: float):
+        self._updating = True
+        self.spin_x.setValue(x)
+        self.spin_y.setValue(y)
+        self._ratio = (y / x) if abs(x) > 1e-6 else 1.0
+        self._updating = False

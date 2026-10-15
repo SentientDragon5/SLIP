@@ -1,12 +1,15 @@
 import numpy as np
 from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
 
 
 class ExposureLayer(BaseLayer):
     """Adjustment layer controlling Exposure (EV), Offset, and Gamma."""
 
     LAYER_TYPE = "Exposure"
+    ICON_NAME = "layer_exposure"
     CLI_FLAG = "--add_exposure"
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Exposure"
@@ -22,6 +25,33 @@ class ExposureLayer(BaseLayer):
     def create_layer(cls, parent_widget=None):
         """Create a new default Exposure adjustment layer."""
         return cls(name="Exposure")
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Exposure Adjustment"))
+
+        def set_exp(v):
+            self.exposure = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Exposure", -10.0, 10.0, 0.1, 0.0, " EV", lambda: self.exposure, set_exp, 2))
+
+        def set_off(v):
+            self.offset = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Offset", -1.0, 1.0, 0.01, 0.0, "", lambda: self.offset, set_off, 3))
+
+        def set_gam(v):
+            self.gamma = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Gamma", 0.01, 10.0, 0.05, 1.0, "", lambda: self.gamma, set_gam, 2))
+
+        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply exposure, offset, and gamma adjustment to a QImage with high-speed LUT."""

@@ -2,7 +2,12 @@
 SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transform.
 """
 
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 from slip.layers.base_layer import BaseLayer
+from slip.ui.inspector_widgets import (
+    inspector_header, inspector_row, inspector_spin_row,
+    make_reset_btn, Vector2Edit
+)
 
 
 class TransformLayer(BaseLayer):
@@ -31,3 +36,49 @@ class TransformLayer(BaseLayer):
     def set_rotation(self, deg: float):
         self.rotation = float(deg)
         self.changed.emit()
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Transform"))
+
+        # Position
+        pos_edit = Vector2Edit(suffix=" px", single_step=1.0)
+        pos_edit.set_values(self.x, self.y)
+        pos_reset = make_reset_btn(lambda: (pos_edit.set_values(0, 0), on_pos(0, 0)), "Reset Position")
+        pos_reset.setVisible(abs(self.x) > 1e-3 or abs(self.y) > 1e-3)
+
+        def on_pos(x, y):
+            pos_reset.setVisible(abs(x) > 1e-3 or abs(y) > 1e-3)
+            self.set_position(x, y)
+
+        pos_edit.valueChanged.connect(on_pos)
+        layout.addWidget(inspector_row("Position", pos_edit, pos_reset))
+
+        # Rotation
+        def set_rot(deg):
+            self.set_rotation(deg)
+
+        layout.addWidget(inspector_spin_row("Rotation", -360.0, 360.0, 1.0, 0.0, " deg", lambda: self.rotation, set_rot, 2))
+
+        # Scale
+        scale_edit = Vector2Edit(single_step=0.1, has_link=True, min_val=0.01, max_val=1000.0)
+        scale_edit.set_values(self.scale_x, self.scale_y)
+        scale_reset = make_reset_btn(lambda: (scale_edit.set_values(1, 1), on_scale(1, 1)), "Reset Scale")
+        scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+
+        def on_scale(sx, sy):
+            scale_reset.setVisible(abs(sx - 1) > 1e-3 or abs(sy - 1) > 1e-3)
+            self.set_scale(sx, sy)
+
+        scale_edit.valueChanged.connect(on_scale)
+        layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
+
+        # Size
+        size_lbl = QLabel(f"{self.width} x {self.height} px")
+        size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
+        layout.addWidget(inspector_row("Size", size_lbl))
+
+        return widget

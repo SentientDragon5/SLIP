@@ -4,13 +4,16 @@ SLIP Remove Background Layer: Color keying and background transparency filter.
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_color_row
 
 
 class RemoveBackgroundLayer(BaseLayer):
     """Filter layer keying out a specified background color with feathering."""
 
     LAYER_TYPE = "Remove Background"
+    ICON_NAME = "layer_remove_bg"
     CLI_FLAG = "--add_remove_bg"
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Remove Background"
@@ -25,6 +28,32 @@ class RemoveBackgroundLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Remove Background")
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Remove Background"))
+
+        def set_key(c):
+            self.key_color = c
+            self.changed.emit()
+
+        layout.addWidget(inspector_color_row("Key Color", lambda: self.key_color, set_key, QColor("#FFFFFF"), widget))
+
+        def set_tol(v):
+            self.tolerance = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Tolerance", 0.0, 1.0, 0.01, 0.15, "", lambda: self.tolerance, set_tol, 3))
+
+        def set_feather(v):
+            self.feather = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Feather", 0.0, 0.5, 0.01, 0.05, "", lambda: self.feather, set_feather, 3))
+        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Calculate color distance from key color and mask the alpha channel."""
@@ -60,8 +89,6 @@ class RemoveBackgroundLayer(BaseLayer):
         arr[:, :, 3] = np.clip(blended_alpha + 0.5, 0, 255).astype(np.uint8)
 
         # Premultiply RGB by new alpha to keep ARGB32_Premultiplied format consistent
-        alpha_factor = arr[:, :, 3].astype(np.float32) / 255.0
-        # In premultiplied images, channels cannot exceed alpha
         arr[:, :, 0] = np.minimum(arr[:, :, 0], arr[:, :, 3])
         arr[:, :, 1] = np.minimum(arr[:, :, 1], arr[:, :, 3])
         arr[:, :, 2] = np.minimum(arr[:, :, 2], arr[:, :, 3])

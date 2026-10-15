@@ -4,13 +4,16 @@ SLIP Saturation Layer: Adjustment layer for saturation and vibrance.
 
 import numpy as np
 from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
 
 
 class SaturationLayer(BaseLayer):
     """Adjustment layer controlling color saturation (0% grayscale to 300% boost)."""
 
     LAYER_TYPE = "Saturation"
+    ICON_NAME = "layer_saturation"
     CLI_FLAG = "--add_saturation"
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Saturation"
@@ -23,6 +26,20 @@ class SaturationLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Saturation")
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Saturation Adjustment"))
+
+        def set_sat(v):
+            self.saturation = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Saturation", 0.0, 5.0, 0.05, 1.0, "x", lambda: self.saturation, set_sat, 2))
+        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply saturation adjustment in-place using vectorized luminance interpolation."""

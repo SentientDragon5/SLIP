@@ -13,6 +13,7 @@ class ImportLayer(TransformLayer):
 
     # Modular Layer Registration Metadata
     LAYER_TYPE = "Import Layer"
+    ICON_NAME = "layer_image"
     FILE_EXTENSIONS = (".png", ".jpg", ".jpeg")
     CLI_FLAG = "--import"
     MENU_PARENT = ("&File", "&Import")
