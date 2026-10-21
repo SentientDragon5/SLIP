@@ -52,6 +52,7 @@ class LayerTree(QObject):
         self.bg_color = bg_color
         self.export_path: str | None = None
         self.selected_layers: list[BaseLayer] = []
+        self.primary_layer: BaseLayer | None = None
         self.clipboard: list[BaseLayer] = []
         self._is_updating = False
         self.fake_user_textures: set[str] = set()
@@ -160,8 +161,10 @@ class LayerTree(QObject):
             elif len(self.root_layers) == 1:
                 self.set_canvas_size(512, 512, is_user_set=False)
 
+        self.selected_layers = [layer]
+        self.primary_layer = layer
         self.topology_changed.emit()
-        self.set_selection([layer])
+        self.selection_changed.emit(self.selected_layers)
         return layer
 
     def remove_layers(self, layers: list[BaseLayer]):
@@ -238,8 +241,10 @@ class LayerTree(QObject):
         group.layers = group_children
         container.insert(insert_idx, group)
 
+        self.selected_layers = [group]
+        self.primary_layer = group
         self.topology_changed.emit()
-        self.set_selection([group])
+        self.selection_changed.emit(self.selected_layers)
         return group
 
     def copy_selection(self):
@@ -271,13 +276,22 @@ class LayerTree(QObject):
             container.insert(idx + i, clone)
             pasted.append(clone)
 
+        self.selected_layers = list(pasted)
+        self.primary_layer = pasted[0] if pasted else None
         self.topology_changed.emit()
-        self.set_selection(pasted)
+        self.selection_changed.emit(self.selected_layers)
         return pasted
 
-    def set_selection(self, layers: list[BaseLayer]):
-        """Update active selection."""
-        self.selected_layers = list(layers)
+    def set_selection(self, layers: list[BaseLayer], primary: BaseLayer | None = None):
+        """Update active selection, ensuring primary layer is first element."""
+        layers_list = list(layers)
+        if primary and primary in layers_list:
+            self.primary_layer = primary
+            ordered = [primary] + [l for l in layers_list if l is not primary]
+        else:
+            self.primary_layer = layers_list[0] if layers_list else None
+            ordered = layers_list
+        self.selected_layers = ordered
         self.selection_changed.emit(self.selected_layers)
 
     def _on_node_changed(self, node: BaseLayer):

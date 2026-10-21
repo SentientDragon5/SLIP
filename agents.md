@@ -2,6 +2,8 @@
 
 These guidelines capture established project principles, design requirements, and engineering standards. Follow these rules when contributing to this repository.
 
+Don't build the application unless directly told to.
+
 ---
 
 ## 1. UI/UX & Design Principles

@@ -11,8 +11,8 @@ from slip.core.layer_tree import LayerTree
 from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT, BUTTON_STYLE
 from slip.ui.canvas import CanvasView
-from slip.ui.layer_hierarchy import LayerHierarchy, LayerViewer
-from slip.ui.inspector import Inspector, LayerInspector
+from slip.ui.layer_hierarchy import LayerHierarchy
+from slip.ui.inspector import Inspector
 from slip.ui.text_editor import LayerTextEditor
 from slip.ui.canvas_settings import CanvasSettings
 from slip.ui.status_bar import SlipStatusBar
@@ -471,8 +471,8 @@ class SlipMainWindow(QMainWindow):
             event.ignore()
 
     def _on_tree_selection_changed(self, selected: list):
-        layer = selected[0] if selected else None
-        self.inspector.set_layer(layer)
+        primary = getattr(self.layer_tree, "primary_layer", None)
+        self.inspector.set_layers(selected, primary=primary)
 
     def _on_texture_selected(self, file_path: str):
         textures = self.texture_picker.get_project_textures()
@@ -489,8 +489,8 @@ class SlipMainWindow(QMainWindow):
         if layer:
             added = self.add_layer(layer)
             if added:
-                self.layer_tree.set_selection([added])
-                self.inspector.set_layer(added)
+                self.layer_tree.set_selection([added], primary=added)
+                self.inspector.set_layers([added], primary=added)
 
     def _on_inspector_layer_modified(self, layer):
         self.layer_hierarchy.refresh()

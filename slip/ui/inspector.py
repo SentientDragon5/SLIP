@@ -2,9 +2,11 @@
 SLIP Inspector: Unified Inspector panel for Layers and Project Images.
 Delegates layer-specific controls to layers, and provides rich metadata, import options,
 and procedural generator controls when an image is selected.
+Supports single-layer and multi-layer selection with multi-editing of common parameters.
 """
 
 import os
+import copy
 import subprocess
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QImage, QPixmap
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 from slip.layers.base_layer import BaseLayer
 from slip.layers.import_layer import ImportLayer
+from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row, FloatSliderSpinBox
 from slip.ui.field_editors.slider import Slider
 from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
@@ -27,7 +30,7 @@ from slip.ui.theme import (
 
 
 class Inspector(QWidget):
-    """Unified Inspector panel for active Layers and selected Images."""
+    """Unified Inspector panel for active Layers and selected Images with multi-editing support."""
 
     layerModified = Signal(object)
     imageImportRequested = Signal(str, dict)  # (file_path, options)
@@ -36,6 +39,7 @@ class Inspector(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._current_layer: BaseLayer | None = None
+        self._selected_layers: list[BaseLayer] = []
         self._current_image_info: dict | None = None
         self._custom_widget: QWidget | None = None
         self._updating = False
@@ -121,20 +125,20 @@ class Inspector(QWidget):
         )
         self.op_slider = self.op_control
         self.op_spin = self.op_control
-        self.op_reset = make_reset_btn(lambda: self.op_control.setValue(100.0), "Reset Opacity")
+        self.op_reset = make_reset_btn(self._reset_op, "Reset Opacity")
         self.op_control.valueChanged.connect(self._on_op)
         al.addWidget(inspector_row("Opacity", self.op_control, self.op_reset))
 
         self.vis_check = QCheckBox("Visible")
         self.vis_check.setFixedHeight(24)
-        self.vis_reset = make_reset_btn(lambda: self.vis_check.setChecked(True), "Reset Visibility")
+        self.vis_reset = make_reset_btn(self._reset_vis, "Reset Visibility")
         self.vis_check.toggled.connect(self._on_visibility)
         al.addWidget(inspector_row("Visibility", self.vis_check, self.vis_reset))
 
         self.blend_combo = QComboBox()
         self.blend_combo.setFixedHeight(24)
         self.blend_combo.addItems(["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten"])
-        self.blend_reset = make_reset_btn(lambda: self.blend_combo.setCurrentText("Normal"), "Reset Blend Mode")
+        self.blend_reset = make_reset_btn(self._reset_blend, "Reset Blend Mode")
         self.blend_combo.currentTextChanged.connect(self._on_blend_mode)
         al.addWidget(inspector_row("Blend Mode", self.blend_combo, self.blend_reset))
 
@@ -242,7 +246,6 @@ class Inspector(QWidget):
     def refresh(self):
         """Force re-sync of inspector controls from active layer."""
         if self._current_layer:
-            self._current_layer.changed.emit()
             self._updating = True
             try:
                 op_pct = self._current_layer.opacity * 100.0
@@ -255,27 +258,34 @@ class Inspector(QWidget):
                 self._updating = False
 
     # -------------------------------------------------------------------------
-    # Layer Mode
+    # Layer Mode & Multi-Selection Support
     # -------------------------------------------------------------------------
     def set_layer(self, layer: BaseLayer | None):
-        """Display and edit properties of the active Layer."""
+        """Display single layer (convenience wrapper for set_layers)."""
+        self.set_layers([layer] if layer else [])
+
+    def set_layers(self, layers: list[BaseLayer], primary: BaseLayer | None = None):
+        """Display and multi-edit properties of one or more active layers."""
         if self._current_layer and hasattr(self._current_layer, "changed"):
             try:
                 self._current_layer.changed.disconnect(self._on_layer_changed)
             except Exception:
                 pass
 
-        if not layer:
+        valid_layers = [l for l in layers if l is not None]
+        if not valid_layers:
             if self._current_image_info:
                 return
             self._current_layer = None
+            self._selected_layers = []
             self.scroll_area.hide()
             self.placeholder.show()
             self.placeholder.setText("Select a Layer or Image to Inspect")
             self._clear_custom_widget()
             return
 
-        self._current_layer = layer
+        self._selected_layers = valid_layers
+        self._current_layer = primary if (primary and primary in valid_layers) else valid_layers[0]
         self._current_image_info = None
 
         self._updating = True
@@ -283,34 +293,53 @@ class Inspector(QWidget):
         self.image_section_widget.hide()
         self.layer_appearance_widget.show()
         self.name_edit.setReadOnly(False)
-        self.badge_lbl.setText("Layer")
 
-        layer.changed.connect(self._on_layer_changed)
+        is_multi = len(valid_layers) > 1
+        if is_multi:
+            self.badge_lbl.setText(f"{len(valid_layers)} Layers")
+            self.badge_lbl.setStyleSheet("color: #4C8BF5; font-size: 10px; font-weight: 700; background: #1B2940; padding: 2px 6px; border-radius: 3px; border: 1px solid #314C74;")
+        else:
+            self.badge_lbl.setText("Layer")
+            self.badge_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-weight: 500; background: transparent; border: none; padding: 0px;")
 
-        # Header Pill
-        self.name_edit.setText(layer.name)
-        self.type_icon.setPixmap(get_layer_pixmap(layer, COLOR_HIGHLIGHT, 16))
+        self._current_layer.changed.connect(self._on_layer_changed)
 
-        # Dynamic Layer-Specific Widget
+        # Header Pill: Name shows primary layer's name
+        self.name_edit.setText(self._current_layer.name)
+        self.type_icon.setPixmap(get_layer_pixmap(self._current_layer, COLOR_HIGHLIGHT, 16))
+
+        # Dynamic Layer-Specific Widget for Common Parameters
         self._clear_custom_widget()
-        custom = layer.create_inspector_widget(self.custom_container)
-        if custom:
-            self._custom_widget = custom
-            self.custom_layout.addWidget(custom)
-            self.custom_container.show()
+
+        # Custom widget can be shown if single layer, or if all selected layers share common custom parameters (e.g. all same type or all TransformLayer)
+        can_custom = True
+        if is_multi:
+            can_custom = (
+                all(isinstance(l, type(self._current_layer)) for l in valid_layers)
+                or all(isinstance(l, TransformLayer) for l in valid_layers)
+            )
+
+        if can_custom:
+            custom = self._current_layer.create_inspector_widget(self.custom_container)
+            if custom:
+                self._custom_widget = custom
+                self.custom_layout.addWidget(custom)
+                self.custom_container.show()
+            else:
+                self.custom_container.hide()
         else:
             self.custom_container.hide()
 
-        # Appearance
-        op_pct = layer.opacity * 100.0
+        # Appearance: Universal parameters common to all layers
+        op_pct = self._current_layer.opacity * 100.0
         self.op_control.setValue(op_pct)
         self.op_reset.setVisible(abs(op_pct - 100.0) > 0.01)
 
-        self.vis_check.setChecked(layer.visible)
-        self.vis_reset.setVisible(not layer.visible)
+        self.vis_check.setChecked(self._current_layer.visible)
+        self.vis_reset.setVisible(not self._current_layer.visible)
 
-        self.blend_combo.setCurrentText(layer.blend_mode)
-        self.blend_reset.setVisible(layer.blend_mode != "Normal")
+        self.blend_combo.setCurrentText(self._current_layer.blend_mode)
+        self.blend_reset.setVisible(self._current_layer.blend_mode != "Normal")
 
         self._updating = False
         self.scroll_area.show()
@@ -331,6 +360,7 @@ class Inspector(QWidget):
 
         self._current_image_info = info
         self._current_layer = None
+        self._selected_layers = []
         self._updating = True
 
         self.placeholder.hide()
@@ -344,6 +374,7 @@ class Inspector(QWidget):
         self.name_edit.setText(name)
         self.name_edit.setReadOnly(True)
         self.badge_lbl.setText("Image")
+        self.badge_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-weight: 500; background: transparent; border: none; padding: 0px;")
         self.type_icon.setPixmap(get_pixmap("layer_image", COLOR_HIGHLIGHT, 16))
 
         # Dimensions & Size
@@ -384,7 +415,35 @@ class Inspector(QWidget):
 
     def _on_layer_changed(self):
         if not self._updating and self._current_layer:
+            if len(self._selected_layers) > 1:
+                self._sync_common_properties_to_selection()
             self.layerModified.emit(self._current_layer)
+
+    def _sync_common_properties_to_selection(self):
+        """Propagate common parameters from primary layer across all selected layers."""
+        if not self._current_layer or len(self._selected_layers) <= 1:
+            return
+        self._updating = True
+        try:
+            primary_props = self._current_layer._get_all_properties()
+            for l in self._selected_layers:
+                if l is self._current_layer:
+                    continue
+                target_props = set(l._get_all_properties())
+                changed = False
+                for p in primary_props:
+                    if p in target_props:
+                        val = getattr(self._current_layer, p, None)
+                        cur_val = getattr(l, p, None)
+                        if cur_val != val:
+                            val_copy = copy.deepcopy(val) if (hasattr(val, "copy") or isinstance(val, (list, dict, set))) else val
+                            setattr(l, p, val_copy)
+                            changed = True
+                if changed:
+                    l.changed.emit()
+                    self.layerModified.emit(l)
+        finally:
+            self._updating = False
 
     def _on_name_changed(self, text: str):
         if not self._updating and self._current_layer:
@@ -393,19 +452,48 @@ class Inspector(QWidget):
 
     def _on_op(self, val: float):
         self.op_reset.setVisible(abs(val - 100.0) > 0.01)
-        if not self._updating and self._current_layer:
-            self._current_layer.set_opacity(val / 100.0)
+        if not self._updating and self._selected_layers:
+            new_op = val / 100.0
+            for l in self._selected_layers:
+                l.set_opacity(new_op)
+                self.layerModified.emit(l)
+
+    def _reset_op(self):
+        self.op_control.setValue(100.0)
+        if self._selected_layers:
+            for l in self._selected_layers:
+                l.set_opacity(1.0)
+                self.layerModified.emit(l)
 
     def _on_visibility(self, visible: bool):
         self.vis_reset.setVisible(not visible)
-        if not self._updating and self._current_layer:
-            self._current_layer.set_visible(visible)
+        if not self._updating and self._selected_layers:
+            for l in self._selected_layers:
+                l.set_visible(visible)
+                self.layerModified.emit(l)
+
+    def _reset_vis(self):
+        self.vis_check.setChecked(True)
+        if self._selected_layers:
+            for l in self._selected_layers:
+                l.set_visible(True)
+                self.layerModified.emit(l)
 
     def _on_blend_mode(self, mode: str):
         self.blend_reset.setVisible(mode != "Normal")
-        if not self._updating and self._current_layer:
-            self._current_layer.blend_mode = mode
-            self._current_layer.changed.emit()
+        if not self._updating and self._selected_layers:
+            for l in self._selected_layers:
+                l.blend_mode = mode
+                l.changed.emit()
+                self.layerModified.emit(l)
+
+    def _reset_blend(self):
+        self.blend_combo.setCurrentText("Normal")
+        if self._selected_layers:
+            for l in self._selected_layers:
+                l.blend_mode = "Normal"
+                l.changed.emit()
+                self.layerModified.emit(l)
 
     def _on_create_image_layer(self):
         if not self._current_image_info:
@@ -432,7 +520,6 @@ class Inspector(QWidget):
             return
         path = self._current_image_info.get("path")
         if path and os.path.isfile(path):
-            # Refresh info and notify
             self.set_image(self._current_image_info)
             win = self.window()
             if hasattr(win, "texture_picker"):
@@ -447,7 +534,3 @@ class Inspector(QWidget):
                 subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
             else:
                 subprocess.Popen(["xdg-open", os.path.dirname(path)])
-
-
-# Backwards compatibility alias
-LayerInspector = Inspector

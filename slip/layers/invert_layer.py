@@ -85,6 +85,13 @@ class InvertLayer(BaseLayer):
         arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
         blend = float(self.strength * self.opacity)
 
+        channels = []
+        if self.invert_b: channels.append(0)
+        if self.invert_g: channels.append(1)
+        if self.invert_r: channels.append(2)
+        if not channels:
+            return img
+
         # Compute 256-entry lookup table (O(1) memory, zero float allocations)
         if blend >= 0.999:
             for ch in channels:

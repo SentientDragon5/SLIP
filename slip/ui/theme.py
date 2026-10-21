@@ -149,11 +149,11 @@ QTreeWidget::item {{
     padding: 0px 4px;
 }}
 QTreeWidget::item:hover {{
-    background-color: {COLOR_BG_HOVER};
+    background-color: transparent;
 }}
 QTreeWidget::item:selected {{
-    background-color: {COLOR_SELECTION};
-    border: 1px solid {COLOR_HIGHLIGHT};
+    background-color: transparent;
+    border: none;
 }}
 QTreeWidget::branch {{
     background: transparent;

@@ -1,6 +1,7 @@
 """
 SLIP Layer Hierarchy: Hierarchical Outliner panel for Layers and Groups.
 Pure UI observer connecting to the backend LayerTree model.
+Supports single-selection, multi-selection with visual distinction between Primary and Secondary selections.
 """
 
 from PySide6.QtCore import Qt, Signal, QPoint, QEvent
@@ -21,19 +22,24 @@ from slip.ui.theme import (
 
 
 class LayerItemWidget(QWidget):
-    """Layer row widget with fold toggle (for groups), type icon, name, and visibility eye button."""
+    """Layer row widget with fold toggle, type icon, name, and visibility eye button."""
     visibilityToggled = Signal(object)
 
     def __init__(self, layer: BaseLayer, tree_item: QTreeWidgetItem = None, viewer: "LayerHierarchy" = None, parent=None):
         super().__init__(parent)
+        self.setObjectName("LayerItemWidget")
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.layer = layer
         self.tree_item = tree_item
         self.viewer = viewer
         self.setFixedHeight(24)
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(
+            "#LayerItemWidget { background: transparent; border: 1px solid transparent; border-radius: 4px; }"
+            "#LayerItemWidget QLabel { background: transparent; border: none; }"
+        )
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 0, 6, 0)
+        layout.setContentsMargins(6, 0, 6, 0)
         layout.setSpacing(6)
 
         is_group = isinstance(layer, GroupLayer)
@@ -49,10 +55,11 @@ class LayerItemWidget(QWidget):
         self.type_icon = QLabel()
         self.type_icon.setFixedSize(14, 14)
         self.type_icon.setScaledContents(True)
+        self.type_icon.setStyleSheet("background: transparent; border: none;")
         layout.addWidget(self.type_icon)
 
         self.name_lbl = QLabel(layer.name)
-        self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; font-weight: 500;")
+        self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; font-weight: 500; background: transparent; border: none;")
         layout.addWidget(self.name_lbl, 1)
 
         self.eye_btn = QPushButton()
@@ -77,6 +84,31 @@ class LayerItemWidget(QWidget):
             fold_icon = "chevron_down" if is_exp else "chevron_right"
             self.fold_btn.setIcon(get_icon(fold_icon, COLOR_TEXT_SECONDARY, 12))
             self.fold_btn.setToolTip("Fold Closed" if is_exp else "Unfold Open")
+
+    def set_selection_state(self, is_selected: bool, is_primary: bool, is_multi: bool = False):
+        """Visually style row for Primary Selection vs Multi-Selected Secondary vs Unselected."""
+        self.is_selected = bool(is_selected)
+        self.is_primary = bool(is_primary)
+        self.is_multi = bool(is_multi)
+        if is_selected and is_primary:
+            self.setStyleSheet(
+                "#LayerItemWidget { background-color: #27436E; border: 1px solid #4C8BF5; border-radius: 4px; }"
+                "#LayerItemWidget QLabel { background: transparent; border: none; }"
+            )
+            self.name_lbl.setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: 700; background: transparent; border: none;")
+        elif is_selected:
+            self.setStyleSheet(
+                "#LayerItemWidget { background-color: rgba(76, 139, 245, 0.14); border: 1px dashed rgba(76, 139, 245, 0.45); border-radius: 4px; }"
+                "#LayerItemWidget QLabel { background: transparent; border: none; }"
+            )
+            self.name_lbl.setStyleSheet("color: #B2B8C6; font-size: 11px; font-weight: 500; background: transparent; border: none;")
+        else:
+            self.setStyleSheet(
+                "#LayerItemWidget { background: transparent; border: 1px solid transparent; border-radius: 4px; }"
+                "#LayerItemWidget QLabel { background: transparent; border: none; }"
+            )
+            col = COLOR_TEXT_PRIMARY if self.layer.visible else COLOR_TEXT_MUTED
+            self.name_lbl.setStyleSheet(f"color: {col}; font-size: 11px; font-weight: 500; background: transparent; border: none;")
 
     def _toggle_fold(self):
         if self.tree_item and isinstance(self.layer, GroupLayer):
@@ -105,7 +137,7 @@ class LayerItemWidget(QWidget):
 
 
 class LayerTreeWidget(QTreeWidget):
-    """Tree widget supporting folder hierarchy, drag & drop into/out of folders, and keyboard shortcuts."""
+    """Tree widget supporting folder hierarchy, drag & drop, and keyboard shortcuts."""
 
     def __init__(self, viewer: "LayerHierarchy", parent=None):
         super().__init__(parent)
@@ -171,7 +203,7 @@ class LayerTreeWidget(QTreeWidget):
 
 
 class LayerHierarchy(QWidget):
-    """Hierarchical Outliner panel observing the backend LayerTree."""
+    """Hierarchical Outliner panel observing backend LayerTree with primary/secondary selection support."""
     layerSelected = Signal(object)
     stateCommitted = Signal(str)
 
@@ -179,6 +211,7 @@ class LayerHierarchy(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.layer_tree = layer_tree
+        self._syncing_selection = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -201,7 +234,7 @@ class LayerHierarchy(QWidget):
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
         layout.addWidget(self.tree)
 
-        # Subtle hint when no layers exist in project
+        # Hint when no layers exist in project
         self.empty_hint = QLabel(
             "Ctrl Shift A to add a new layer\n\nAdding a layer will create a new project",
             self.tree.viewport()
@@ -222,6 +255,7 @@ class LayerHierarchy(QWidget):
         layer_tree.topology_changed.connect(self._rebuild_tree)
         layer_tree.node_modified.connect(self._on_node_modified)
         layer_tree.fake_user_changed.connect(lambda *_: self._rebuild_tree())
+        layer_tree.selection_changed.connect(self._on_model_selection_changed)
         self._rebuild_tree()
 
     def _on_node_modified(self, node=None):
@@ -245,7 +279,7 @@ class LayerHierarchy(QWidget):
         else:
             item.setFlags((item.flags() & ~Qt.ItemIsDropEnabled) | Qt.ItemIsDragEnabled)
 
-        # In Qt, item must be added to tree/parent BEFORE setItemWidget!
+        # In Qt, item must be added to tree/parent BEFORE setItemWidget
         if parent_item is None:
             self.tree.addTopLevelItem(item)
         else:
@@ -261,34 +295,50 @@ class LayerHierarchy(QWidget):
         return item
 
     def _rebuild_tree(self):
-        """Reconstruct visual tree items directly from backend LayerTree."""
+        """Reconstruct visual tree items directly from backend LayerTree, selecting the active/new layer."""
         if not self.layer_tree:
             return
 
-        # Preserve selection names
-        selected_names = [it.layer.name for it in self.tree.selectedItems() if hasattr(it, "layer")]
-
-        self.tree.clear()
-        for l in self.layer_tree.root_layers:
-            self._create_tree_item(l, parent_item=None)
-
-        # Restore selection
-        all_items = self._get_all_tree_items()
-        first_sel = None
-        for it in all_items:
-            if hasattr(it, "layer") and it.layer.name in selected_names:
-                it.setSelected(True)
-                if not first_sel:
-                    first_sel = it
-
-        if first_sel:
-            self.tree.setCurrentItem(first_sel)
-        elif self.tree.topLevelItemCount() > 0:
-            first = self.tree.topLevelItem(0)
-            self.tree.setCurrentItem(first)
-            first.setSelected(True)
+        tree_sel_names = [it.layer.name for it in self.tree.selectedItems() if hasattr(it, "layer")]
+        if self.layer_tree.selected_layers:
+            selected_names = [l.name for l in self.layer_tree.selected_layers]
+            primary_name = self.layer_tree.primary_layer.name if self.layer_tree.primary_layer else (selected_names[0] if selected_names else None)
         else:
-            self.layerSelected.emit(None)
+            selected_names = tree_sel_names
+            primary_name = selected_names[0] if selected_names else None
+
+        self._syncing_selection = True
+        try:
+            self.tree.clear()
+            for l in self.layer_tree.root_layers:
+                self._create_tree_item(l, parent_item=None)
+
+            all_items = self._get_all_tree_items()
+            primary_item = None
+            found_sel = []
+            for it in all_items:
+                if hasattr(it, "layer") and it.layer.name in selected_names:
+                    it.setSelected(True)
+                    found_sel.append(it)
+                    if it.layer.name == primary_name:
+                        primary_item = it
+
+            if not primary_item and found_sel:
+                primary_item = found_sel[0]
+
+            if primary_item:
+                self.tree.setCurrentItem(primary_item)
+            elif self.tree.topLevelItemCount() > 0:
+                first = self.tree.topLevelItem(0)
+                self.tree.setCurrentItem(first)
+                first.setSelected(True)
+                primary_item = first
+            else:
+                self.layerSelected.emit(None)
+        finally:
+            self._syncing_selection = False
+
+        self._update_selection_visuals()
 
         if hasattr(self, "empty_hint"):
             is_empty = (self.tree.topLevelItemCount() == 0)
@@ -299,6 +349,46 @@ class LayerHierarchy(QWidget):
                 else:
                     self.empty_hint.setText("Ctrl Shift A to add a new layer\n\nAdding a layer will create a new project")
                 self.empty_hint.setGeometry(self.tree.viewport().rect())
+
+    def _update_selection_visuals(self):
+        """Update each tree row widget to reflect primary, secondary multi-selected, or unselected state."""
+        selected_items = self.tree.selectedItems()
+        curr_item = self.tree.currentItem()
+        is_multi = len(selected_items) > 1
+
+        primary_item = curr_item if (curr_item and curr_item in selected_items) else (selected_items[0] if selected_items else None)
+
+        for it in self._get_all_tree_items():
+            w = self.tree.itemWidget(it, 0)
+            if isinstance(w, LayerItemWidget):
+                is_sel = it in selected_items
+                is_prim = (it is primary_item)
+                w.set_selection_state(is_sel, is_prim, is_multi)
+
+    def _on_model_selection_changed(self, layers: list[BaseLayer]):
+        """Synchronize tree selection with backend model."""
+        if self._syncing_selection:
+            return
+        self._syncing_selection = True
+        try:
+            target_names = [l.name for l in layers]
+            primary_name = self.layer_tree.primary_layer.name if (self.layer_tree and self.layer_tree.primary_layer) else (target_names[0] if target_names else None)
+            all_items = self._get_all_tree_items()
+            primary_item = None
+            for it in all_items:
+                is_target = hasattr(it, "layer") and it.layer.name in target_names
+                it.setSelected(is_target)
+                if is_target and it.layer.name == primary_name:
+                    primary_item = it
+
+            if primary_item:
+                self.tree.setCurrentItem(primary_item)
+            elif not target_names:
+                self.tree.setCurrentItem(None)
+        finally:
+            self._syncing_selection = False
+
+        self._update_selection_visuals()
 
     def eventFilter(self, watched, event):
         if watched == self.tree.viewport() and event.type() in (QEvent.Resize, QEvent.Show):
@@ -349,91 +439,72 @@ class LayerHierarchy(QWidget):
     def move_layer_up(self):
         if not self.layer_tree:
             return
-        for l in self._get_selected_layers():
-            self.layer_tree.move_layer(l, -1)
-        self.stateCommitted.emit("Move Layer Up")
+        curr = self.tree.currentItem()
+        if curr and hasattr(curr, "layer"):
+            if self.layer_tree.move_layer(curr.layer, -1):
+                self.stateCommitted.emit(f"Move Up ({curr.layer.name})")
 
     def move_layer_down(self):
         if not self.layer_tree:
             return
-        for l in reversed(self._get_selected_layers()):
-            self.layer_tree.move_layer(l, 1)
-        self.stateCommitted.emit("Move Layer Down")
+        curr = self.tree.currentItem()
+        if curr and hasattr(curr, "layer"):
+            if self.layer_tree.move_layer(curr.layer, 1):
+                self.stateCommitted.emit(f"Move Down ({curr.layer.name})")
 
-    def delete_layers(self, target_items=None):
+    def delete_layers(self, items_to_delete=None):
         if not self.layer_tree:
             return
-        if target_items is None:
-            layers = self._get_selected_layers()
-        elif isinstance(target_items, (list, tuple, set)):
-            layers = [it.layer if hasattr(it, "layer") else it for it in target_items]
-        elif hasattr(target_items, "layer"):
-            layers = [target_items.layer]
-        else:
-            layers = [target_items]
-
-        self.layer_tree.remove_layers(layers)
-        self.stateCommitted.emit("Delete Layer")
+        if items_to_delete is None:
+            items_to_delete = self.tree.selectedItems() or ([self.tree.currentItem()] if self.tree.currentItem() else [])
+        layers = [it.layer for it in items_to_delete if hasattr(it, "layer")]
+        if layers:
+            self.layer_tree.remove_layers(layers)
+            names = ", ".join(l.name for l in layers)
+            self.stateCommitted.emit(f"Delete ({names})")
 
     def group_selected_layers(self):
         if not self.layer_tree:
             return
         selected = self._get_selected_layers()
-        if selected:
-            self.layer_tree.group_layers(selected)
-            self.stateCommitted.emit("Group Layers")
+        if not selected:
+            return
+        group = self.layer_tree.group_layers(selected)
+        if group:
+            self.stateCommitted.emit(f"Group Layers into {group.name}")
 
     def toggle_selected_visibility(self):
-        items = self.tree.selectedItems()
-        if not items and self.tree.currentItem():
-            items = [self.tree.currentItem()]
-        if not items:
+        selected = self._get_selected_layers()
+        if not selected:
             return
-
-        any_visible = any(getattr(it.layer, "visible", True) for it in items if hasattr(it, "layer"))
-        target_vis = not any_visible
-        for it in items:
-            l = getattr(it, "layer", None)
-            if l:
-                l.set_visible(target_vis)
-
+        any_visible = any(l.visible for l in selected)
+        target_state = not any_visible
+        for l in selected:
+            l.set_visible(target_state)
         self.refresh()
-        self.stateCommitted.emit("Toggle Visibility")
+        self.stateCommitted.emit(f"{'Hide' if any_visible else 'Show'} Layers")
 
-    def refresh(self, node=None):
-        """Update widget rows without destroying tree items."""
-        all_items = self._get_all_tree_items()
-        for item in all_items:
-            w = self.tree.itemWidget(item, 0)
-            if w and hasattr(w, "update_state"):
+    def refresh(self):
+        """Update widgets without rebuilding tree."""
+        for it in self._get_all_tree_items():
+            w = self.tree.itemWidget(it, 0)
+            if isinstance(w, LayerItemWidget):
                 w.update_state()
+        self._update_selection_visuals()
 
     def _on_tree_dropped(self):
-        """Extract drop arrangement from QTreeWidget and update backend LayerTree."""
+        """Synchronize backend tree model order from visual tree items after drag & drop."""
         if not self.layer_tree:
             return
-
-        def extract_layers(item: QTreeWidgetItem) -> BaseLayer | None:
-            layer = getattr(item, "layer", None)
-            if not layer:
-                return None
-            if isinstance(layer, GroupLayer):
-                children = []
-                for j in range(item.childCount()):
-                    c = extract_layers(item.child(j))
-                    if c:
-                        children.append(c)
-                layer.layers = children
-            return layer
-
         new_roots = []
         for i in range(self.tree.topLevelItemCount()):
-            r = extract_layers(self.tree.topLevelItem(i))
-            if r:
-                new_roots.append(r)
-
+            item = self.tree.topLevelItem(i)
+            layer = getattr(item, "layer", None)
+            if layer:
+                new_roots.append(layer)
+                if isinstance(layer, GroupLayer):
+                    layer.layers = [it.layer for it in [item.child(j) for j in range(item.childCount())] if hasattr(it, "layer")]
         self.layer_tree.root_layers = new_roots
-        self.layer_tree.topology_changed.emit()
 
     def _get_all_tree_items(self) -> list[QTreeWidgetItem]:
         items = []
@@ -510,25 +581,43 @@ class LayerHierarchy(QWidget):
         menu.exec(QCursor.pos())
 
     def _on_current_item_changed(self, current: QTreeWidgetItem | None, previous: QTreeWidgetItem | None):
+        if self._syncing_selection:
+            return
         if self.tree.selectedItems():
             self._on_selection_changed()
         else:
             layer = getattr(current, "layer", None) if current else None
             self.layerSelected.emit(layer)
+            if self.layer_tree:
+                self.layer_tree.set_selection([layer] if layer else [])
+        self._update_selection_visuals()
 
     def _on_selection_changed(self):
-        selected = self.tree.selectedItems()
-        if not selected:
-            self.layerSelected.emit(None)
-            if self.layer_tree:
-                self.layer_tree.set_selection([])
+        if self._syncing_selection:
             return
-        curr = self.tree.currentItem()
-        active = getattr(curr, "layer", None) if curr in selected else getattr(selected[0], "layer", None)
-        self.layerSelected.emit(active)
-        if self.layer_tree:
-            self.layer_tree.set_selection([it.layer for it in selected if hasattr(it, "layer")])
+        self._syncing_selection = True
+        try:
+            selected = self.tree.selectedItems()
+            if not selected:
+                self.layerSelected.emit(None)
+                if self.layer_tree:
+                    self.layer_tree.set_selection([])
+                self._update_selection_visuals()
+                return
 
+            curr = self.tree.currentItem()
+            primary_item = curr if (curr and curr in selected) else selected[0]
+            primary_layer = getattr(primary_item, "layer", None)
 
-# Backwards compatibility alias
-LayerViewer = LayerHierarchy
+            ordered_layers = [primary_layer] + [
+                it.layer for it in selected
+                if hasattr(it, "layer") and it.layer is not primary_layer
+            ]
+
+            self.layerSelected.emit(primary_layer)
+            if self.layer_tree:
+                self.layer_tree.set_selection(ordered_layers, primary=primary_layer)
+        finally:
+            self._syncing_selection = False
+
+        self._update_selection_visuals()

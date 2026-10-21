@@ -1,0 +1,87 @@
+# SLIP — Active To-Do List
+
+## 1. High-Priority Viewport & Spatial Bug Fixes
+- [ ] **Tab Detaching Bug**: Fix dock widget undocking logic so tabs drag reliably out of tab groups.
+- [ ] **Layer Visibility Toggle**: Fix outliner eye-icon toggling bug in `LayerHierarchy`.
+- [ ] **Gizmo Anchor Transformation**:
+  - [ ] Scale from opposite corner by default; hold `Alt`/`Option` to scale from center.
+  - [ ] Commit transformed gizmo coordinates to Inspector and YAML editor on drag release.
+- [ ] **Snapping Engine**:
+  - [ ] Implement bounding/center snapping for transform gizmos.
+  - [ ] Support snap targets: canvas bounds, layer bounds, and composition guides.
+
+## 2. Interactive Cropping & Composition Tools
+- [ ] **Crop Tool & Procedural Crop Layer**:
+  - [ ] Freeform bounding box crop and aspect ratio presets (1:1, 4:3, 16:9, 3:2, custom `w:h`).
+  - [ ] Layer-based cropping: Place as a layer in hierarchy to redefine final output canvas dimensions.
+  - [ ] Canvas rendering: Crop leveled as new active canvas bounds.
+  - [ ] Out-of-bounds canvas indicator: When selecting layers below the crop, display full uncropped source with a darkened overlay outside a crisp white canvas boundary rectangle.
+- [ ] **Composition Guides as Non-Rendering Layers**:
+  - [ ] Convert composition guides into top-level, non-rendering guide layers.
+  - [ ] Remove legacy hardcoded guide menu actions.
+  - [ ] Rule-of-thirds visual guideline overlay and alignment markers.
+- [ ] **Automated Spatial Utilities**:
+  - [ ] Auto horizon leveling algorithm.
+  - [ ] Auto crop recommendation engine.
+
+## 3. Photo Adjustments, Retouching & Comparison
+- [ ] **Skin Tone & Color Range Warmth Layer**: Targeted hue/saturation band adjustment for warm skin tones.
+- [ ] **Black Point Adjustment**: Independent black-point calibration separate from exposure/contrast.
+- [ ] **Vignette Layer Preset Controls**: Fine-grained feather, radius, and roundness falloff controls.
+- [ ] **Before / After Comparison System**:
+  - [ ] Master bypass toggle / hotkey to compare against raw source image.
+  - [ ] Active layer A/B bypass toggle to preview edits without current active layer.
+  - [ ] Split-screen slider and onion-skin comparison modes.
+- [ ] **Classic Spot Retouch Tool (Non-AI)**: Circular brush sampling neighborhood mean pixel color and filling targeted blemish/spot.
+
+## 4. Vector & Procedural Transform Layers
+- [ ] **Crop Layer (`CropLayer`)**:
+  - [ ] Spatial repositioning and sizing gizmo directly on canvas.
+  - [ ] Output dimension override for downstream composite pass.
+  - [ ] Viewport darkened margin preview when lower layers are selected.
+- [ ] **Upscale Layer (`UpscaleLayer`)**:
+  - [ ] Traditional algorithmic image resampling and canvas resolution modification.
+  - [ ] Dropdown for scaling algorithms (Nearest Neighbor, Bilinear, Bicubic, Lanczos, Mitchell-Netravali).
+  - [ ] Target resolution parameters: integer scale factor (2x, 4x, etc.) or explicit pixel dimensions (`w`, `h`).
+- [ ] **Text Layer**: Rich/plain text layer (font family, size, tracking, leading).
+- [ ] **Rectangle Layer**: Position (`x`, `y`), dimensions (`w`, `h`), per-corner radius, per-corner bevel modes, border width, color, and feather.
+- [ ] **Ellipse Layer**: Bounding box, radius, fill, border feather.
+- [ ] **Regular Polygon Layer**: Vertex count, outer radius, border controls.
+- [ ] **Regular Star Layer**: Point count, inner/outer radius ratio.
+- [ ] **Regular Hypocycloid Layer**: Cusp count, radius ratios.
+- [ ] **Freeform Polygon Layer**: Path point manipulation via dedicated vertex gizmo.
+
+## 5. UI, Multi-Selection & Tri-Modal Sync
+- [ ] **Tri-Modal Selection State & Styling**:
+  - [ ] Synchronize selection state across all three equal modalities (Hierarchy, Graph, Code).
+  - [ ] Distinct visual styling for "Selected here" vs. "Selected in alternate modality".
+- [ ] **Multi-Selection Inspector**:
+  - [ ] Distinguish primary selected layer vs. secondary multiselected layers.
+  - [ ] Multi-layer batch property editing in inspector for shared parameters.
+- [ ] **YAML Code Editor Polish**:
+  - [ ] Concrete Syntax Tree (CST) updates to preserve cursor position and indentation formatting during live sync.
+  - [ ] Active layer bounding highlight box in code gutter.
+  - [ ] Header quick-action buttons on active YAML layer blocks (move up, move down, toggle visibility).
+  - [ ] Collapsible folding chevrons synchronized with Layer Hierarchy tree fold state.
+
+## 6. Variables System, Graph Engine & Outputs Tab
+- [ ] **Dedicated Outputs Tab (New Pane)**:
+  - [ ] Create dedicated dockable pane for project output targets.
+  - [ ] Support flexible output formats (primarily output textures as PNG, multi-pass albedo/roughness/metallic maps, data exports).
+  - [ ] Per-output destination paths, format settings, and batch-render trigger controls.
+  - [ ] Canvas settings integrated into main root output texture inspector.
+- [ ] **Variables Tab (Refactored Texture Picker)**:
+  - [ ] Group by variable types: `Floats`, `Ints`, `Bools`, `Curves`, `Texture2D`, `Texture1D`, `Gradient`.
+  - [ ] Parameter anchoring (bind layer attributes/masks to shared project variables).
+- [ ] **Layer Parenting & Modifiers**:
+  - [ ] Hierarchical parenting transforms for vector and shape layers.
+  - [ ] `ArrayModifierLayer` (linear and 2D grid replication with offset/scale steps).
+  - [ ] `MirrorModifierLayer` (axis reflection).
+- [ ] **Topological Node Graph Modality**:
+  - [ ] Full node-and-wire visual graph editor as an equal representation of compositing topology.
+  - [ ] Real-time two-way synchronization with Hierarchy and Code modalities.
+- [ ] **Multi-Step & Instantiable Pipelines**:
+  - [ ] Sub-scene output textures instantiable within other output compositions with parameter overrides.
+- [ ] **Codebase Cleanup & Packaging**:
+  - [ ] Eliminate dead code and redundant math pathways across adjustment layers.
+  - [ ] Build production executable (`slip.exe`) via PyInstaller/Nuitka into `/builds/`.
