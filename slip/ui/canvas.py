@@ -1,11 +1,98 @@
 import os
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
-from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem
+from PySide6.QtWidgets import (
+    QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem,
+    QWidget, QVBoxLayout, QLabel, QPushButton
+)
 from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
 from slip.ui.gizmo import TransformGizmoItem
+
+
+class CanvasEmptyOverlay(QWidget):
+    """VS Code-style start and empty state overlay shown when no layers or image are open."""
+
+    def __init__(self, parent_canvas: "CanvasView"):
+        super().__init__(parent_canvas.viewport())
+        self.canvas = parent_canvas
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self.setStyleSheet("background: transparent;")
+
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignCenter)
+        layout.setSpacing(12)
+
+        title = QLabel("SLIP")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("font-size: 32px; font-weight: 700; color: #E1E4EA; letter-spacing: 2px;")
+        layout.addWidget(title)
+
+        subtitle = QLabel("Scriptable Layered Image Processor")
+        subtitle.setAlignment(Qt.AlignCenter)
+        subtitle.setStyleSheet("font-size: 13px; color: #717686; margin-bottom: 12px;")
+        layout.addWidget(subtitle)
+
+        actions_box = QWidget()
+        actions_box.setStyleSheet(
+            "background-color: #1A1C23; border: 1px solid #282A36; border-radius: 8px; padding: 16px;"
+        )
+        box_layout = QVBoxLayout(actions_box)
+        box_layout.setSpacing(10)
+
+        btn_new = QPushButton("Start a New Project  [Ctrl+N]")
+        btn_new.setCursor(Qt.PointingHandCursor)
+        btn_new.setStyleSheet(
+            "QPushButton { background: transparent; color: #4F80FF; text-align: left; font-size: 13px; border: none; font-weight: 500; } QPushButton:hover { color: #82A9FF; text-decoration: underline; }"
+        )
+        btn_new.clicked.connect(self._on_new_project)
+        box_layout.addWidget(btn_new)
+
+        btn_open = QPushButton("Open a Project or Image  [Ctrl+O]")
+        btn_open.setCursor(Qt.PointingHandCursor)
+        btn_open.setStyleSheet(
+            "QPushButton { background: transparent; color: #4F80FF; text-align: left; font-size: 13px; border: none; font-weight: 500; } QPushButton:hover { color: #82A9FF; text-decoration: underline; }"
+        )
+        btn_open.clicked.connect(self._on_open_project)
+        box_layout.addWidget(btn_open)
+
+        btn_example = QPushButton("Start with an Example  (cliff.slip)")
+        btn_example.setCursor(Qt.PointingHandCursor)
+        btn_example.setStyleSheet(
+            "QPushButton { background: transparent; color: #38BDF8; text-align: left; font-size: 13px; border: none; font-weight: 500; } QPushButton:hover { color: #7DD3FC; text-decoration: underline; }"
+        )
+        btn_example.clicked.connect(self._on_open_example)
+        box_layout.addWidget(btn_example)
+
+        hint_drop = QLabel("or drag and drop an image / project anywhere")
+        hint_drop.setAlignment(Qt.AlignCenter)
+        hint_drop.setStyleSheet("font-size: 11px; color: #555A68; margin-top: 6px;")
+        box_layout.addWidget(hint_drop)
+
+        layout.addWidget(actions_box, alignment=Qt.AlignCenter)
+
+    def _on_new_project(self):
+        main_win = self.canvas.window()
+        if hasattr(main_win, "new_project"):
+            main_win.new_project()
+
+    def _on_open_project(self):
+        main_win = self.canvas.window()
+        if hasattr(main_win, "open_project"):
+            main_win.open_project()
+
+    def _on_open_example(self):
+        main_win = self.canvas.window()
+        for cand in [
+            os.path.abspath("images/cliff.slip"),
+            os.path.abspath("images/xbot.png"),
+            os.path.abspath("images/IMG_0958.JPEG"),
+        ]:
+            if os.path.isfile(cand):
+                if hasattr(main_win, "open_project"):
+                    main_win.open_project(cand)
+                return
 
 
 class CanvasView(QGraphicsView):
@@ -33,10 +120,14 @@ class CanvasView(QGraphicsView):
 
         self._is_panning = False
         self._pan_start = QPointF()
+        self._has_initial_centered = False
 
         # On-Canvas Interactive Transform Gizmo (Godot-Style)
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
+
+        # Empty State / VS Code-style Start Overlay
+        self._empty_state = CanvasEmptyOverlay(self)
 
         if layer_tree:
             self.bind_layer_tree(layer_tree)
@@ -76,7 +167,8 @@ class CanvasView(QGraphicsView):
             self.gizmo.update_geometry()
 
     def _on_doc_resized(self, w: int, h: int):
-        self.set_canvas_size(w, h, recenter=True)
+        should_recenter = not self._has_initial_centered
+        self.set_canvas_size(w, h, recenter=should_recenter)
 
     def _on_doc_bg_changed(self, color: QColor | None):
         self.set_canvas_bg(color)
@@ -104,6 +196,7 @@ class CanvasView(QGraphicsView):
         self.render_composite()
         if recenter:
             self.recenter()
+            self._has_initial_centered = True
 
     def set_canvas_bg(self, color: QColor | None):
         """Set the canvas background color (None for transparent checkerboard)."""
@@ -113,6 +206,7 @@ class CanvasView(QGraphicsView):
 
     def render_composite(self):
         """Re-composite all visible layers using the decoupled headless SlipRenderer."""
+        self._update_empty_state()
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
 
@@ -128,6 +222,14 @@ class CanvasView(QGraphicsView):
             self._composite_item.setPixmap(pixmap)
 
         self._composite_item.setPos(-self.canvas_width / 2.0, -self.canvas_height / 2.0)
+        self._update_empty_state()
+
+    def _update_empty_state(self):
+        has_layers = bool(self.layer_tree and self.layer_tree.root_layers)
+        if hasattr(self, "_empty_state"):
+            self._empty_state.setVisible(not has_layers)
+            if not has_layers:
+                self._empty_state.setGeometry(self.viewport().rect())
 
     def recenter(self):
         """Reset rotation, zoom, and frame document in the viewport center."""
@@ -138,13 +240,17 @@ class CanvasView(QGraphicsView):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
+        self._update_empty_state()
+        if not self._has_initial_centered and self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
             self.recenter()
+            self._has_initial_centered = True
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not self._is_panning and self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
+        self._update_empty_state()
+        if not self._has_initial_centered and self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
             self.recenter()
+            self._has_initial_centered = True
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls() or event.mimeData().hasText():
@@ -185,7 +291,6 @@ class CanvasView(QGraphicsView):
                         added_any = True
         if added_any:
             event.acceptProposedAction()
-            self.recenter()
             return
         super().dropEvent(event)
 

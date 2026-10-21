@@ -184,6 +184,7 @@ class SlipMainWindow(QMainWindow):
         self._update_window_title()
         self.canvas.render_composite()
         self.canvas.recenter()
+        self.canvas._has_initial_centered = True
         self.status_bar.set_last_action("New Project Created", can_undo=False)
 
     def open_project(self, file_path: str = None):
@@ -220,6 +221,7 @@ class SlipMainWindow(QMainWindow):
                 self._update_window_title()
                 self.canvas.render_composite()
                 self.canvas.recenter()
+                self.canvas._has_initial_centered = True
                 self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
                 return
             else:
@@ -236,6 +238,7 @@ class SlipMainWindow(QMainWindow):
             self._update_window_title()
             self.canvas.render_composite()
             self.canvas.recenter()
+            self.canvas._has_initial_centered = True
             self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
         else:
             QMessageBox.warning(self, "Open Error", f"Failed to load project from:\n{path}")
@@ -437,6 +440,10 @@ class SlipMainWindow(QMainWindow):
         self.act_copy = self.edit_menu.addAction("&Copy", lambda: self.layer_hierarchy.copy_selection(), "Ctrl+C")
         self.act_paste = self.edit_menu.addAction("&Paste", lambda: self.layer_hierarchy.paste(), "Ctrl+V")
 
+        # Add Layer popup action (Ctrl+Shift+A)
+        self.act_add_layer = self.edit_menu.addAction("&Add Layer...", self._popup_add_layer_menu, "Ctrl+Shift+A")
+        self.addAction(self.act_add_layer)
+
         # Dynamic layers
         for cls in discover_layer_types():
             p_menu = self.import_menu if cls.MENU_PARENT == ("&File", "&Import") else self._resolve_menu(cls.MENU_PARENT)
@@ -452,6 +459,13 @@ class SlipMainWindow(QMainWindow):
         self.view_menu.addAction("&Recenter", self.canvas.recenter, ".")
         self.win_menu = mb.addMenu("&Window")
 
+    def _popup_add_layer_menu(self):
+        menu = QMenu("Add Layer", self)
+        for cls in discover_layer_types():
+            label = cls.MENU_LABEL.replace("&", "")
+            menu.addAction(label, lambda c=cls: self.add_layer(c.create_layer(self)))
+        menu.exec(QCursor.pos())
+
     def _resolve_menu(self, path_tuple) -> QMenu:
         curr = self.menuBar()
         for item in path_tuple:
@@ -461,10 +475,17 @@ class SlipMainWindow(QMainWindow):
 
     def add_layer(self, layer):
         if layer and getattr(layer, "is_valid", True):
+            should_reset_cam = (
+                not self.canvas._has_initial_centered
+                and getattr(layer, "width", 0) > 0
+                and getattr(layer, "height", 0) > 0
+            )
             added = self.layer_tree.add_layer(layer)
             self.commit_undo(f"Add {added.name}")
             self.canvas.render_composite()
-            self.canvas.recenter()
+            if should_reset_cam:
+                self.canvas.recenter()
+                self.canvas._has_initial_centered = True
             return added
         return None
 

@@ -160,6 +160,13 @@ class LayerTreeWidget(QTreeWidget):
             event.accept()
             return
 
+        if key == Qt.Key_A and (mod & Qt.ControlModifier) and (mod & Qt.ShiftModifier):
+            win = self.viewer.window()
+            if hasattr(win, "_popup_add_layer_menu"):
+                win._popup_add_layer_menu()
+            event.accept()
+            return
+
         super().keyPressEvent(event)
 
 
@@ -193,6 +200,15 @@ class LayerHierarchy(QWidget):
         self.tree.currentItemChanged.connect(self._on_current_item_changed)
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
         layout.addWidget(self.tree)
+
+        # Subtle hint when no layers exist in project
+        self.empty_hint = QLabel(
+            "Ctrl Shift A to add a new layer\n\nAdding a layer will create a new project",
+            self.tree.viewport()
+        )
+        self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setStyleSheet("color: #717686; font-size: 11px; line-height: 1.5; background: transparent;")
+        self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
         if layer_tree:
             self.bind_layer_tree(layer_tree)
@@ -258,6 +274,17 @@ class LayerHierarchy(QWidget):
             first.setSelected(True)
         else:
             self.layerSelected.emit(None)
+
+        if hasattr(self, "empty_hint"):
+            is_empty = (self.tree.topLevelItemCount() == 0)
+            self.empty_hint.setVisible(is_empty)
+            if is_empty:
+                self.empty_hint.setGeometry(self.tree.viewport().rect())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "empty_hint") and self.tree.topLevelItemCount() == 0:
+            self.empty_hint.setGeometry(self.tree.viewport().rect())
 
     def _get_selected_layers(self) -> list[BaseLayer]:
         selected = [it.layer for it in self.tree.selectedItems() if hasattr(it, "layer")]
