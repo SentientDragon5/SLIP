@@ -207,6 +207,8 @@ class LayerHierarchy(QWidget):
             self.tree.viewport()
         )
         self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setWordWrap(True)
+        self.empty_hint.setContentsMargins(12, 12, 12, 12)
         self.empty_hint.setStyleSheet("color: #717686; font-size: 11px; line-height: 1.5; background: transparent;")
         self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 

@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QColorDialog
+    QPushButton, QColorDialog, QSlider
 )
 from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
 from slip.ui.icons import get_icon
@@ -15,6 +15,103 @@ from slip.ui.theme import (
     COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
     INSPECTOR_HEADER_STYLE, ICON_BUTTON_STYLE
 )
+
+
+class FloatSliderSpinBox(QWidget):
+    """Generic synchronized horizontal slider and draggable spin box for float values."""
+
+    valueChanged = Signal(float)
+
+    def __init__(self, min_val: float = 0.0, max_val: float = 100.0, step: float = 1.0,
+                 default_val: float = 0.0, decimals: int = 2, suffix: str = "", parent=None):
+        super().__init__(parent)
+        self._min = float(min_val)
+        self._max = float(max_val)
+        self._step = float(step)
+        self._default = float(default_val)
+        self._decimals = decimals
+        self._steps_n = 1000
+        self._updating = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        self.slider = QSlider(Qt.Horizontal, self)
+        self.slider.setRange(0, self._steps_n)
+        self.slider.setFixedHeight(20)
+
+        self.spin = DraggableDoubleSpinBox(self)
+        self.spin.setRange(self._min, self._max)
+        self.spin.setSingleStep(self._step)
+        self.spin.setDecimals(self._decimals)
+        self.spin.setFixedHeight(24)
+        self.spin.setFixedWidth(74)
+        if suffix:
+            self.spin.setSuffix(suffix)
+
+        layout.addWidget(self.slider, 1)
+        layout.addWidget(self.spin, 0)
+
+        self.slider.valueChanged.connect(self._on_slider_changed)
+        self.spin.valueChanged.connect(self._on_spin_changed)
+
+        self.setValue(self._default)
+
+    def _val_to_slider(self, val: float) -> int:
+        if self._max <= self._min:
+            return 0
+        ratio = (val - self._min) / (self._max - self._min)
+        ratio = max(0.0, min(1.0, ratio))
+        return int(round(ratio * self._steps_n))
+
+    def _slider_to_val(self, s: int) -> float:
+        ratio = s / float(self._steps_n)
+        val = self._min + ratio * (self._max - self._min)
+        return round(val, self._decimals)
+
+    def _on_slider_changed(self, s_val: int):
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            val = self._slider_to_val(s_val)
+            self.spin.setValue(val)
+            self.valueChanged.emit(val)
+        finally:
+            self._updating = False
+
+    def _on_spin_changed(self, val: float):
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            s_val = self._val_to_slider(val)
+            self.slider.setValue(s_val)
+            self.valueChanged.emit(val)
+        finally:
+            self._updating = False
+
+    def value(self) -> float:
+        return self.spin.value()
+
+    def setValue(self, val: float):
+        clamped = max(self._min, min(self._max, float(val)))
+        old_val = self.spin.value()
+        self._updating = True
+        try:
+            self.spin.setValue(clamped)
+            self.slider.setValue(self._val_to_slider(clamped))
+        finally:
+            self._updating = False
+        if abs(clamped - old_val) > 1e-6:
+            self.valueChanged.emit(clamped)
+
+    def setRange(self, min_val: float, max_val: float):
+        self._min = float(min_val)
+        self._max = float(max_val)
+        self.spin.setRange(self._min, self._max)
+        self.slider.setValue(self._val_to_slider(self.spin.value()))
 
 
 def make_reset_btn(slot, tooltip="Reset to default") -> QPushButton:
@@ -62,9 +159,31 @@ def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> 
     return row
 
 
+def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
+                              suffix: str, get_val: callable, set_val: callable, decimals: int = 2) -> QWidget:
+    """Create a synchronized slider + draggable spinbox inspector row with reset button."""
+    widget = FloatSliderSpinBox(min_val, max_val, step, default_val, decimals, suffix)
+    current = get_val()
+    widget.setValue(current)
+
+    reset = make_reset_btn(lambda: (widget.setValue(default_val), set_val(default_val)), f"Reset {label}")
+    reset.setVisible(abs(current - default_val) > 1e-3)
+
+    def on_change(v):
+        reset.setVisible(abs(v - default_val) > 1e-3)
+        set_val(v)
+
+    widget.valueChanged.connect(on_change)
+    return inspector_row(label, widget, reset)
+
+
 def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
-                       suffix: str, get_val: callable, set_val: callable, decimals: int = 2) -> QWidget:
-    """Create a numeric spin row with draggable spinbox, reset button, and automatic sync."""
+                       suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
+                       with_slider: bool = False) -> QWidget:
+    """Create a numeric spin row (optionally with synchronized slider), reset button, and automatic sync."""
+    if with_slider:
+        return inspector_slider_spin_row(label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals)
+
     spin = DraggableDoubleSpinBox()
     spin.setRange(min_val, max_val)
     spin.setSingleStep(step)

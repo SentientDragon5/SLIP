@@ -42,6 +42,7 @@ class LayerTree(QObject):
     document_bg_changed = Signal(object)
     selection_changed = Signal(list)
     fake_user_changed = Signal(str, bool)
+    export_path_changed = Signal(object)
 
     def __init__(self, width: int = 0, height: int = 0, bg_color: QColor | None = None, parent=None):
         super().__init__(parent)
@@ -49,10 +50,19 @@ class LayerTree(QObject):
         self.width = width
         self.height = height
         self.bg_color = bg_color
+        self.export_path: str | None = None
         self.selected_layers: list[BaseLayer] = []
         self.clipboard: list[BaseLayer] = []
         self._is_updating = False
         self.fake_user_textures: set[str] = set()
+
+    def set_export_path(self, path: str | None):
+        """Set cached export destination path."""
+        norm = os.path.abspath(path) if path else None
+        if self.export_path != norm:
+            self.export_path = norm
+            self.export_path_changed.emit(norm)
+            self.topology_changed.emit()
 
     def has_fake_user(self, file_path: str) -> bool:
         """Check if a texture file has a fake user enabled."""
@@ -267,12 +277,16 @@ class LayerTree(QObject):
 
     def to_dict(self) -> dict:
         """Serialize full document model to a structured dictionary."""
+        doc_data = {
+            "width": int(self.width),
+            "height": int(self.height),
+            "background": self.bg_color.name().upper() if self.bg_color else None,
+        }
+        if self.export_path:
+            doc_data["export_path"] = self.export_path
+
         data = {
-            "document": {
-                "width": int(self.width),
-                "height": int(self.height),
-                "background": self.bg_color.name().upper() if self.bg_color else None,
-            },
+            "document": doc_data,
             "layers": [l.to_dict() for l in self.root_layers],
         }
         if self.fake_user_textures:
@@ -297,6 +311,8 @@ class LayerTree(QObject):
             self.width = int(w)
             self.height = int(h)
             self.bg_color = QColor(bg) if bg else None
+            new_export = doc_info.get("export_path", None)
+            self.export_path = os.path.abspath(new_export) if new_export else None
 
             # Restore fake user textures
             self.fake_user_textures = set()
@@ -318,6 +334,7 @@ class LayerTree(QObject):
 
         self.document_resized.emit(self.width, self.height)
         self.document_bg_changed.emit(self.bg_color)
+        self.export_path_changed.emit(self.export_path)
         self.topology_changed.emit()
         self.selection_changed.emit(self.selected_layers)
 

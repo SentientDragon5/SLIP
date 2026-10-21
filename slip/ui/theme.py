@@ -81,20 +81,26 @@ QPushButton:disabled {{
 
 BUTTON_PRIMARY_STYLE = f"""
 QPushButton {{
-    background-color: {COLOR_HIGHLIGHT};
-    border: 1px solid {COLOR_HIGHLIGHT};
+    background-color: {COLOR_BG_ELEVATED};
+    border: 1px solid {COLOR_BORDER};
     border-radius: 3px;
     padding: 3px 12px;
     font-size: 11px;
     font-weight: 600;
-    color: #FFFFFF;
+    color: {COLOR_TEXT_PRIMARY};
 }}
 QPushButton:hover {{
-    background-color: {COLOR_HIGHLIGHT_HOVER};
-    border-color: {COLOR_HIGHLIGHT_HOVER};
+    background-color: {COLOR_BG_HOVER};
+    border-color: {COLOR_BORDER_LIGHT};
+    color: #FFFFFF;
 }}
 QPushButton:pressed {{
-    background-color: #3B7ADF;
+    background-color: {COLOR_BG_INPUT};
+}}
+QPushButton:disabled {{
+    background-color: {COLOR_BG_PANEL};
+    color: {COLOR_TEXT_MUTED};
+    border-color: {COLOR_BORDER};
 }}
 """
 

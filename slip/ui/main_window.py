@@ -4,12 +4,12 @@ from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtGui import QCursor, QUndoStack, QUndoCommand, QKeySequence
 from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
-    QWidget, QFileDialog, QMessageBox
+    QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout
 )
 from slip.layers import discover_layer_types, get_unique_layer_name
 from slip.core.layer_tree import LayerTree
 from slip.core.project_io import ProjectIO
-from slip.ui.theme import COLOR_HIGHLIGHT
+from slip.ui.theme import COLOR_HIGHLIGHT, BUTTON_STYLE
 from slip.ui.canvas import CanvasView
 from slip.ui.layer_hierarchy import LayerHierarchy, LayerViewer
 from slip.ui.inspector import Inspector, LayerInspector
@@ -93,6 +93,7 @@ class SlipMainWindow(QMainWindow):
 
         self.layer_tree.document_resized.connect(self.canvas_settings.set_canvas_size)
         self.layer_tree.document_bg_changed.connect(self.canvas_settings.set_canvas_bg)
+        self.layer_tree.export_path_changed.connect(lambda p: self._update_export_button_text())
         self.canvas_settings.sizeChanged.connect(self.layer_tree.set_canvas_size)
         self.canvas_settings.bgChanged.connect(self.layer_tree.set_canvas_bg)
 
@@ -127,6 +128,7 @@ class SlipMainWindow(QMainWindow):
             doc_name = os.path.basename(self.current_project_path) if self.current_project_path else "Untitled"
             self.setWindowTitle(f"SLIP — {doc_name}[*]")
             self.setWindowModified(not self.undo_stack.isClean())
+            self._update_export_button_text()
         except RuntimeError:
             pass
 
@@ -176,6 +178,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_tree.bg_color = None
         self.layer_tree.fake_user_textures = set()
         self.layer_tree.selected_layers = []
+        self.layer_tree.set_export_path(None)
         self.current_project_path = None
         self.undo_stack.clear()
         self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
@@ -319,22 +322,70 @@ class SlipMainWindow(QMainWindow):
             QMessageBox.warning(self, "Save Error", f"Failed to save copy to:\n{path}")
             return False
 
-    def export_image(self, fmt: str = "PNG"):
-        """Render composite and export flattened image (PNG or JPEG)."""
-        stem = os.path.splitext(os.path.basename(self.current_project_path or "render"))[0]
-        ext = ".png" if fmt.upper() == "PNG" else ".jpg"
-        default_path = stem + ext
-        filter_str = "PNG Images (*.png)" if fmt.upper() == "PNG" else "JPEG Images (*.jpg *.jpeg)"
+    def quick_export(self) -> bool:
+        """Export composite directly to cached export path or prompt user if unset."""
+        if self.layer_tree.export_path:
+            return self._do_export(self.layer_tree.export_path)
+        return self.export_image_as()
 
-        path, _ = QFileDialog.getSaveFileName(self, f"Export {fmt}", default_path, filter_str)
+    def export_image(self, fmt: str = "PNG") -> bool:
+        """Export composite image, caching export path if not yet set."""
+        return self.quick_export()
+
+    def export_image_as(self) -> bool:
+        """Prompt user for a destination path, cache it in project metadata, and export."""
+        default_dir = os.path.dirname(self.current_project_path) if self.current_project_path else ""
+        if self.layer_tree.export_path:
+            default_path = self.layer_tree.export_path
+        elif self.current_project_path:
+            stem = os.path.splitext(os.path.basename(self.current_project_path))[0]
+            default_path = os.path.join(default_dir, f"{stem}.png")
+        else:
+            default_path = "output.png"
+
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Composite Image As",
+            default_path,
+            "PNG Images (*.png);;JPEG Images (*.jpg *.jpeg);;WebP Images (*.webp);;All Files (*.*)"
+        )
         if not path:
-            return
+            return False
 
+        self.layer_tree.set_export_path(path)
+        self.commit_undo(f"Set Export Path ({os.path.basename(path)})")
+        return self._do_export(path)
+
+    def _do_export(self, path: str) -> bool:
+        ext = os.path.splitext(path)[1].lower().lstrip(".") or "png"
+        fmt = "JPEG" if ext in ("jpg", "jpeg") else ("WEBP" if ext == "webp" else "PNG")
         ok = ProjectIO.export_image(self.layer_tree, path, image_format=fmt, include_background=True)
         if ok:
-            self.status_bar.set_last_action(f"Exported {fmt}: {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
+            bname = os.path.basename(path)
+            self.status_bar.set_last_action(f"Exported {fmt}: {bname}", can_undo=self.undo_stack.canUndo())
+            self._update_export_button_text()
+            return True
         else:
-            QMessageBox.warning(self, "Export Error", f"Failed to export {fmt} image to:\n{path}")
+            QMessageBox.warning(self, "Export Error", f"Failed to export image to:\n{path}")
+            return False
+
+    def _update_export_button_text(self):
+        if not hasattr(self, "export_btn"):
+            return
+        if self.layer_tree.export_path:
+            name = os.path.basename(self.layer_tree.export_path)
+            self.export_btn.setText(f"Export (to {name})")
+            self.export_btn.setToolTip(f"Export composite to {self.layer_tree.export_path}\n(Right-click for Export As...)")
+        else:
+            default_stem = os.path.splitext(os.path.basename(self.current_project_path))[0] if self.current_project_path else "output"
+            self.export_btn.setText(f"Export (to {default_stem}.png)")
+            self.export_btn.setToolTip(f"Export composite image to {default_stem}.png\n(Right-click for Export As...)")
+
+    def _show_export_context_menu(self, pos):
+        menu = QMenu(self)
+        menu.addAction(self.export_btn.text(), self.quick_export)
+        menu.addAction("Export &As...", self.export_image_as)
+        menu.exec(QCursor.pos())
 
     def _maybe_save_changes(self) -> bool:
         """Check for unsaved changes and prompt user. Returns True to proceed, False to abort."""
@@ -421,8 +472,24 @@ class SlipMainWindow(QMainWindow):
         self.file_menu.addSeparator()
         self.import_menu = self.file_menu.addMenu("&Import")
         self.export_menu = self.file_menu.addMenu("&Export")
-        self.export_menu.addAction("&PNG Image...", lambda: self.export_image("PNG"))
-        self.export_menu.addAction("&JPEG Image...", lambda: self.export_image("JPEG"))
+        self.act_export = self.export_menu.addAction("&Export Image", self.quick_export, "Ctrl+E")
+        self.act_export_as = self.export_menu.addAction("Export &As...", self.export_image_as, "Ctrl+Shift+E")
+
+        # Top-Right Corner Export Button in MenuBar
+        self.export_btn = QPushButton("Export (to output.png)", self)
+        self.export_btn.setCursor(Qt.PointingHandCursor)
+        self.export_btn.setFocusPolicy(Qt.NoFocus)
+        self.export_btn.setStyleSheet(BUTTON_STYLE + "\nQPushButton { margin-right: 8px; }")
+        self.export_btn.clicked.connect(self.quick_export)
+        self.export_btn.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.export_btn.customContextMenuRequested.connect(self._show_export_context_menu)
+
+        corner_container = QWidget(self)
+        corner_layout = QHBoxLayout(corner_container)
+        corner_layout.setContentsMargins(0, 0, 4, 0)
+        corner_layout.addWidget(self.export_btn)
+        mb.setCornerWidget(corner_container, Qt.TopRightCorner)
+        self._update_export_button_text()
 
         # Edit (Global Undo, Redo, Cut, Copy, Paste)
         self.edit_menu = mb.addMenu("&Edit")

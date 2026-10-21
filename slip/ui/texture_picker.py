@@ -388,7 +388,7 @@ class TexturePicker(QWidget):
 
         empty_btn = QPushButton("Import Image...")
         empty_btn.setCursor(Qt.PointingHandCursor)
-        empty_btn.setStyleSheet(BUTTON_PRIMARY_STYLE)
+        empty_btn.setStyleSheet(BUTTON_STYLE)
         empty_btn.clicked.connect(self._import_texture_dialog)
         el.addWidget(empty_btn, 0, Qt.AlignCenter)
 

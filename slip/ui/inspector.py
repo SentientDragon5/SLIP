@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 from slip.layers.base_layer import BaseLayer
 from slip.layers.import_layer import ImportLayer
-from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
+from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row, FloatSliderSpinBox
 from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_ELEVATED, COLOR_BG_INPUT,
@@ -107,20 +107,12 @@ class Inspector(QWidget):
 
         al.addWidget(inspector_header("Appearance"))
 
-        op_w = QWidget()
-        op_w.setFixedHeight(24)
-        opl = QHBoxLayout(op_w)
-        opl.setContentsMargins(0, 0, 0, 0)
-        opl.setSpacing(6)
-        self.op_slider = QSlider(Qt.Horizontal)
-        self.op_slider.setRange(0, 100)
-        self.op_lbl = QLabel("100%")
-        self.op_lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-weight: 600; min-width: 35px;")
-        self.op_reset = make_reset_btn(lambda: self.op_slider.setValue(100), "Reset Opacity")
-        self.op_slider.valueChanged.connect(self._on_op)
-        opl.addWidget(self.op_slider)
-        opl.addWidget(self.op_lbl)
-        al.addWidget(inspector_row("Opacity", op_w, self.op_reset))
+        self.op_control = FloatSliderSpinBox(min_val=0.0, max_val=100.0, step=1.0, default_val=100.0, decimals=0, suffix="%")
+        self.op_slider = self.op_control.slider
+        self.op_spin = self.op_control.spin
+        self.op_reset = make_reset_btn(lambda: self.op_control.setValue(100.0), "Reset Opacity")
+        self.op_control.valueChanged.connect(self._on_op)
+        al.addWidget(inspector_row("Opacity", self.op_control, self.op_reset))
 
         self.vis_check = QCheckBox("Visible")
         self.vis_check.setFixedHeight(24)
@@ -242,9 +234,9 @@ class Inspector(QWidget):
             self._current_layer.changed.emit()
             self._updating = True
             try:
-                op_pct = int(self._current_layer.opacity * 100)
-                self.op_slider.setValue(op_pct)
-                self.op_lbl.setText(f"{op_pct}%")
+                op_pct = self._current_layer.opacity * 100.0
+                self.op_control.setValue(op_pct)
+                self.op_reset.setVisible(abs(op_pct - 100.0) > 0.01)
                 self.vis_check.setChecked(self._current_layer.visible)
                 self.blend_combo.setCurrentText(self._current_layer.blend_mode)
                 self.name_edit.setText(self._current_layer.name)
@@ -299,10 +291,9 @@ class Inspector(QWidget):
             self.custom_container.hide()
 
         # Appearance
-        op_pct = int(layer.opacity * 100)
-        self.op_slider.setValue(op_pct)
-        self.op_lbl.setText(f"{op_pct}%")
-        self.op_reset.setVisible(op_pct != 100)
+        op_pct = layer.opacity * 100.0
+        self.op_control.setValue(op_pct)
+        self.op_reset.setVisible(abs(op_pct - 100.0) > 0.01)
 
         self.vis_check.setChecked(layer.visible)
         self.vis_reset.setVisible(not layer.visible)
@@ -389,9 +380,8 @@ class Inspector(QWidget):
             self._current_layer.name = text
             self.layerModified.emit(self._current_layer)
 
-    def _on_op(self, val: int):
-        self.op_lbl.setText(f"{val}%")
-        self.op_reset.setVisible(val != 100)
+    def _on_op(self, val: float):
+        self.op_reset.setVisible(abs(val - 100.0) > 0.01)
         if not self._updating and self._current_layer:
             self._current_layer.set_opacity(val / 100.0)
 

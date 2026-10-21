@@ -46,7 +46,7 @@ def _walk_dict_paths(data, transform_fn):
     if isinstance(data, dict):
         new_d = {}
         for k, v in data.items():
-            if k in ("path", "file_path") and isinstance(v, str):
+            if k in ("path", "file_path", "export_path") and isinstance(v, str):
                 new_d[k] = transform_fn(v)
             elif k in ("layers", "textures") and isinstance(v, list):
                 new_d[k] = [_walk_dict_paths(item, transform_fn) for item in v]
