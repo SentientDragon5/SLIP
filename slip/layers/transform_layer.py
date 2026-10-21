@@ -5,8 +5,9 @@ SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transfo
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 from slip.layers.base_layer import BaseLayer, get_composition_mode
+from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
 from slip.ui.inspector_widgets import (
-    inspector_header, inspector_row, inspector_spin_row,
+    inspector_header, inspector_row,
     make_reset_btn, Vector2Edit
 )
 
@@ -53,6 +54,8 @@ class TransformLayer(BaseLayer):
         pos_reset.setVisible(abs(self.x) > 1e-3 or abs(self.y) > 1e-3)
 
         def on_pos(x, y):
+            if getattr(widget, "_internal_updating", False):
+                return
             pos_reset.setVisible(abs(x) > 1e-3 or abs(y) > 1e-3)
             self.set_position(x, y)
 
@@ -60,10 +63,23 @@ class TransformLayer(BaseLayer):
         layout.addWidget(inspector_row("Position", pos_edit, pos_reset))
 
         # Rotation
-        def set_rot(deg):
+        rot_spin = DraggableDoubleSpinBox()
+        rot_spin.setRange(-360.0, 360.0)
+        rot_spin.setSingleStep(1.0)
+        rot_spin.setDecimals(1)
+        rot_spin.setValue(self.rotation)
+        rot_spin.setSuffix(" deg")
+        rot_reset = make_reset_btn(lambda: (rot_spin.setValue(0.0), on_rot(0.0)), "Reset Rotation")
+        rot_reset.setVisible(abs(self.rotation) > 1e-3)
+
+        def on_rot(deg):
+            if getattr(widget, "_internal_updating", False):
+                return
+            rot_reset.setVisible(abs(deg) > 1e-3)
             self.set_rotation(deg)
 
-        layout.addWidget(inspector_spin_row("Rotation", -360.0, 360.0, 1.0, 0.0, " deg", lambda: self.rotation, set_rot, 2))
+        rot_spin.valueChanged.connect(on_rot)
+        layout.addWidget(inspector_row("Rotation", rot_spin, rot_reset))
 
         # Scale
         scale_edit = Vector2Edit(single_step=0.1, has_link=True, min_val=0.01, max_val=1000.0)
@@ -72,6 +88,8 @@ class TransformLayer(BaseLayer):
         scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
 
         def on_scale(sx, sy):
+            if getattr(widget, "_internal_updating", False):
+                return
             scale_reset.setVisible(abs(sx - 1) > 1e-3 or abs(sy - 1) > 1e-3)
             self.set_scale(sx, sy)
 
@@ -82,6 +100,24 @@ class TransformLayer(BaseLayer):
         size_lbl = QLabel(f"{self.width} x {self.height} px")
         size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
         layout.addWidget(inspector_row("Size", size_lbl))
+
+        # Real-time synchronization when gizmo or undo changes the layer properties
+        def sync_ui():
+            if getattr(widget, "_internal_updating", False):
+                return
+            widget._internal_updating = True
+            try:
+                pos_edit.set_values(self.x, self.y)
+                pos_reset.setVisible(abs(self.x) > 1e-3 or abs(self.y) > 1e-3)
+                rot_spin.setValue(self.rotation)
+                rot_reset.setVisible(abs(self.rotation) > 1e-3)
+                scale_edit.set_values(self.scale_x, self.scale_y)
+                scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+            finally:
+                widget._internal_updating = False
+
+        self.changed.connect(sync_ui)
+        widget.destroyed.connect(lambda: self.changed.disconnect(sync_ui) if hasattr(self, "changed") else None)
 
         return widget
 

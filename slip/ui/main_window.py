@@ -448,12 +448,8 @@ class SlipMainWindow(QMainWindow):
         self.file_menu.addSeparator()
         self.file_menu.addAction("&Quit", self.close, "Ctrl+Q")
 
-        # View & Window
         self.view_menu = mb.addMenu("&View")
         self.view_menu.addAction("&Recenter", self.canvas.recenter, ".")
-        self.act_guides = self.view_menu.addAction("&Composition Guides", self._toggle_guides, "Ctrl+;")
-        self.act_guides.setCheckable(True)
-        self.act_guides.setChecked(True)
         self.win_menu = mb.addMenu("&Window")
 
     def _resolve_menu(self, path_tuple) -> QMenu:
@@ -505,15 +501,6 @@ class SlipMainWindow(QMainWindow):
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
         self._update_dock_titlebars()
-
-    def _toggle_guides(self, checked: bool = False):
-        guides = [l for l in self.layer_tree.all_layers() if getattr(l, "LAYER_TYPE", "") == "guides"]
-        if guides:
-            for g in guides:
-                g.set_visible(checked)
-        elif checked:
-            from slip.layers.guides_layer import GuidesLayer
-            self.add_layer(GuidesLayer())
 
     def showEvent(self, event):
         super().showEvent(event)

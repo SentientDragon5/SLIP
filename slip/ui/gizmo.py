@@ -331,42 +331,77 @@ class TransformGizmoItem(QGraphicsItem):
             self.MODE_SCALE_NW, self.MODE_SCALE_NE, self.MODE_SCALE_SE, self.MODE_SCALE_SW,
             self.MODE_SCALE_N, self.MODE_SCALE_S, self.MODE_SCALE_E, self.MODE_SCALE_W
         ):
-            # Scale calculation
-            # Transform delta_scene into layer's unrotated local coordinate frame
-            rot_rad = math.radians(-self.layer.rotation)
-            cos_r, sin_r = math.cos(rot_rad), math.sin(rot_rad)
-            local_dx = delta_scene.x() * cos_r - delta_scene.y() * sin_r
-            local_dy = delta_scene.x() * sin_r + delta_scene.y() * cos_r
+            # Godot-style scaling:
+            # - Default: Opposite handle/corner is anchored (stationary in scene space).
+            # - Alt held: Scale symmetrically from center.
+            # - Corners or Shift: Proportional scaling preserving aspect ratio.
+            handle_dirs = {
+                self.MODE_SCALE_NW: (-1.0, -1.0),
+                self.MODE_SCALE_NE: (1.0, -1.0),
+                self.MODE_SCALE_SE: (1.0, 1.0),
+                self.MODE_SCALE_SW: (-1.0, 1.0),
+                self.MODE_SCALE_N:  (0.0, -1.0),
+                self.MODE_SCALE_S:  (0.0, 1.0),
+                self.MODE_SCALE_W:  (-1.0, 0.0),
+                self.MODE_SCALE_E:  (1.0, 0.0),
+            }
+            sign_x, sign_y = handle_dirs.get(self._active_mode, (0.0, 0.0))
 
             base_w = float(self.layer.width) if self.layer.width > 0 else 100.0
             base_h = float(self.layer.height) if self.layer.height > 0 else 100.0
-
             init_sx, init_sy = self._initial_scale
+            w0 = base_w * init_sx
+            h0 = base_h * init_sy
 
-            # Multipliers for handle directions
-            dir_x, dir_y = 0.0, 0.0
-            if self._active_mode in (self.MODE_SCALE_NE, self.MODE_SCALE_E, self.MODE_SCALE_SE):
-                dir_x = 2.0 / base_w
-            elif self._active_mode in (self.MODE_SCALE_NW, self.MODE_SCALE_W, self.MODE_SCALE_SW):
-                dir_x = -2.0 / base_w
+            # Transform delta_scene into layer's initial unrotated coordinate frame
+            rot_rad = math.radians(self._initial_rotation)
+            cos_r, sin_r = math.cos(rot_rad), math.sin(rot_rad)
+            local_dx = delta_scene.x() * cos_r + delta_scene.y() * sin_r
+            local_dy = -delta_scene.x() * sin_r + delta_scene.y() * cos_r
 
-            if self._active_mode in (self.MODE_SCALE_SW, self.MODE_SCALE_S, self.MODE_SCALE_SE):
-                dir_y = 2.0 / base_h
-            elif self._active_mode in (self.MODE_SCALE_NW, self.MODE_SCALE_N, self.MODE_SCALE_NE):
-                dir_y = -2.0 / base_h
+            scale_from_center = bool(event.modifiers() & Qt.AltModifier)
+            is_corner = (sign_x != 0.0 and sign_y != 0.0)
+            preserve_aspect = is_corner or bool(event.modifiers() & Qt.ShiftModifier)
 
-            new_sx = max(0.01, init_sx + local_dx * dir_x) if dir_x != 0.0 else init_sx
-            new_sy = max(0.01, init_sy + local_dy * dir_y) if dir_y != 0.0 else init_sy
+            if scale_from_center:
+                # Symmetrical scale from center (Godot Alt behavior)
+                new_w = max(2.0, w0 + 2.0 * sign_x * local_dx) if sign_x != 0.0 else w0
+                new_h = max(2.0, h0 + 2.0 * sign_y * local_dy) if sign_y != 0.0 else h0
+                if preserve_aspect and w0 > 0 and h0 > 0:
+                    scale_factor = max(new_w / w0, new_h / h0)
+                    new_w = max(2.0, w0 * scale_factor)
+                    new_h = max(2.0, h0 * scale_factor)
 
-            # Proportional scale if corner handle or holding Shift
-            is_corner = self._active_mode in (self.MODE_SCALE_NW, self.MODE_SCALE_NE, self.MODE_SCALE_SE, self.MODE_SCALE_SW)
-            if is_corner or (event.modifiers() & Qt.ShiftModifier):
-                ratio = (init_sy / init_sx) if init_sx > 0 else 1.0
-                avg_scale = (new_sx + (new_sy / ratio)) / 2.0
-                new_sx = max(0.01, avg_scale)
-                new_sy = max(0.01, avg_scale * ratio)
+                new_sx = new_w / base_w
+                new_sy = new_h / base_h
+                self.layer.set_scale(round(new_sx, 3), round(new_sy, 3))
+            else:
+                # Godot default: Opposite handle/corner is anchored and does NOT move
+                p_handle0 = (sign_x * w0 / 2.0, sign_y * h0 / 2.0)
+                p_anchor0 = (-sign_x * w0 / 2.0, -sign_y * h0 / 2.0)
 
-            self.layer.set_scale(round(new_sx, 3), round(new_sy, 3))
+                p_handle_new_x = p_handle0[0] + local_dx
+                p_handle_new_y = p_handle0[1] + local_dy
+
+                new_w = max(2.0, (p_handle_new_x - p_anchor0[0]) * sign_x) if sign_x != 0.0 else w0
+                new_h = max(2.0, (p_handle_new_y - p_anchor0[1]) * sign_y) if sign_y != 0.0 else h0
+
+                if preserve_aspect and w0 > 0 and h0 > 0:
+                    scale_factor = max(new_w / w0, new_h / h0)
+                    new_w = max(2.0, w0 * scale_factor)
+                    new_h = max(2.0, h0 * scale_factor)
+
+                cl_x = p_anchor0[0] + sign_x * (new_w / 2.0) if sign_x != 0.0 else 0.0
+                cl_y = p_anchor0[1] + sign_y * (new_h / 2.0) if sign_y != 0.0 else 0.0
+
+                new_scene_x = self._initial_pos[0] + (cl_x * cos_r - cl_y * sin_r)
+                new_scene_y = self._initial_pos[1] + (cl_x * sin_r + cl_y * cos_r)
+
+                new_sx = new_w / base_w
+                new_sy = new_h / base_h
+
+                self.layer.set_position(round(new_scene_x, 1), round(new_scene_y, 1))
+                self.layer.set_scale(round(new_sx, 3), round(new_sy, 3))
 
         self.update_geometry()
         event.accept()
@@ -376,11 +411,14 @@ class TransformGizmoItem(QGraphicsItem):
             mode = self._active_mode
             self._active_mode = self.MODE_NONE
 
-            # Commit undo snapshot if modified
+            # Commit undo snapshot and update inspector on done
             if self._has_moved and self.layer:
+                self.layer.changed.emit()
                 main_win = self.canvas_view.window()
                 if hasattr(main_win, "commit_undo"):
                     main_win.commit_undo(f"Transform {self.layer.name}")
+                if hasattr(main_win, "inspector"):
+                    main_win.inspector.refresh()
 
             self._update_cursor(self._hit_test(event.pos()))
             event.accept()

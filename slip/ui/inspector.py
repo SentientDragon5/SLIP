@@ -236,6 +236,21 @@ class Inspector(QWidget):
     def sizeHint(self) -> QSize:
         return QSize(280, 440)
 
+    def refresh(self):
+        """Force re-sync of inspector controls from active layer."""
+        if self._current_layer:
+            self._current_layer.changed.emit()
+            self._updating = True
+            try:
+                op_pct = int(self._current_layer.opacity * 100)
+                self.op_slider.setValue(op_pct)
+                self.op_lbl.setText(f"{op_pct}%")
+                self.vis_check.setChecked(self._current_layer.visible)
+                self.blend_combo.setCurrentText(self._current_layer.blend_mode)
+                self.name_edit.setText(self._current_layer.name)
+            finally:
+                self._updating = False
+
     # -------------------------------------------------------------------------
     # Layer Mode
     # -------------------------------------------------------------------------

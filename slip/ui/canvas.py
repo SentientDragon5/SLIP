@@ -6,7 +6,6 @@ from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
 from slip.ui.gizmo import TransformGizmoItem
-from slip.ui.guides_overlay import GuidesOverlayItem
 
 
 class CanvasView(QGraphicsView):
@@ -34,10 +33,6 @@ class CanvasView(QGraphicsView):
 
         self._is_panning = False
         self._pan_start = QPointF()
-
-        # Composition Guidelines Overlay (Rule of Thirds, Golden Ratio, Golden Spiral, etc.)
-        self.guides_overlay = GuidesOverlayItem()
-        self.scene().addItem(self.guides_overlay)
 
         # On-Canvas Interactive Transform Gizmo (Godot-Style)
         self.gizmo = TransformGizmoItem(self)
@@ -93,7 +88,6 @@ class CanvasView(QGraphicsView):
         self.canvas_width = width
         self.canvas_height = height
         self._doc_rect = QRectF(-width / 2.0, -height / 2.0, width, height)
-        self.guides_overlay.set_document_size(width, height)
 
         bg_brush = SlipRenderer.get_bg_brush(width, height, self.bg_color)
         if self._bg_rect_item is None:
