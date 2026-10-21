@@ -18,6 +18,7 @@ from slip.ui.canvas_settings import CanvasSettings
 from slip.ui.status_bar import SlipStatusBar
 from slip.ui.texture_picker import TexturePicker
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
+from slip.ui.quick_add_palette import QuickAddCommandPalette
 
 
 class DocumentSnapshotCommand(QUndoCommand):
@@ -74,6 +75,9 @@ class SlipMainWindow(QMainWindow):
         self.current_project_path: str | None = None
         self.settings = QSettings("SLIP", "SLIP")
         self._update_window_title()
+
+        # VS Code-Style Quick-Add Layer Command Palette (Ctrl+Shift+A)
+        self.quick_add_palette = QuickAddCommandPalette(self)
 
         self._init_menus()
         self._init_docks()
@@ -460,11 +464,7 @@ class SlipMainWindow(QMainWindow):
         self.win_menu = mb.addMenu("&Window")
 
     def _popup_add_layer_menu(self):
-        menu = QMenu("Add Layer", self)
-        for cls in discover_layer_types():
-            label = cls.MENU_LABEL.replace("&", "")
-            menu.addAction(label, lambda c=cls: self.add_layer(c.create_layer(self)))
-        menu.exec(QCursor.pos())
+        self.quick_add_palette.show_palette()
 
     def _resolve_menu(self, path_tuple) -> QMenu:
         curr = self.menuBar()
