@@ -18,6 +18,11 @@ SVG_TEMPLATES = {
     "layer_colorize": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M19 11l-8-8-8.5 8.5a2.12 2.12 0 0 0 0 3l5 5a2.12 2.12 0 0 0 3 0L19 11z"/><path d="M5 2c5 5 4 9 4 9"/><path d="M22 22l-3-3"/></svg>',
     "layer_remove_bg": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/><rect x="2" y="2" width="20" height="20" rx="3" stroke-dasharray="3 3"/></svg>',
     "layer_group": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+    "layer_color_grading": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="7.5" r="4.5"/><circle cx="7.5" cy="15.5" r="4.5"/><circle cx="16.5" cy="15.5" r="4.5"/></svg>',
+    "layer_tint": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/><circle cx="12" cy="14" r="2" fill="{color}"/></svg>',
+    "layer_brightness": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="{color}"/></svg>',
+    "layer_invert": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><polygon points="3,3 21,3 21,21" fill="{color}"/></svg>',
+    "layer_vignette": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="6" stroke-dasharray="2 2"/></svg>',
     "chevron_down": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>',
     "chevron_right": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2.5" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>',
     "pop_out": '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
@@ -34,17 +39,17 @@ SVG_TEMPLATES = {
 _pixmap_cache: dict[tuple[str, str, int], QPixmap] = {}
 
 
-def get_pixmap(name: str, color: str = "#EDEFF4", size: int = 16) -> QPixmap:
-    """Generate or retrieve cached QPixmap from vector SVG template."""
-    key = (name, color, size)
+def render_svg_pixmap(svg_template: str, color: str = "#EDEFF4", size: int = 16) -> QPixmap:
+    """Render an arbitrary SVG template string into a crisp cached QPixmap."""
+    key = (svg_template, color, size)
     if key in _pixmap_cache:
         return _pixmap_cache[key]
 
-    template = SVG_TEMPLATES.get(name)
     pix = QPixmap(size, size)
     pix.fill(Qt.transparent)
-    if template:
-        renderer = QSvgRenderer(QByteArray(template.format(color=color).encode("utf-8")))
+    if svg_template:
+        svg_str = svg_template.format(color=color) if "{color}" in svg_template else svg_template
+        renderer = QSvgRenderer(QByteArray(svg_str.encode("utf-8")))
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.Antialiasing)
         renderer.render(painter)
@@ -54,6 +59,42 @@ def get_pixmap(name: str, color: str = "#EDEFF4", size: int = 16) -> QPixmap:
     return pix
 
 
+def render_svg_icon(svg_template: str, color: str = "#EDEFF4", size: int = 16) -> QIcon:
+    """Render an arbitrary SVG template string into a QIcon."""
+    return QIcon(render_svg_pixmap(svg_template, color, size))
+
+
+def get_layer_pixmap(layer_or_cls, color: str = "#EDEFF4", size: int = 16) -> QPixmap:
+    """Retrieve layer icon pixmap directly from self-contained layer ICON_SVG."""
+    svg = getattr(layer_or_cls, "ICON_SVG", None)
+    if svg:
+        return render_svg_pixmap(svg, color, size)
+    icon_name = getattr(layer_or_cls, "ICON_NAME", "layer_image")
+    return get_pixmap(icon_name, color, size)
+
+
+def get_layer_icon(layer_or_cls, color: str = "#EDEFF4", size: int = 16) -> QIcon:
+    """Retrieve layer QIcon directly from self-contained layer ICON_SVG."""
+    return QIcon(get_layer_pixmap(layer_or_cls, color, size))
+
+
+def get_pixmap(name: str, color: str = "#EDEFF4", size: int = 16) -> QPixmap:
+    """Generate or retrieve cached QPixmap from vector SVG template."""
+    key = (name, color, size)
+    if key in _pixmap_cache:
+        return _pixmap_cache[key]
+
+    template = SVG_TEMPLATES.get(name)
+    if template:
+        return render_svg_pixmap(template, color, size)
+
+    pix = QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    _pixmap_cache[key] = pix
+    return pix
+
+
 def get_icon(name: str, color: str = "#EDEFF4", size: int = 16) -> QIcon:
     """Get QIcon from vector SVG template."""
     return QIcon(get_pixmap(name, color, size))
+

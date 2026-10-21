@@ -122,6 +122,24 @@ def inspector_color_row(label: str, get_color: callable, set_color: callable,
     return inspector_row(label, btn, reset)
 
 
+def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False) -> QWidget:
+    """Create a checkbox inspector row."""
+    from PySide6.QtWidgets import QCheckBox
+    cb = QCheckBox(text)
+    cb.setChecked(bool(get_val()))
+    cb.setStyleSheet("color: #EDEFF4; font-size: 11px;")
+
+    reset = make_reset_btn(lambda: (cb.setChecked(default_val), set_val(default_val)), f"Reset {label}")
+    reset.setVisible(get_val() != default_val)
+
+    def on_toggle(checked):
+        reset.setVisible(checked != default_val)
+        set_val(checked)
+
+    cb.toggled.connect(on_toggle)
+    return inspector_row(label, cb, reset)
+
+
 class Vector2Edit(QWidget):
     """Godot-style Vector2 editor with X (red) stacked over Y (green), plus aspect lock."""
     valueChanged = Signal(float, float)

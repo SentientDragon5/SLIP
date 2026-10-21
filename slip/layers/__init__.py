@@ -9,6 +9,15 @@ from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
 from slip.layers.group_layer import GroupLayer
+from slip.layers.exposure_layer import ExposureLayer
+from slip.layers.saturation_layer import SaturationLayer
+from slip.layers.colorize_layer import ColorizeLayer
+from slip.layers.remove_background_layer import RemoveBackgroundLayer
+from slip.layers.color_grading_layer import ColorGradingLayer
+from slip.layers.tint_layer import TintLayer
+from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
+from slip.layers.invert_layer import InvertLayer
+from slip.layers.vignette_layer import VignetteLayer
 
 
 def discover_layer_types() -> list[type[BaseLayer]]:

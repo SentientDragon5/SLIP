@@ -1,0 +1,128 @@
+"""
+SLIP Vignette Layer: Artistic edge falloff darkening/lightening with radial falloff.
+"""
+
+import numpy as np
+from PySide6.QtGui import QImage, QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout
+from slip.layers.base_layer import BaseLayer
+from slip.ui.inspector_widgets import (
+    inspector_header, inspector_spin_row, inspector_color_row
+)
+
+
+class VignetteLayer(BaseLayer):
+    """Filter layer applying optical vignette shading towards image corners."""
+
+    LAYER_TYPE = "Vignette"
+    ICON_NAME = "layer_vignette"
+    CLI_FLAG = "--add_vignette"
+    MENU_PARENT = ("&Filter",)
+    MENU_LABEL = "&Vignette"
+    MENU_SHORTCUT = None
+    LAYER_PROPERTIES = ("amount", "radius", "softness", "color")
+
+    def __init__(
+        self,
+        name: str = "Vignette",
+        amount: float = 0.6,
+        radius: float = 0.8,
+        softness: float = 0.5,
+        color: str | QColor = "#000000"
+    ):
+        super().__init__(name=name)
+        self.amount = float(amount)      # -1.0 (lightening) to 1.0 (darkening)
+        self.radius = max(0.1, float(radius))    # 0.1 to 2.0
+        self.softness = max(0.01, float(softness))  # 0.01 to 1.0
+        self.color = QColor(color) if isinstance(color, str) else color
+
+    @classmethod
+    def create_layer(cls, parent_widget=None):
+        return cls()
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Vignette Settings"))
+
+        def set_amt(v):
+            self.amount = v
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Amount", -1.0, 1.0, 0.05, 0.6, "", lambda: self.amount, set_amt, 2))
+
+        def set_rad(v):
+            self.radius = max(0.1, v)
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Radius", 0.1, 2.0, 0.05, 0.8, "", lambda: self.radius, set_rad, 2))
+
+        def set_soft(v):
+            self.softness = max(0.01, v)
+            self.changed.emit()
+
+        layout.addWidget(inspector_spin_row("Softness", 0.01, 1.0, 0.05, 0.5, "", lambda: self.softness, set_soft, 2))
+
+        def set_col(c):
+            self.color = c
+            self.changed.emit()
+
+        layout.addWidget(inspector_color_row("Color", lambda: self.color, set_col, QColor("#000000"), widget))
+
+        return widget
+
+    def apply(self, img: QImage) -> QImage:
+        """Apply radial vignette shading."""
+        if not self.visible or self.opacity <= 0.0 or abs(self.amount) < 1e-4:
+            return img
+
+        w, h = img.width(), img.height()
+        if w <= 0 or h <= 0:
+            return img
+
+        # Compute normalized radial distance from center
+        y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        aspect = w / float(h) if h > 0 else 1.0
+        x_coords = np.linspace(-aspect, aspect, w, dtype=np.float32)[None, :]
+        dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
+
+        # Smooth falloff mask
+        # inner = radius * (1.0 - softness), outer = radius
+        inner = self.radius * (1.0 - self.softness * 0.5)
+        outer = self.radius + self.softness * 0.5
+        if outer <= inner:
+            outer = inner + 0.01
+
+        mask = np.clip((dist - inner) / (outer - inner), 0.0, 1.0)
+        # Apply smoothstep for natural falloff
+        mask = mask * mask * (3.0 - 2.0 * mask)
+
+        falloff = mask * abs(self.amount) * self.opacity
+
+        ptr = img.bits()
+        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+        b = arr[:, :, 0].astype(np.float32)
+        g = arr[:, :, 1].astype(np.float32)
+        r = arr[:, :, 2].astype(np.float32)
+
+        tc_b = float(self.color.blue())
+        tc_g = float(self.color.green())
+        tc_r = float(self.color.red())
+
+        if self.amount > 0:
+            # Darkening / tinting towards vignette color
+            arr[:, :, 0] = np.clip(b * (1.0 - falloff) + tc_b * falloff + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 1] = np.clip(g * (1.0 - falloff) + tc_g * falloff + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 2] = np.clip(r * (1.0 - falloff) + tc_r * falloff + 0.5, 0, 255).astype(np.uint8)
+        else:
+            # Lightening / tinting outwards
+            arr[:, :, 0] = np.clip(b + (255.0 - b) * falloff + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 1] = np.clip(g + (255.0 - g) * falloff + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 2] = np.clip(r + (255.0 - r) * falloff + 0.5, 0, 255).astype(np.uint8)
+
+        return img
+
+    def __repr__(self) -> str:
+        return f"<VignetteLayer '{self.name}' amount={self.amount:.2f} radius={self.radius:.2f}>"
