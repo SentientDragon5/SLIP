@@ -77,32 +77,23 @@ class TintLayer(BaseLayer):
 
         ptr = img.bits()
         arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
+        bgr = arr[:, :, :3].astype(np.float32)
 
-        tc_r = float(self.color.red())
-        tc_g = float(self.color.green())
         tc_b = float(self.color.blue())
-
+        tc_g = float(self.color.green())
+        tc_r = float(self.color.red())
         blend = float(self.strength * self.opacity)
 
         if self.preserve_luminosity:
-            orig_lum = 0.299 * r + 0.587 * g + 0.114 * b
-            tint_lum = max(1.0, 0.299 * tc_r + 0.587 * tc_g + 0.114 * tc_b)
-            scale = orig_lum / tint_lum
-
-            tinted_r = np.clip(tc_r * scale, 0.0, 255.0)
-            tinted_g = np.clip(tc_g * scale, 0.0, 255.0)
-            tinted_b = np.clip(tc_b * scale, 0.0, 255.0)
+            orig_lum = 0.114 * bgr[:, :, 0:1] + 0.587 * bgr[:, :, 1:2] + 0.299 * bgr[:, :, 2:3]
+            tint_lum = max(1.0, 0.114 * tc_b + 0.587 * tc_g + 0.299 * tc_r)
+            scale = orig_lum * (1.0 / tint_lum)
+            target = np.array([tc_b, tc_g, tc_r], dtype=np.float32)
+            tinted = np.clip(scale * target, 0.0, 255.0)
         else:
-            tinted_r = tc_r
-            tinted_g = tc_g
-            tinted_b = tc_b
+            tinted = np.array([tc_b, tc_g, tc_r], dtype=np.float32)
 
-        arr[:, :, 0] = np.clip(b * (1.0 - blend) + tinted_b * blend + 0.5, 0, 255).astype(np.uint8)
-        arr[:, :, 1] = np.clip(g * (1.0 - blend) + tinted_g * blend + 0.5, 0, 255).astype(np.uint8)
-        arr[:, :, 2] = np.clip(r * (1.0 - blend) + tinted_r * blend + 0.5, 0, 255).astype(np.uint8)
+        arr[:, :, :3] = np.clip(bgr * (1.0 - blend) + tinted * blend + 0.5, 0, 255).astype(np.uint8)
 
         return img
 

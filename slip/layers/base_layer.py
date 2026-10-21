@@ -137,7 +137,12 @@ class BaseLayer(QObject):
         for prop in self._get_all_properties():
             val = getattr(self, prop, None)
             if isinstance(val, QColor):
-                d[prop] = val.name().upper()
+                if val.alpha() < 255:
+                    d[prop] = f"#{val.red():02X}{val.green():02X}{val.blue():02X}{val.alpha():02X}"
+                else:
+                    d[prop] = val.name().upper()
+            elif hasattr(val, "copy_string"):
+                d[prop] = val.copy_string()
             elif isinstance(val, float):
                 d[prop] = round(val, 4)
             elif isinstance(val, (int, bool, str)):
@@ -164,8 +169,10 @@ class BaseLayer(QObject):
             if prop in d:
                 cur_val = getattr(self, prop, None)
                 new_val = d[prop]
-                if isinstance(cur_val, QColor):
-                    c = QColor(new_val)
+                if isinstance(cur_val, QColor) or hasattr(cur_val, "to_qcolor"):
+                    from slip.ui.field_editors import Color
+                    parsed_col = Color.from_any(new_val)
+                    c = parsed_col.to_qcolor() if isinstance(cur_val, QColor) else parsed_col
                     if c != cur_val:
                         setattr(self, prop, c)
                         changed = True

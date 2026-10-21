@@ -9,8 +9,9 @@ from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter, QColor, QPen, QBrush, QPainterPath
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QCheckBox, QComboBox, QSlider, QSpinBox, QPushButton, QColorDialog
+    QCheckBox, QComboBox, QSlider, QSpinBox, QPushButton
 )
+from slip.ui.field_editors import ColorPickerDialog, Color
 from slip.layers.base_layer import BaseLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
 from slip.ui.theme import (
@@ -305,12 +306,25 @@ class GuidesLayer(BaseLayer):
         color_btn = QPushButton(self.guide_color)
         color_btn.setStyleSheet(f"background-color: {self.guide_color}; color: #000000; font-weight: bold; border-radius: 3px;")
         def on_pick_color():
-            c = QColorDialog.getColor(QColor(self.guide_color), w, "Select Guide Color")
-            if c.isValid():
-                self.guide_color = c.name()
+            dlg = ColorPickerDialog(self.guide_color, color_btn.window())
+            pos = color_btn.mapToGlobal(color_btn.rect().bottomLeft())
+            screen = color_btn.screen().geometry() if hasattr(color_btn, "screen") and color_btn.screen() else None
+            if screen and pos.y() + 290 > screen.bottom():
+                pos = color_btn.mapToGlobal(color_btn.rect().topLeft())
+                pos.setY(pos.y() - 290)
+            dlg.move(pos)
+
+            def on_c(new_c):
+                self.guide_color = new_c.to_hex(with_alpha=False)
                 color_btn.setText(self.guide_color)
-                color_btn.setStyleSheet(f"background-color: {self.guide_color}; color: #000000; font-weight: bold; border-radius: 3px;")
+                qc = new_c.to_qcolor()
+                lum = (qc.red() * 299 + qc.green() * 587 + qc.blue() * 114) / 1000
+                fg = "#000000" if lum > 128 else "#FFFFFF"
+                color_btn.setStyleSheet(f"background-color: {self.guide_color}; color: {fg}; font-weight: bold; border-radius: 3px;")
                 self.changed.emit()
+
+            dlg.colorChanged.connect(on_c)
+            dlg.exec()
         color_btn.clicked.connect(on_pick_color)
         layout.addWidget(inspector_row("Color", color_btn))
 

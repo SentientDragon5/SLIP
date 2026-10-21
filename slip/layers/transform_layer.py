@@ -5,10 +5,10 @@ SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transfo
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 from slip.layers.base_layer import BaseLayer, get_composition_mode
-from slip.ui.draggable_spinbox import DraggableDoubleSpinBox
+from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_row,
-    make_reset_btn, Vector2Edit
+    make_reset_btn
 )
 
 
@@ -116,8 +116,14 @@ class TransformLayer(BaseLayer):
             finally:
                 widget._internal_updating = False
 
+        def _safe_disconnect():
+            try:
+                self.changed.disconnect(sync_ui)
+            except (RuntimeError, TypeError):
+                pass
+
         self.changed.connect(sync_ui)
-        widget.destroyed.connect(lambda: self.changed.disconnect(sync_ui) if hasattr(self, "changed") else None)
+        widget.destroyed.connect(_safe_disconnect)
 
         return widget
 

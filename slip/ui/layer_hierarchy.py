@@ -3,7 +3,7 @@ SLIP Layer Hierarchy: Hierarchical Outliner panel for Layers and Groups.
 Pure UI observer connecting to the backend LayerTree model.
 """
 
-from PySide6.QtCore import Qt, Signal, QPoint
+from PySide6.QtCore import Qt, Signal, QPoint, QEvent
 from PySide6.QtGui import QKeyEvent, QKeySequence, QCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -211,6 +211,7 @@ class LayerHierarchy(QWidget):
         self.empty_hint.setContentsMargins(12, 12, 12, 12)
         self.empty_hint.setStyleSheet("color: #717686; font-size: 11px; line-height: 1.5; background: transparent;")
         self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.tree.viewport().installEventFilter(self)
 
         if layer_tree:
             self.bind_layer_tree(layer_tree)
@@ -219,8 +220,20 @@ class LayerHierarchy(QWidget):
         """Bind to backend LayerTree model."""
         self.layer_tree = layer_tree
         layer_tree.topology_changed.connect(self._rebuild_tree)
-        layer_tree.node_modified.connect(self.refresh)
+        layer_tree.node_modified.connect(self._on_node_modified)
+        layer_tree.fake_user_changed.connect(lambda *_: self._rebuild_tree())
         self._rebuild_tree()
+
+    def _on_node_modified(self, node=None):
+        """In-place update of layer widget without destroying the tree or losing focus."""
+        if node is None:
+            return
+        for it in self._get_all_tree_items():
+            if getattr(it, "layer", None) is node:
+                w = self.tree.itemWidget(it, 0)
+                if isinstance(w, LayerItemWidget):
+                    w.update_state()
+                break
 
     def _create_tree_item(self, layer: BaseLayer, parent_item: QTreeWidgetItem | None = None) -> QTreeWidgetItem:
         item = QTreeWidgetItem()
@@ -281,7 +294,22 @@ class LayerHierarchy(QWidget):
             is_empty = (self.tree.topLevelItemCount() == 0)
             self.empty_hint.setVisible(is_empty)
             if is_empty:
+                if self.layer_tree and getattr(self.layer_tree, "has_data", False):
+                    self.empty_hint.setText("Ctrl Shift A to add a new layer")
+                else:
+                    self.empty_hint.setText("Ctrl Shift A to add a new layer\n\nAdding a layer will create a new project")
                 self.empty_hint.setGeometry(self.tree.viewport().rect())
+
+    def eventFilter(self, watched, event):
+        if watched == self.tree.viewport() and event.type() in (QEvent.Resize, QEvent.Show):
+            if hasattr(self, "empty_hint") and self.tree.topLevelItemCount() == 0:
+                self.empty_hint.setGeometry(self.tree.viewport().rect())
+        return super().eventFilter(watched, event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if hasattr(self, "empty_hint") and self.tree.topLevelItemCount() == 0:
+            self.empty_hint.setGeometry(self.tree.viewport().rect())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

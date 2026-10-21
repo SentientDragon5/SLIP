@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtGui import QCursor, QUndoStack, QUndoCommand, QKeySequence
 from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
-    QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout
+    QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
 from slip.layers import discover_layer_types, get_unique_layer_name
 from slip.core.layer_tree import LayerTree
@@ -177,6 +177,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_tree.height = 512
         self.layer_tree.bg_color = None
         self.layer_tree.fake_user_textures = set()
+        self.layer_tree.is_canvas_established = False
         self.layer_tree.selected_layers = []
         self.layer_tree.set_export_path(None)
         self.current_project_path = None
@@ -217,51 +218,84 @@ class SlipMainWindow(QMainWindow):
             return
 
         ext = os.path.splitext(path)[1].lower()
-        if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
-            from slip.layers.import_layer import ImportLayer
-            layer = ImportLayer.from_file(path)
-            if layer:
-                self.new_project()
-                self.add_layer(layer)
-                self.current_project_path = None
+        act_name = f"Opening {os.path.basename(path)}..."
+        self.status_bar.start_activity(act_name, total_steps=100)
+        self.status_bar.update_activity(20, 100, f"Loading {os.path.basename(path)}...")
+        try:
+            if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
+                from slip.layers.import_layer import ImportLayer
+                layer = ImportLayer.from_file(path)
+                if layer:
+                    self.layer_tree._is_updating = True
+                    try:
+                        self.layer_tree.root_layers = [layer]
+                        self.layer_tree.fake_user_textures = set()
+                        self.layer_tree.is_canvas_established = True
+                        self.layer_tree.selected_layers = [layer]
+                        self.layer_tree.set_export_path(None)
+                        if layer.width > 0 and layer.height > 0:
+                            self.layer_tree.width = layer.width
+                            self.layer_tree.height = layer.height
+                    finally:
+                        self.layer_tree._is_updating = False
+
+                    self.current_project_path = None
+                    self.undo_stack.clear()
+                    self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
+                    self.undo_stack.setClean()
+                    self._add_recent_file(path)
+                    self._update_window_title()
+
+                    self.layer_tree.document_resized.emit(self.layer_tree.width, self.layer_tree.height)
+                    self.layer_tree.document_bg_changed.emit(None)
+                    self.layer_tree.topology_changed.emit()
+                    self.layer_tree.selection_changed.emit([layer])
+
+                    self.canvas.render_composite()
+                    self.canvas.recenter()
+                    self.canvas._has_initial_centered = True
+                    self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
+                    self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
+                    return
+                else:
+                    QMessageBox.warning(self, "Open Error", f"Failed to load image from:\n{path}")
+                    return
+
+            ok = ProjectIO.load_project(self.layer_tree, path)
+            if ok:
+                self.current_project_path = path
+                self.undo_stack.clear()
+                self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
+                self.undo_stack.setClean()
                 self._add_recent_file(path)
                 self._update_window_title()
                 self.canvas.render_composite()
                 self.canvas.recenter()
                 self.canvas._has_initial_centered = True
+                self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
                 self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
-                return
             else:
-                QMessageBox.warning(self, "Open Error", f"Failed to load image from:\n{path}")
-                return
-
-        ok = ProjectIO.load_project(self.layer_tree, path)
-        if ok:
-            self.current_project_path = path
-            self.undo_stack.clear()
-            self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
-            self.undo_stack.setClean()
-            self._add_recent_file(path)
-            self._update_window_title()
-            self.canvas.render_composite()
-            self.canvas.recenter()
-            self.canvas._has_initial_centered = True
-            self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
-        else:
-            QMessageBox.warning(self, "Open Error", f"Failed to load project from:\n{path}")
+                QMessageBox.warning(self, "Open Error", f"Failed to load project from:\n{path}")
+        finally:
+            self.status_bar.finish_activity(act_name)
 
     def save_project(self) -> bool:
         """Save to current project path, or delegate to save_as if untitled."""
         if self.current_project_path:
-            ok = ProjectIO.save_project(self.layer_tree, self.current_project_path)
-            if ok:
-                self.undo_stack.setClean()
-                self._update_window_title()
-                self.status_bar.set_last_action(f"Saved {os.path.basename(self.current_project_path)}", can_undo=self.undo_stack.canUndo())
-                return True
-            else:
-                QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{self.current_project_path}")
-                return False
+            act_name = f"Saving {os.path.basename(self.current_project_path)}..."
+            self.status_bar.start_activity(act_name)
+            try:
+                ok = ProjectIO.save_project(self.layer_tree, self.current_project_path)
+                if ok:
+                    self.undo_stack.setClean()
+                    self._update_window_title()
+                    self.status_bar.set_last_action(f"Saved {os.path.basename(self.current_project_path)}", can_undo=self.undo_stack.canUndo())
+                    return True
+                else:
+                    QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{self.current_project_path}")
+                    return False
+            finally:
+                self.status_bar.finish_activity(act_name)
         return self.save_project_as()
 
     def save_project_as(self) -> bool:
@@ -283,17 +317,22 @@ class SlipMainWindow(QMainWindow):
             else:
                 path += ".slip"
 
-        ok = ProjectIO.save_project(self.layer_tree, path)
-        if ok:
-            self.current_project_path = path
-            self.undo_stack.setClean()
-            self._add_recent_file(path)
-            self._update_window_title()
-            self.status_bar.set_last_action(f"Saved as {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
-            return True
-        else:
-            QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{path}")
-            return False
+        act_name = f"Saving {os.path.basename(path)}..."
+        self.status_bar.start_activity(act_name)
+        try:
+            ok = ProjectIO.save_project(self.layer_tree, path)
+            if ok:
+                self.current_project_path = path
+                self.undo_stack.setClean()
+                self._add_recent_file(path)
+                self._update_window_title()
+                self.status_bar.set_last_action(f"Saved as {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
+                return True
+            else:
+                QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{path}")
+                return False
+        finally:
+            self.status_bar.finish_activity(act_name)
 
     def save_project_copy(self) -> bool:
         """Save a duplicate of the current document without changing active file path."""
@@ -314,13 +353,18 @@ class SlipMainWindow(QMainWindow):
             else:
                 path += ".slip"
 
-        ok = ProjectIO.save_project(self.layer_tree, path)
-        if ok:
-            self.status_bar.set_last_action(f"Saved copy to {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
-            return True
-        else:
-            QMessageBox.warning(self, "Save Error", f"Failed to save copy to:\n{path}")
-            return False
+        act_name = f"Saving copy {os.path.basename(path)}..."
+        self.status_bar.start_activity(act_name)
+        try:
+            ok = ProjectIO.save_project(self.layer_tree, path)
+            if ok:
+                self.status_bar.set_last_action(f"Saved copy to {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
+                return True
+            else:
+                QMessageBox.warning(self, "Save Error", f"Failed to save copy to:\n{path}")
+                return False
+        finally:
+            self.status_bar.finish_activity(act_name)
 
     def quick_export(self) -> bool:
         """Export composite directly to cached export path or prompt user if unset."""
@@ -359,27 +403,42 @@ class SlipMainWindow(QMainWindow):
     def _do_export(self, path: str) -> bool:
         ext = os.path.splitext(path)[1].lower().lstrip(".") or "png"
         fmt = "JPEG" if ext in ("jpg", "jpeg") else ("WEBP" if ext == "webp" else "PNG")
-        ok = ProjectIO.export_image(self.layer_tree, path, image_format=fmt, include_background=True)
-        if ok:
-            bname = os.path.basename(path)
-            self.status_bar.set_last_action(f"Exported {fmt}: {bname}", can_undo=self.undo_stack.canUndo())
-            self._update_export_button_text()
-            return True
-        else:
-            QMessageBox.warning(self, "Export Error", f"Failed to export image to:\n{path}")
-            return False
+        act_name = f"Exporting {os.path.basename(path)}..."
+        self.status_bar.start_activity(act_name, total_steps=100)
+        self.status_bar.update_activity(35, 100, f"Rendering composite...")
+        try:
+            ok = ProjectIO.export_image(self.layer_tree, path, image_format=fmt, include_background=True)
+            if ok:
+                self.status_bar.update_activity(100, 100, f"Exported {os.path.basename(path)}")
+                bname = os.path.basename(path)
+                self.status_bar.set_last_action(f"Exported {fmt}: {bname}", can_undo=self.undo_stack.canUndo())
+                self._update_export_button_text()
+                return True
+            else:
+                QMessageBox.warning(self, "Export Error", f"Failed to export image to:\n{path}")
+                return False
+        finally:
+            self.status_bar.finish_activity(act_name)
 
     def _update_export_button_text(self):
         if not hasattr(self, "export_btn"):
             return
         if self.layer_tree.export_path:
-            name = os.path.basename(self.layer_tree.export_path)
-            self.export_btn.setText(f"Export (to {name})")
-            self.export_btn.setToolTip(f"Export composite to {self.layer_tree.export_path}\n(Right-click for Export As...)")
+            full_path = self.layer_tree.export_path
+            self.export_btn.setText("Export")
+            self.export_btn.setToolTip(f"Export composite to {full_path}\n(Right-click for Export As...)")
+            if hasattr(self, "export_path_lbl"):
+                self.export_path_lbl.setText(f"exporting to: {full_path}")
+                self.export_path_lbl.setToolTip(full_path)
         else:
+            default_dir = os.path.dirname(self.current_project_path) if self.current_project_path else os.getcwd()
             default_stem = os.path.splitext(os.path.basename(self.current_project_path))[0] if self.current_project_path else "output"
-            self.export_btn.setText(f"Export (to {default_stem}.png)")
-            self.export_btn.setToolTip(f"Export composite image to {default_stem}.png\n(Right-click for Export As...)")
+            full_path = os.path.abspath(os.path.join(default_dir, f"{default_stem}.png"))
+            self.export_btn.setText("Export")
+            self.export_btn.setToolTip(f"Export composite image to {full_path}\n(Right-click for Export As...)")
+            if hasattr(self, "export_path_lbl"):
+                self.export_path_lbl.setText(f"exporting to: {full_path}")
+                self.export_path_lbl.setToolTip(full_path)
 
     def _show_export_context_menu(self, pos):
         menu = QMenu(self)
@@ -476,7 +535,7 @@ class SlipMainWindow(QMainWindow):
         self.act_export_as = self.export_menu.addAction("Export &As...", self.export_image_as, "Ctrl+Shift+E")
 
         # Top-Right Corner Export Button in MenuBar
-        self.export_btn = QPushButton("Export (to output.png)", self)
+        self.export_btn = QPushButton("Export", self)
         self.export_btn.setCursor(Qt.PointingHandCursor)
         self.export_btn.setFocusPolicy(Qt.NoFocus)
         self.export_btn.setStyleSheet(BUTTON_STYLE + "\nQPushButton { margin-right: 8px; }")
@@ -485,9 +544,17 @@ class SlipMainWindow(QMainWindow):
         self.export_btn.customContextMenuRequested.connect(self._show_export_context_menu)
 
         corner_container = QWidget(self)
-        corner_layout = QHBoxLayout(corner_container)
-        corner_layout.setContentsMargins(0, 0, 4, 0)
-        corner_layout.addWidget(self.export_btn)
+        corner_layout = QVBoxLayout(corner_container)
+        corner_layout.setContentsMargins(0, 2, 8, 2)
+        corner_layout.setSpacing(2)
+        corner_layout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        corner_layout.addWidget(self.export_btn, 0, Qt.AlignRight)
+
+        self.export_path_lbl = QLabel(self)
+        self.export_path_lbl.setStyleSheet("color: #717686; font-size: 10px; background: transparent;")
+        self.export_path_lbl.setAlignment(Qt.AlignRight)
+        corner_layout.addWidget(self.export_path_lbl, 0, Qt.AlignRight)
+
         mb.setCornerWidget(corner_container, Qt.TopRightCorner)
         self._update_export_button_text()
 

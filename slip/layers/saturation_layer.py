@@ -55,17 +55,11 @@ class SaturationLayer(BaseLayer):
         ptr = img.bits()
         # In Format_ARGB32_Premultiplied (little endian), channel order is BGRA
         arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
-
-        # Standard Rec.601 perceptual luminance weights
-        lum = 0.299 * r + 0.587 * g + 0.114 * b
+        bgr = arr[:, :, :3].astype(np.float32)
+        # Standard Rec.601 perceptual luminance weights: B=0.114, G=0.587, R=0.299
+        lum = 0.114 * bgr[:, :, 0:1] + 0.587 * bgr[:, :, 1:2] + 0.299 * bgr[:, :, 2:3]
         s = 1.0 + (self.saturation - 1.0) * self.opacity
-
-        arr[:, :, 0] = np.clip(lum + s * (b - lum) + 0.5, 0, 255).astype(np.uint8)
-        arr[:, :, 1] = np.clip(lum + s * (g - lum) + 0.5, 0, 255).astype(np.uint8)
-        arr[:, :, 2] = np.clip(lum + s * (r - lum) + 0.5, 0, 255).astype(np.uint8)
+        arr[:, :, :3] = np.clip(lum + s * (bgr - lum) + 0.5, 0, 255).astype(np.uint8)
 
         return img
 

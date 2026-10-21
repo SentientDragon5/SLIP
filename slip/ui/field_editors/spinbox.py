@@ -72,3 +72,8 @@ class DraggableDoubleSpinBox(ScrubMixin, QDoubleSpinBox):
 
 class DraggableSpinBox(ScrubMixin, QSpinBox):
     """QSpinBox supporting Blender-style click-and-drag scrubbing."""
+
+
+# Field editor aliases
+DoubleSpinBox = DraggableDoubleSpinBox
+SpinBox = DraggableSpinBox

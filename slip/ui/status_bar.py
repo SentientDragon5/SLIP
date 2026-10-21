@@ -8,9 +8,9 @@ Features:
 """
 
 import os
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QLabel, QPushButton, QProgressBar, QStatusBar, QCheckBox
+    QWidget, QHBoxLayout, QLabel, QPushButton, QProgressBar, QStatusBar, QCheckBox, QApplication
 )
 from slip.core.image_loader import ImageLoader
 from slip.ui.theme import (
@@ -61,25 +61,7 @@ class SlipStatusBar(QStatusBar):
         """)
         self.addWidget(self.last_action_btn)
 
-        # 2. Middle Section: Background Operation Progress Bar (embedded in status bar)
-        self.progress_container = QWidget(self)
-        prog_layout = QHBoxLayout(self.progress_container)
-        prog_layout.setContentsMargins(10, 0, 10, 0)
-        prog_layout.setSpacing(6)
-
-        self.progress_lbl = QLabel("", self.progress_container)
-        self.progress_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
-        prog_layout.addWidget(self.progress_lbl)
-
-        self.progress_bar = QProgressBar(self.progress_container)
-        self.progress_bar.setFixedSize(110, 8)
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setStyleSheet(PROGRESS_BAR_STYLE)
-        prog_layout.addWidget(self.progress_bar)
-        self.progress_container.hide()
-        self.addWidget(self.progress_container)
-
-        # 3. Right Section: YAML Parse Status Warning (Only visible when invalid)
+        # 2. Right Section: YAML Parse Status Warning (Only visible when invalid)
         self.parse_status_btn = QPushButton("YAML: Error", self)
         self.parse_status_btn.setCursor(Qt.PointingHandCursor)
         self.parse_status_btn.setToolTip("YAML parsing and validation error. Click to jump to Problems.")
@@ -88,7 +70,7 @@ class SlipStatusBar(QStatusBar):
         self.parse_status_btn.hide()
         self.addPermanentWidget(self.parse_status_btn)
 
-        # 4. Right Section: Auto Code Sync Toggle Box
+        # 3. Right Section: Auto Code Sync Toggle Box
         self.auto_sync_enabled = True
         self.auto_sync_check = QCheckBox("Auto Sync", self)
         self.auto_sync_check.setChecked(True)
@@ -123,8 +105,30 @@ class SlipStatusBar(QStatusBar):
         self.auto_sync_check.toggled.connect(self._on_auto_sync_toggled)
         self.addPermanentWidget(self.auto_sync_check)
 
+        # 4. Far Bottom-Right Corner: Background Operation Progress Bar & Process Label
+        self.progress_container = QWidget(self)
+        prog_layout = QHBoxLayout(self.progress_container)
+        prog_layout.setContentsMargins(6, 0, 4, 0)
+        prog_layout.setSpacing(6)
+        prog_layout.setSizeConstraint(QHBoxLayout.SetFixedSize)
+
+        self.progress_lbl = QLabel("", self.progress_container)
+        self.progress_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
+        prog_layout.addWidget(self.progress_lbl)
+
+        self.progress_bar = QProgressBar(self.progress_container)
+        self.progress_bar.setFixedSize(110, 8)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setStyleSheet(PROGRESS_BAR_STYLE)
+        prog_layout.addWidget(self.progress_bar)
+        self.progress_container.hide()
+        self.addPermanentWidget(self.progress_container)
+
         # Alias for backwards compatibility if referenced
         self.auto_sync_btn = self.auto_sync_check
+
+        self._active_tasks: dict[str, tuple[int, int]] = {}
+        SlipStatusBar._instance = self
 
         # Wire up ImageLoader background signals
         loader = ImageLoader.instance()
@@ -192,23 +196,95 @@ class SlipStatusBar(QStatusBar):
         self.autoSyncToggled.emit(checked)
 
     # -------------------------------------------------------------------------
+    # Generic Bottom-Right Corner Activity API
+    # -------------------------------------------------------------------------
+
+    _instance = None
+
+    @classmethod
+    def instance(cls) -> "SlipStatusBar | None":
+        return cls._instance
+
+    @classmethod
+    def start_activity(cls, process_name: str, total_steps: int = 0):
+        """Generic API: start background or long-running activity in bottom-right corner."""
+        if cls._instance:
+            cls._instance.set_progress_activity(process_name, step=0, total_steps=total_steps, is_active=True)
+
+    @classmethod
+    def update_activity(cls, step: int, total_steps: int = 0, process_name: str | None = None):
+        """Generic API: update activity progress in bottom-right corner."""
+        if cls._instance:
+            cls._instance.set_progress_activity(process_name, step=step, total_steps=total_steps, is_active=True)
+
+    @classmethod
+    def finish_activity(cls, process_name: str = ""):
+        """Generic API: complete activity and hide bottom-right loading bar."""
+        if cls._instance:
+            cls._instance.set_progress_activity(process_name, is_active=False)
+
+    def set_progress_activity(self, process_name: str | None = None, step: int = 0, total_steps: int = 0, is_active: bool = True):
+        """Update the progress bar and task label in the bottom-right corner."""
+        if not is_active:
+            if process_name:
+                # Remove exact match or any prefix match (e.g. Loading foo... vs Loading foo)
+                prefix = process_name.rstrip(".").rstrip()
+                matched = [k for k in self._active_tasks if k == process_name or k.startswith(prefix)]
+                if matched:
+                    for k in matched:
+                        self._active_tasks.pop(k, None)
+                elif process_name in self._active_tasks:
+                    del self._active_tasks[process_name]
+                elif len(self._active_tasks) == 1:
+                    self._active_tasks.clear()
+            else:
+                self._active_tasks.clear()
+
+            if not self._active_tasks:
+                if self.progress_bar.maximum() > 0:
+                    self.progress_bar.setValue(self.progress_bar.maximum())
+                QTimer.singleShot(250, lambda: self.progress_container.hide() if not self._active_tasks else None)
+            else:
+                last_name, (s, t) = list(self._active_tasks.items())[-1]
+                self._display_task(last_name, s, t)
+
+            app = QApplication.instance()
+            if app:
+                app.processEvents()
+            return
+
+        name = process_name or "Processing..."
+        self._active_tasks[name] = (step, total_steps)
+        self._display_task(name, step, total_steps)
+
+    def _display_task(self, name: str, step: int, total_steps: int):
+        self.progress_lbl.setText(name)
+        if total_steps > 0:
+            self.progress_bar.setRange(0, total_steps)
+            self.progress_bar.setValue(step)
+        else:
+            self.progress_bar.setRange(0, 0)
+        self.progress_container.show()
+        app = QApplication.instance()
+        if app:
+            app.processEvents()
+
+    # -------------------------------------------------------------------------
     # Background Loader Handlers
     # -------------------------------------------------------------------------
 
     def _on_loading_started(self, file_path: str):
         fname = os.path.basename(file_path)
-        self.progress_lbl.setText(f"Loading {fname}...")
-        self.progress_bar.setRange(0, 0)  # Indeterminate pulse
-        self.progress_container.show()
+        self.set_progress_activity(f"Loading {fname}...", step=0, total_steps=0, is_active=True)
 
     def _on_loading_finished(self, file_path: str, img):
-        pass
+        fname = os.path.basename(file_path)
+        self.set_progress_activity(f"Loading {fname}...", is_active=False)
 
     def _on_loading_failed(self, file_path: str, err: str):
-        pass
+        fname = os.path.basename(file_path)
+        self.set_progress_activity(f"Loading {fname}...", is_active=False)
 
     def _on_active_jobs_changed(self, active_count: int):
-        if active_count <= 0:
+        if active_count <= 0 and not self._active_tasks:
             self.progress_container.hide()
-        else:
-            self.progress_container.show()

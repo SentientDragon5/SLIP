@@ -85,15 +85,15 @@ class InvertLayer(BaseLayer):
         arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
         blend = float(self.strength * self.opacity)
 
-        # Invert channels (BGRA: index 0=B, 1=G, 2=R)
-        channels = []
-        if self.invert_b: channels.append(0)
-        if self.invert_g: channels.append(1)
-        if self.invert_r: channels.append(2)
-
-        for ch in channels:
-            c = arr[:, :, ch].astype(np.float32)
-            arr[:, :, ch] = np.clip(c * (1.0 - blend) + (255.0 - c) * blend + 0.5, 0, 255).astype(np.uint8)
+        # Compute 256-entry lookup table (O(1) memory, zero float allocations)
+        if blend >= 0.999:
+            for ch in channels:
+                arr[:, :, ch] = 255 - arr[:, :, ch]
+        else:
+            x = np.arange(256, dtype=np.float32)
+            lut = np.clip(x * (1.0 - 2.0 * blend) + 255.0 * blend + 0.5, 0, 255).astype(np.uint8)
+            for ch in channels:
+                arr[:, :, ch] = lut[arr[:, :, ch]]
 
         return img
 

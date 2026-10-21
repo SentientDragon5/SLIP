@@ -1,4 +1,6 @@
 /images/
+/[Bb]uild/
+/[Bb]uilds/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -181,3 +183,4 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+/examples/sample_output

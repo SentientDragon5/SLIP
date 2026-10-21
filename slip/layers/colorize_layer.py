@@ -61,20 +61,16 @@ class ColorizeLayer(BaseLayer):
 
         ptr = img.bits()
         arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
-
-        lum_norm = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-        blend = self.strength * self.opacity
+        bgr = arr[:, :, :3].astype(np.float32)
+        lum_norm = (0.114 * bgr[:, :, 0:1] + 0.587 * bgr[:, :, 1:2] + 0.299 * bgr[:, :, 2:3]) * (1.0 / 255.0)
+        blend = float(self.strength * self.opacity)
 
         tb = float(self.color.blue())
         tg = float(self.color.green())
         tr = float(self.color.red())
+        target = np.array([tb, tg, tr], dtype=np.float32)
 
-        arr[:, :, 0] = np.clip(b * (1.0 - blend) + (lum_norm * tb) * blend + 0.5, 0, 255).astype(np.uint8)
-        arr[:, :, 1] = np.clip(g * (1.0 - blend) + (lum_norm * tg) * blend + 0.5, 0, 255).astype(np.uint8)
-        arr[:, :, 2] = np.clip(r * (1.0 - blend) + (lum_norm * tr) * blend + 0.5, 0, 255).astype(np.uint8)
+        arr[:, :, :3] = np.clip(bgr * (1.0 - blend) + (lum_norm * target) * blend + 0.5, 0, 255).astype(np.uint8)
 
         return img
 

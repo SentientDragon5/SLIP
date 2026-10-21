@@ -678,9 +678,14 @@ class LayerTextEditor(QWidget):
         apply_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.editor)
         apply_shortcut.activated.connect(self._apply_text_to_backend)
 
+        # Debounce timer for backend sync on property tweaks (avoiding YAML dump on every slider tick)
+        self._backend_sync_timer = QTimer(self)
+        self._backend_sync_timer.setSingleShot(True)
+        self._backend_sync_timer.timeout.connect(self._sync_from_backend)
+
         # Connect backend events
         self.layer_tree.topology_changed.connect(self._sync_from_backend)
-        self.layer_tree.node_modified.connect(self._sync_from_backend)
+        self.layer_tree.node_modified.connect(lambda *_: self._backend_sync_timer.start(250))
         self.layer_tree.document_resized.connect(lambda w, h: self._sync_from_backend())
         self.layer_tree.document_bg_changed.connect(lambda c: self._sync_from_backend())
 

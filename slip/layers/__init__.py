@@ -18,30 +18,47 @@ from slip.layers.tint_layer import TintLayer
 from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
 from slip.layers.invert_layer import InvertLayer
 from slip.layers.vignette_layer import VignetteLayer
+from slip.layers.guides_layer import GuidesLayer
+
+BUILTIN_LAYER_CLASSES = [
+    ImportLayer,
+    GroupLayer,
+    ExposureLayer,
+    SaturationLayer,
+    ColorizeLayer,
+    RemoveBackgroundLayer,
+    ColorGradingLayer,
+    TintLayer,
+    BrightnessContrastLayer,
+    InvertLayer,
+    VignetteLayer,
+    GuidesLayer,
+]
 
 
 def discover_layer_types() -> list[type[BaseLayer]]:
     """Scan the layers directory and discover all concrete BaseLayer subclasses with menu metadata."""
-    layer_classes = []
+    layer_classes = list(BUILTIN_LAYER_CLASSES)
     layers_dir = os.path.dirname(__file__)
 
-    for fname in os.listdir(layers_dir):
-        if fname.endswith(".py") and fname not in ("__init__.py", "base_layer.py", "transform_layer.py"):
-            mod_name = f"slip.layers.{fname[:-3]}"
-            try:
-                mod = importlib.import_module(mod_name)
-                for attr_name in dir(mod):
-                    attr = getattr(mod, attr_name)
-                    if (
-                        inspect.isclass(attr)
-                        and issubclass(attr, BaseLayer)
-                        and attr not in (BaseLayer, TransformLayer)
-                        and getattr(attr, "MENU_PARENT", None) is not None
-                    ):
-                        if attr not in layer_classes:
-                            layer_classes.append(attr)
-            except Exception as e:
-                print(f"[SLIP] Error loading layer module {mod_name}: {e}")
+    if os.path.isdir(layers_dir):
+        for fname in os.listdir(layers_dir):
+            if fname.endswith(".py") and fname not in ("__init__.py", "base_layer.py", "transform_layer.py"):
+                mod_name = f"slip.layers.{fname[:-3]}"
+                try:
+                    mod = importlib.import_module(mod_name)
+                    for attr_name in dir(mod):
+                        attr = getattr(mod, attr_name)
+                        if (
+                            inspect.isclass(attr)
+                            and issubclass(attr, BaseLayer)
+                            and attr not in (BaseLayer, TransformLayer)
+                            and getattr(attr, "MENU_PARENT", None) is not None
+                        ):
+                            if attr not in layer_classes:
+                                layer_classes.append(attr)
+                except Exception as e:
+                    print(f"[SLIP] Error loading layer module {mod_name}: {e}")
 
     return layer_classes
 

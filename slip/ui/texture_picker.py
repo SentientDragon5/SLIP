@@ -40,8 +40,16 @@ def format_file_size(num_bytes: int) -> str:
         return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
 
 
+_THUMBNAIL_CACHE: dict[tuple[int, int], QPixmap] = {}
+
+
 def render_thumbnail(image: QImage | None, size: int = 54) -> QPixmap:
-    """Render a crisp rounded thumbnail with subtle transparency checkerboard."""
+    """Render a crisp rounded thumbnail with subtle transparency checkerboard and cacheKey memoization."""
+    if image is not None and not image.isNull():
+        ckey = (image.cacheKey(), size)
+        if ckey in _THUMBNAIL_CACHE:
+            return _THUMBNAIL_CACHE[ckey]
+
     pix = QPixmap(size, size)
     pix.fill(Qt.transparent)
 
@@ -79,7 +87,8 @@ def render_thumbnail(image: QImage | None, size: int = 54) -> QPixmap:
     painter.setBrush(Qt.NoBrush)
     painter.setPen(QColor(COLOR_BORDER))
     painter.drawRoundedRect(0, 0, size - 1, size - 1, 4, 4)
-    painter.end()
+    if image is not None and not image.isNull():
+        _THUMBNAIL_CACHE[(image.cacheKey(), size)] = pix
 
     return pix
 
@@ -394,9 +403,8 @@ class TexturePicker(QWidget):
 
         layout.addWidget(self.empty_widget, 1)
 
-        # Connections
+        # Connections: only refresh on topology changes or fake user toggle, not every slider property tweak
         self.layer_tree.topology_changed.connect(self.refresh)
-        self.layer_tree.node_modified.connect(self.refresh)
         self.layer_tree.fake_user_changed.connect(lambda *_: self.refresh())
         ImageLoader.instance().loading_finished.connect(self._on_loader_finished)
 

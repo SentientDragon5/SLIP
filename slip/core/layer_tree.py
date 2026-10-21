@@ -55,6 +55,22 @@ class LayerTree(QObject):
         self.clipboard: list[BaseLayer] = []
         self._is_updating = False
         self.fake_user_textures: set[str] = set()
+        self.is_canvas_established: bool = False
+
+    @property
+    def has_data(self) -> bool:
+        """Return True if project contains active layers, fake user textures, established canvas, or project configurations."""
+        if bool(self.root_layers):
+            return True
+        if bool(self.fake_user_textures):
+            return True
+        if bool(self.export_path):
+            return True
+        if self.bg_color is not None:
+            return True
+        if self.is_canvas_established:
+            return True
+        return False
 
     def set_export_path(self, path: str | None):
         """Set cached export destination path."""
@@ -103,10 +119,12 @@ class LayerTree(QObject):
                 return l.layers, l.layers.index(layer)
         return None, -1
 
-    def set_canvas_size(self, width: int, height: int):
+    def set_canvas_size(self, width: int, height: int, is_user_set: bool = True):
         """Set document canvas dimensions."""
         if width <= 0 or height <= 0:
             return
+        if is_user_set:
+            self.is_canvas_established = True
         if self.width != width or self.height != height:
             self.width = width
             self.height = height
@@ -135,12 +153,12 @@ class LayerTree(QObject):
         else:
             target_list.insert(index, layer)
 
-        # Auto-size canvas on first layer if not set
-        if (self.width <= 0 or self.height <= 0):
+        # Auto-size canvas on first layer only if not already established
+        if not self.is_canvas_established:
             if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
-                self.set_canvas_size(layer.width, layer.height)
+                self.set_canvas_size(layer.width, layer.height, is_user_set=True)
             elif len(self.root_layers) == 1:
-                self.set_canvas_size(512, 512)
+                self.set_canvas_size(512, 512, is_user_set=False)
 
         self.topology_changed.emit()
         self.set_selection([layer])
@@ -265,10 +283,9 @@ class LayerTree(QObject):
     def _on_node_changed(self, node: BaseLayer):
         """Internal callback when a layer's changed signal fires."""
         if not self._is_updating:
-            # If document was unconfigured or defaulted to 512x512 with only 1 root layer and node now has dimensions:
-            if (self.width <= 0 or self.height <= 0 or (self.width == 512 and self.height == 512 and len(self.root_layers) == 1)):
+            if not self.is_canvas_established:
                 if node and hasattr(node, "width") and hasattr(node, "height") and node.width > 0 and node.height > 0:
-                    self.set_canvas_size(node.width, node.height)
+                    self.set_canvas_size(node.width, node.height, is_user_set=True)
             self.node_modified.emit(node)
 
     # -------------------------------------------------------------------------
@@ -311,6 +328,7 @@ class LayerTree(QObject):
             self.width = int(w)
             self.height = int(h)
             self.bg_color = QColor(bg) if bg else None
+            self.is_canvas_established = True
             new_export = doc_info.get("export_path", None)
             self.export_path = os.path.abspath(new_export) if new_export else None
 

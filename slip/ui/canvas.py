@@ -1,4 +1,5 @@
 import os
+import sys
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
 from PySide6.QtWidgets import (
@@ -9,6 +10,7 @@ from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
 from slip.ui.gizmo import TransformGizmoItem
+from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
 
 
 class CanvasEmptyOverlay(QWidget):
@@ -41,27 +43,26 @@ class CanvasEmptyOverlay(QWidget):
         box_layout = QVBoxLayout(actions_box)
         box_layout.setSpacing(10)
 
+        btn_style = (
+            f"QPushButton {{ background: transparent; color: {COLOR_HIGHLIGHT}; text-align: left; font-size: 13px; border: none; font-weight: 500; }} "
+            f"QPushButton:hover {{ color: {COLOR_HIGHLIGHT_HOVER}; text-decoration: underline; }}"
+        )
+
         btn_new = QPushButton("Start a New Project  [Ctrl+N]")
         btn_new.setCursor(Qt.PointingHandCursor)
-        btn_new.setStyleSheet(
-            "QPushButton { background: transparent; color: #4F80FF; text-align: left; font-size: 13px; border: none; font-weight: 500; } QPushButton:hover { color: #82A9FF; text-decoration: underline; }"
-        )
+        btn_new.setStyleSheet(btn_style)
         btn_new.clicked.connect(self._on_new_project)
         box_layout.addWidget(btn_new)
 
         btn_open = QPushButton("Open a Project or Image  [Ctrl+O]")
         btn_open.setCursor(Qt.PointingHandCursor)
-        btn_open.setStyleSheet(
-            "QPushButton { background: transparent; color: #4F80FF; text-align: left; font-size: 13px; border: none; font-weight: 500; } QPushButton:hover { color: #82A9FF; text-decoration: underline; }"
-        )
+        btn_open.setStyleSheet(btn_style)
         btn_open.clicked.connect(self._on_open_project)
         box_layout.addWidget(btn_open)
 
         btn_example = QPushButton("Start with an Example  (cliff.slip)")
         btn_example.setCursor(Qt.PointingHandCursor)
-        btn_example.setStyleSheet(
-            "QPushButton { background: transparent; color: #38BDF8; text-align: left; font-size: 13px; border: none; font-weight: 500; } QPushButton:hover { color: #7DD3FC; text-decoration: underline; }"
-        )
+        btn_example.setStyleSheet(btn_style)
         btn_example.clicked.connect(self._on_open_example)
         box_layout.addWidget(btn_example)
 
@@ -84,15 +85,21 @@ class CanvasEmptyOverlay(QWidget):
 
     def _on_open_example(self):
         main_win = self.canvas.window()
-        for cand in [
-            os.path.abspath("images/cliff.slip"),
-            os.path.abspath("images/xbot.png"),
-            os.path.abspath("images/IMG_0958.JPEG"),
-        ]:
-            if os.path.isfile(cand):
-                if hasattr(main_win, "open_project"):
-                    main_win.open_project(cand)
-                return
+        roots = [
+            getattr(sys, "_MEIPASS", ""),
+            os.path.dirname(os.path.abspath(sys.argv[0])),
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")),
+            os.getcwd(),
+        ]
+        for root in roots:
+            if not root:
+                continue
+            for rel in ["images/cliff.slip", "images/xbot.png", "images/IMG_0958.JPEG"]:
+                cand = os.path.join(root, rel)
+                if os.path.isfile(cand):
+                    if hasattr(main_win, "open_project"):
+                        main_win.open_project(cand)
+                    return
 
 
 class CanvasView(QGraphicsView):
@@ -144,6 +151,8 @@ class CanvasView(QGraphicsView):
         layer_tree.document_resized.connect(self._on_doc_resized)
         layer_tree.document_bg_changed.connect(self._on_doc_bg_changed)
         layer_tree.selection_changed.connect(self._on_selection_changed)
+        layer_tree.fake_user_changed.connect(lambda *_: self._update_empty_state())
+        layer_tree.export_path_changed.connect(lambda *_: self._update_empty_state())
 
         if layer_tree.width > 0 and layer_tree.height > 0:
             self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
@@ -172,6 +181,7 @@ class CanvasView(QGraphicsView):
 
     def _on_doc_bg_changed(self, color: QColor | None):
         self.set_canvas_bg(color)
+        self._update_empty_state()
 
     def set_canvas_size(self, width: int, height: int, recenter: bool = False):
         """Set the canvas document dimensions."""
@@ -210,8 +220,14 @@ class CanvasView(QGraphicsView):
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
 
+        if (not hasattr(self, "_cached_target_img") or self._cached_target_img is None or
+            self._cached_target_img.width() != self.canvas_width or
+            self._cached_target_img.height() != self.canvas_height or
+            self._cached_target_img.format() != QImage.Format_ARGB32_Premultiplied):
+            self._cached_target_img = QImage(self.canvas_width, self.canvas_height, QImage.Format_ARGB32_Premultiplied)
+
         source_layers = self.layer_tree.root_layers if self.layer_tree else []
-        comp = SlipRenderer.render(source_layers, self.canvas_width, self.canvas_height)
+        comp = SlipRenderer.render(source_layers, self.canvas_width, self.canvas_height, target=self._cached_target_img)
 
         pixmap = QPixmap.fromImage(comp)
         if self._composite_item is None:
@@ -225,10 +241,10 @@ class CanvasView(QGraphicsView):
         self._update_empty_state()
 
     def _update_empty_state(self):
-        has_layers = bool(self.layer_tree and self.layer_tree.root_layers)
+        has_data = bool(self.layer_tree and getattr(self.layer_tree, "has_data", False))
         if hasattr(self, "_empty_state"):
-            self._empty_state.setVisible(not has_layers)
-            if not has_layers:
+            self._empty_state.setVisible(not has_data)
+            if not has_data:
                 self._empty_state.setGeometry(self.viewport().rect())
 
     def recenter(self):
@@ -277,13 +293,18 @@ class CanvasView(QGraphicsView):
 
         added_any = False
         if paths and self.layer_tree:
+            main_win = self.window()
             from slip.layers.import_layer import ImportLayer
             for p in paths:
                 ext = os.path.splitext(p)[1].lower()
-                if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") and os.path.isfile(p):
+                if ext in (".slip", ".yaml", ".yml") and os.path.isfile(p):
+                    if hasattr(main_win, "open_project"):
+                        main_win.open_project(p)
+                        added_any = True
+                        break
+                elif ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") and os.path.isfile(p):
                     layer = ImportLayer.from_file(p)
                     if layer:
-                        main_win = self.window()
                         if hasattr(main_win, "add_layer"):
                             main_win.add_layer(layer)
                         else:

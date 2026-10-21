@@ -4,8 +4,8 @@ SLIP Canvas Settings: Document Dimensions and Background Color Inspector Tab.
 
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGroupBox, QFormLayout, QCheckBox, QPushButton, QColorDialog
-from slip.ui.draggable_spinbox import DraggableSpinBox
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QGroupBox, QFormLayout, QCheckBox, QPushButton
+from slip.ui.field_editors.spinbox import DraggableSpinBox
 
 
 class CanvasSettings(QWidget):
@@ -91,13 +91,23 @@ class CanvasSettings(QWidget):
             self.bgChanged.emit(None if is_trans else self._custom_color)
 
     def _pick_color(self):
-        dlg = QColorDialog(self._custom_color, self)
-        dlg.setOption(QColorDialog.ShowAlphaChannel, False)
-        if dlg.exec():
-            self._custom_color = dlg.selectedColor()
+        from slip.ui.field_editors import ColorPickerDialog
+        dlg = ColorPickerDialog(self._custom_color, self.color_btn.window())
+        pos = self.color_btn.mapToGlobal(self.color_btn.rect().bottomLeft())
+        screen = self.color_btn.screen().geometry() if hasattr(self.color_btn, "screen") and self.color_btn.screen() else None
+        if screen and pos.y() + 290 > screen.bottom():
+            pos = self.color_btn.mapToGlobal(self.color_btn.rect().topLeft())
+            pos.setY(pos.y() - 290)
+        dlg.move(pos)
+
+        def on_changed(new_c):
+            self._custom_color = new_c.to_qcolor()
             self._update_color_btn()
             if not self._updating:
                 self.bgChanged.emit(self._custom_color)
+
+        dlg.colorChanged.connect(on_changed)
+        dlg.exec()
 
     def _update_color_btn(self):
         h = self._custom_color.name().upper()

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from slip.layers.base_layer import BaseLayer
 from slip.layers.import_layer import ImportLayer
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row, FloatSliderSpinBox
+from slip.ui.field_editors.slider import Slider
 from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_ELEVATED, COLOR_BG_INPUT,
@@ -107,9 +108,19 @@ class Inspector(QWidget):
 
         al.addWidget(inspector_header("Appearance"))
 
-        self.op_control = FloatSliderSpinBox(min_val=0.0, max_val=100.0, step=1.0, default_val=100.0, decimals=0, suffix="%")
-        self.op_slider = self.op_control.slider
-        self.op_spin = self.op_control.spin
+        self.op_control = Slider(
+            label="",
+            min_val=0.0,
+            max_val=100.0,
+            default_val=100.0,
+            step=1.0,
+            decimals=0,
+            suffix="%",
+            corner_mode="all",
+            height=24
+        )
+        self.op_slider = self.op_control
+        self.op_spin = self.op_control
         self.op_reset = make_reset_btn(lambda: self.op_control.setValue(100.0), "Reset Opacity")
         self.op_control.valueChanged.connect(self._on_op)
         al.addWidget(inspector_row("Opacity", self.op_control, self.op_reset))

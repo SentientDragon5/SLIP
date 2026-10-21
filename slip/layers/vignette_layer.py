@@ -83,11 +83,18 @@ class VignetteLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        # Compute normalized radial distance from center
-        y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-        aspect = w / float(h) if h > 0 else 1.0
-        x_coords = np.linspace(-aspect, aspect, w, dtype=np.float32)[None, :]
-        dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
+        # Cached normalized radial distance from center
+        if not hasattr(VignetteLayer, "_DIST_CACHE"):
+            VignetteLayer._DIST_CACHE = {}
+
+        if (w, h) in VignetteLayer._DIST_CACHE:
+            dist = VignetteLayer._DIST_CACHE[(w, h)]
+        else:
+            y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+            aspect = w / float(h) if h > 0 else 1.0
+            x_coords = np.linspace(-aspect, aspect, w, dtype=np.float32)[None, :]
+            dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
+            VignetteLayer._DIST_CACHE[(w, h)] = dist
 
         # Smooth falloff mask
         # inner = radius * (1.0 - softness), outer = radius
