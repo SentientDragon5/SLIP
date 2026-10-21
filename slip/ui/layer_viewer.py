@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from slip.layers.base_layer import BaseLayer
 from slip.layers.group_layer import GroupLayer
 from slip.core.layer_tree import LayerTree
-from slip.ui.icons import get_icon, get_pixmap
+from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     TREE_VIEW_STYLE, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_BG_HOVER
@@ -67,9 +67,8 @@ class LayerItemWidget(QWidget):
 
     def update_state(self):
         self.name_lbl.setText(self.layer.name)
-        icon_name = getattr(self.layer, "ICON_NAME", "layer_image")
         col = COLOR_HIGHLIGHT if self.layer.visible else COLOR_TEXT_MUTED
-        self.type_icon.setPixmap(get_pixmap(icon_name, col, 14))
+        self.type_icon.setPixmap(get_layer_pixmap(self.layer, col, 14))
         self.eye_btn.setIcon(get_icon("eye_open" if self.layer.visible else "eye_closed", col, 14))
         self.eye_btn.setToolTip("Toggle Visibility" if self.layer.visible else "Layer Hidden")
 

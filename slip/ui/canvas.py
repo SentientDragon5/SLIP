@@ -5,6 +5,8 @@ from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem
 from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
+from slip.ui.gizmo import TransformGizmoItem
+from slip.ui.guides_overlay import GuidesOverlayItem
 
 
 class CanvasView(QGraphicsView):
@@ -33,6 +35,14 @@ class CanvasView(QGraphicsView):
         self._is_panning = False
         self._pan_start = QPointF()
 
+        # Composition Guidelines Overlay (Rule of Thirds, Golden Ratio, Golden Spiral, etc.)
+        self.guides_overlay = GuidesOverlayItem()
+        self.scene().addItem(self.guides_overlay)
+
+        # On-Canvas Interactive Transform Gizmo (Godot-Style)
+        self.gizmo = TransformGizmoItem(self)
+        self.scene().addItem(self.gizmo)
+
         if layer_tree:
             self.bind_layer_tree(layer_tree)
 
@@ -47,16 +57,28 @@ class CanvasView(QGraphicsView):
         layer_tree.node_modified.connect(self._on_node_changed)
         layer_tree.document_resized.connect(self._on_doc_resized)
         layer_tree.document_bg_changed.connect(self._on_doc_bg_changed)
+        layer_tree.selection_changed.connect(self._on_selection_changed)
 
         if layer_tree.width > 0 and layer_tree.height > 0:
             self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
         self.render_composite()
 
+    def _on_selection_changed(self, selected: list):
+        target = selected[0] if selected else None
+        self.gizmo.set_target_layer(target)
+
     def _on_tree_changed(self):
         self.render_composite()
+        if self.gizmo.layer and self.layer_tree:
+            if self.gizmo.layer not in self.layer_tree.all_layers():
+                self.gizmo.set_target_layer(None)
+            else:
+                self.gizmo.update_geometry()
 
     def _on_node_changed(self, node=None):
         self.render_composite()
+        if self.gizmo.layer and (node is None or node == self.gizmo.layer):
+            self.gizmo.update_geometry()
 
     def _on_doc_resized(self, w: int, h: int):
         self.set_canvas_size(w, h, recenter=True)
@@ -71,6 +93,7 @@ class CanvasView(QGraphicsView):
         self.canvas_width = width
         self.canvas_height = height
         self._doc_rect = QRectF(-width / 2.0, -height / 2.0, width, height)
+        self.guides_overlay.set_document_size(width, height)
 
         bg_brush = SlipRenderer.get_bg_brush(width, height, self.bg_color)
         if self._bg_rect_item is None:

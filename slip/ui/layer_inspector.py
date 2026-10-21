@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 from slip.layers.base_layer import BaseLayer
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
-from slip.ui.icons import get_pixmap
+from slip.ui.icons import get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     COLOR_BG_ELEVATED, COLOR_BORDER, COLOR_HIGHLIGHT,
     COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED
@@ -137,8 +137,7 @@ class LayerInspector(QWidget):
 
         # Header Pill
         self.name_edit.setText(layer.name)
-        icon_name = getattr(layer, "ICON_NAME", "layer_image")
-        self.type_icon.setPixmap(get_pixmap(icon_name, COLOR_HIGHLIGHT, 16))
+        self.type_icon.setPixmap(get_layer_pixmap(layer, COLOR_HIGHLIGHT, 16))
 
         # Dynamic Layer-Specific Inspector Widget
         self._clear_custom_widget()

@@ -16,6 +16,7 @@ class VignetteLayer(BaseLayer):
 
     LAYER_TYPE = "Vignette"
     ICON_NAME = "layer_vignette"
+    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="6" stroke-dasharray="2 2"/></svg>'
     CLI_FLAG = "--add_vignette"
     MENU_PARENT = ("&Filter",)
     MENU_LABEL = "&Vignette"

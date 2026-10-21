@@ -14,6 +14,7 @@ class BrightnessContrastLayer(BaseLayer):
 
     LAYER_TYPE = "Brightness Contrast"
     ICON_NAME = "layer_brightness"
+    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="{color}"/></svg>'
     CLI_FLAG = "--add_brightness_contrast"
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Brightness & Contrast"

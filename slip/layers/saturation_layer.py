@@ -14,6 +14,7 @@ class SaturationLayer(BaseLayer):
 
     LAYER_TYPE = "Saturation"
     ICON_NAME = "layer_saturation"
+    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/><path d="M12 22.5A7.5 7.5 0 0 0 19.5 15c0-2-1-4-3-6L12 4.5v18z" fill="{color}"/></svg>'
     CLI_FLAG = "--add_saturation"
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Saturation"
