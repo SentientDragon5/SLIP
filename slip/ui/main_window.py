@@ -11,13 +11,13 @@ from slip.core.layer_tree import LayerTree
 from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT
 from slip.ui.canvas import CanvasView
-from slip.ui.layer_viewer import LayerViewer
-from slip.ui.layer_inspector import LayerInspector
+from slip.ui.layer_hierarchy import LayerHierarchy, LayerViewer
+from slip.ui.inspector import Inspector, LayerInspector
 from slip.ui.text_editor import LayerTextEditor
 from slip.ui.canvas_settings import CanvasSettings
 from slip.ui.status_bar import SlipStatusBar
 from slip.ui.texture_picker import TexturePicker
-from slip.ui.dock_title_bar import SlipDockTitleBar, create_dock_context_menu
+from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 
 
 class DocumentSnapshotCommand(QUndoCommand):
@@ -46,7 +46,12 @@ class SlipMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.resize(1280, 800)
-        self.setDockOptions(QMainWindow.AllowNestedDocks | QMainWindow.AllowTabbedDocks)
+        self.setDockOptions(
+            QMainWindow.DockOption.AnimatedDocks |
+            QMainWindow.DockOption.AllowNestedDocks |
+            QMainWindow.DockOption.AllowTabbedDocks |
+            QMainWindow.DockOption.GroupedDragging
+        )
         self.setDockNestingEnabled(True)
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
 
@@ -76,9 +81,11 @@ class SlipMainWindow(QMainWindow):
         # Wiring
         self.undo_stack.cleanChanged.connect(self._on_undo_clean_changed)
         self.layer_tree.selection_changed.connect(self._on_tree_selection_changed)
-        self.layer_viewer.stateCommitted.connect(self.commit_undo)
+        self.layer_hierarchy.stateCommitted.connect(self.commit_undo)
         self.text_editor.stateCommitted.connect(self.commit_undo)
-        self.layer_inspector.layerModified.connect(self._on_inspector_layer_modified)
+        self.inspector.layerModified.connect(self._on_inspector_layer_modified)
+        self.inspector.imageImportRequested.connect(self._on_image_import_requested)
+        self.texture_picker.textureSelected.connect(self._on_texture_selected)
 
         self.layer_tree.document_resized.connect(self.canvas_settings.set_canvas_size)
         self.layer_tree.document_bg_changed.connect(self.canvas_settings.set_canvas_bg)
@@ -348,10 +355,28 @@ class SlipMainWindow(QMainWindow):
 
     def _on_tree_selection_changed(self, selected: list):
         layer = selected[0] if selected else None
-        self.layer_inspector.set_layer(layer)
+        self.inspector.set_layer(layer)
+
+    def _on_texture_selected(self, file_path: str):
+        textures = self.texture_picker.get_project_textures()
+        info = next((t for t in textures if t.get("path") == file_path), None)
+        if info:
+            self.inspector.set_image(info)
+            dock_insp = self.findChild(QDockWidget, "Dock_Inspector")
+            if dock_insp:
+                dock_insp.raise_()
+
+    def _on_image_import_requested(self, file_path: str, options: dict):
+        from slip.layers.import_layer import ImportLayer
+        layer = ImportLayer.from_file(file_path)
+        if layer:
+            added = self.add_layer(layer)
+            if added:
+                self.layer_tree.set_selection([added])
+                self.inspector.set_layer(added)
 
     def _on_inspector_layer_modified(self, layer):
-        self.layer_viewer.refresh()
+        self.layer_hierarchy.refresh()
         if not self._is_restoring_undo:
             self._undo_debounce_timer.start(400)
 
@@ -408,9 +433,9 @@ class SlipMainWindow(QMainWindow):
         self.act_redo.setEnabled(False)
 
         self.edit_menu.addSeparator()
-        self.act_cut = self.edit_menu.addAction("Cu&t", lambda: self.layer_viewer.cut_selection(), "Ctrl+X")
-        self.act_copy = self.edit_menu.addAction("&Copy", lambda: self.layer_viewer.copy_selection(), "Ctrl+C")
-        self.act_paste = self.edit_menu.addAction("&Paste", lambda: self.layer_viewer.paste(), "Ctrl+V")
+        self.act_cut = self.edit_menu.addAction("Cu&t", lambda: self.layer_hierarchy.cut_selection(), "Ctrl+X")
+        self.act_copy = self.edit_menu.addAction("&Copy", lambda: self.layer_hierarchy.copy_selection(), "Ctrl+C")
+        self.act_paste = self.edit_menu.addAction("&Paste", lambda: self.layer_hierarchy.paste(), "Ctrl+V")
 
         # Dynamic layers
         for cls in discover_layer_types():
@@ -424,7 +449,11 @@ class SlipMainWindow(QMainWindow):
         self.file_menu.addAction("&Quit", self.close, "Ctrl+Q")
 
         # View & Window
-        mb.addMenu("&View").addAction("&Recenter", self.canvas.recenter, ".")
+        self.view_menu = mb.addMenu("&View")
+        self.view_menu.addAction("&Recenter", self.canvas.recenter, ".")
+        self.act_guides = self.view_menu.addAction("&Composition Guides", self._toggle_guides, "Ctrl+;")
+        self.act_guides.setCheckable(True)
+        self.act_guides.setChecked(True)
         self.win_menu = mb.addMenu("&Window")
 
     def _resolve_menu(self, path_tuple) -> QMenu:
@@ -448,13 +477,15 @@ class SlipMainWindow(QMainWindow):
         self.texture_picker = TexturePicker(self.layer_tree, self)
         dock_textures = self._add_dock("Texture Picker", "Dock_TexturePicker", self.texture_picker, Qt.LeftDockWidgetArea, min_w=240)
 
-        # 1. Layer Viewer (Outliner)
-        self.layer_viewer = LayerViewer(self, layer_tree=self.layer_tree)
-        dock_viewer = self._add_dock("Layer Viewer", "Dock_LayerViewer", self.layer_viewer, Qt.RightDockWidgetArea, min_w=240)
+        # 1. Layer Hierarchy (Outliner)
+        self.layer_hierarchy = LayerHierarchy(self, layer_tree=self.layer_tree)
+        self.layer_viewer = self.layer_hierarchy
+        dock_hierarchy = self._add_dock("Layer Hierarchy", "Dock_LayerHierarchy", self.layer_hierarchy, Qt.RightDockWidgetArea, min_w=240)
 
-        # 2. Layer Inspector
-        self.layer_inspector = LayerInspector(self)
-        dock_inspector = self._add_dock("Layer Inspector", "Dock_LayerInspector", self.layer_inspector, Qt.RightDockWidgetArea, min_w=260)
+        # 2. Inspector (Layers & Images)
+        self.inspector = Inspector(self)
+        self.layer_inspector = self.inspector
+        dock_inspector = self._add_dock("Inspector", "Dock_Inspector", self.inspector, Qt.RightDockWidgetArea, min_w=260)
 
         # 3. YAML Text Editor
         self.text_editor = LayerTextEditor(self.layer_tree, self)
@@ -469,11 +500,20 @@ class SlipMainWindow(QMainWindow):
         self.tabifyDockWidget(dock_text_editor, dock_canvas)
         dock_inspector.raise_()
 
-        self.resizeDocks([dock_textures, dock_viewer, dock_inspector], [260, 260, 260], Qt.Horizontal)
+        self.resizeDocks([dock_textures, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
 
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
         self._update_dock_titlebars()
+
+    def _toggle_guides(self, checked: bool = False):
+        guides = [l for l in self.layer_tree.all_layers() if getattr(l, "LAYER_TYPE", "") == "guides"]
+        if guides:
+            for g in guides:
+                g.set_visible(checked)
+        elif checked:
+            from slip.layers.guides_layer import GuidesLayer
+            self.add_layer(GuidesLayer())
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -484,6 +524,12 @@ class SlipMainWindow(QMainWindow):
             return
         self._updating_docks = True
         try:
+            from PySide6.QtWidgets import QTabBar
+            for tb in self.findChildren(QTabBar):
+                if not getattr(tb, "_tearoff_filter_installed", False):
+                    tb._tearoff_filter_installed = True
+                    tb.installEventFilter(DockTabBarFilter(self))
+
             for dock in self.findChildren(QDockWidget):
                 tab_title = getattr(dock, "_tab_titlebar", None)
                 empty_title = getattr(dock, "_empty_titlebar", None)

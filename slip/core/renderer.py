@@ -80,7 +80,14 @@ class SlipRenderer:
             target.fill(Qt.transparent)
 
         # Composite bottom-to-top (index 0 in layers is visually on top)
-        for layer in reversed(layers):
+        # Always-on-top layers (such as GuidesLayer) render after normal layers so they are never occluded
+        normal_layers = [l for l in layers if not getattr(l, "always_on_top", False)]
+        top_layers = [l for l in layers if getattr(l, "always_on_top", False)]
+
+        for layer in reversed(normal_layers):
+            cls.render_layer(layer, target)
+
+        for layer in reversed(top_layers):
             cls.render_layer(layer, target)
 
         return target

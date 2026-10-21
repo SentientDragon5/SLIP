@@ -1,11 +1,11 @@
 """
-SLIP Dock System: Custom Tab Headers, Pop Out Windows, and Docking.
+SLIP Dock System: Custom Tab Headers, Pop Out Windows, Tab Dragging and Docking.
 """
 
-from PySide6.QtCore import Qt, QPoint
+from PySide6.QtCore import Qt, QPoint, QObject, QEvent
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QPushButton, QMenu,
-    QDockWidget, QMainWindow
+    QDockWidget, QMainWindow, QTabBar
 )
 from slip.ui.icons import get_icon
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_BORDER, COLOR_BG_PANEL, COLOR_BG_ELEVATED, COLOR_TEXT_PRIMARY
@@ -24,10 +24,75 @@ def create_dock_context_menu(dock: QDockWidget, win: QMainWindow) -> QMenu:
     if dock.isFloating():
         menu.addAction("Dock Window", lambda: (dock.setFloating(False), win.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock), win._update_dock_titlebars()))
     else:
-        menu.addAction("Pop Out", lambda: pop_out_dock(dock))
+        menu.addAction("Pop Out Window", lambda: (pop_out_dock(dock), win._update_dock_titlebars()))
     menu.addSeparator()
     menu.addAction("Close Window", dock.close)
     return menu
+
+
+class DockTabBarFilter(QObject):
+    """Event filter on QMainWindow's internal QTabBar to allow dragging tabs out to float them."""
+
+    def __init__(self, win: QMainWindow):
+        super().__init__(win)
+        self.win = win
+        self._press_pos = None
+        self._tab_idx = -1
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if not isinstance(watched, QTabBar):
+            return super().eventFilter(watched, event)
+
+        if event.type() == QEvent.MouseButtonPress:
+            if event.button() == Qt.LeftButton:
+                self._press_pos = event.pos()
+                self._tab_idx = watched.tabAt(event.pos())
+            elif event.button() == Qt.RightButton:
+                idx = watched.tabAt(event.pos())
+                if idx >= 0:
+                    dock = self._find_dock_by_title(watched.tabText(idx))
+                    if dock:
+                        create_dock_context_menu(dock, self.win).exec(event.globalPosition().toPoint())
+                        return True
+
+        elif event.type() == QEvent.MouseButtonDblClick:
+            if event.button() == Qt.LeftButton:
+                idx = watched.tabAt(event.pos())
+                if idx >= 0:
+                    dock = self._find_dock_by_title(watched.tabText(idx))
+                    if dock:
+                        pop_out_dock(dock)
+                        self.win._update_dock_titlebars()
+                        return True
+
+        elif event.type() == QEvent.MouseMove:
+            if (event.buttons() & Qt.LeftButton) and self._press_pos is not None and self._tab_idx >= 0:
+                dist = (event.pos() - self._press_pos).manhattanLength()
+                # If dragged vertically out of tab bar or moved significantly
+                tab_rect = watched.rect()
+                is_outside = not tab_rect.adjusted(-5, -15, 5, 15).contains(event.pos())
+                if dist > 20 or is_outside:
+                    dock = self._find_dock_by_title(watched.tabText(self._tab_idx))
+                    if dock:
+                        self._tab_idx = -1
+                        self._press_pos = None
+                        pop_out_dock(dock)
+                        dock.move(event.globalPosition().toPoint() - QPoint(dock.width() // 2, 12))
+                        self.win._update_dock_titlebars()
+                        return True
+
+        elif event.type() == QEvent.MouseButtonRelease:
+            self._press_pos = None
+            self._tab_idx = -1
+
+        return super().eventFilter(watched, event)
+
+    def _find_dock_by_title(self, title: str) -> QDockWidget | None:
+        title = title.strip()
+        for dock in self.win.findChildren(QDockWidget):
+            if dock.windowTitle().strip() == title:
+                return dock
+        return None
 
 
 class SlipDockTitleBar(QWidget):
@@ -92,7 +157,19 @@ class SlipDockTitleBar(QWidget):
         if (event.buttons() & Qt.LeftButton) and self._drag_start is not None:
             if self.dock.isFloating():
                 self.dock.move(event.globalPosition().toPoint() - self._drag_start)
+            else:
+                cur = event.globalPosition().toPoint()
+                if (cur - (self._drag_start + self.dock.pos())).manhattanLength() > 10:
+                    pop_out_dock(self.dock)
+                    self.dock.move(cur - QPoint(self.dock.width() // 2, 12))
+                    self._update_pop_icon()
+                    self.win._update_dock_titlebars()
         super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._toggle_float()
+        super().mouseDoubleClickEvent(event)
 
     def contextMenuEvent(self, event):
         create_dock_context_menu(self.dock, self.win).exec(event.globalPos())
