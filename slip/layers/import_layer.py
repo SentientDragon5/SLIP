@@ -26,7 +26,7 @@ class ImportLayer(TransformLayer):
         super().__init__(name=layer_name)
         self.file_path = file_path
 
-        if image is not None:
+        if image is not None and not image.isNull():
             self.image = image
             self.width = self.image.width()
             self.height = self.image.height()
@@ -37,18 +37,20 @@ class ImportLayer(TransformLayer):
                 self.width = self.image.width()
                 self.height = self.image.height()
             else:
-                # Read dimensions instantly from header (<1ms) so layer and document canvas sizing are accurate
-                reader = QImageReader(file_path)
-                header_size = reader.size()
-                if header_size.isValid() and header_size.width() > 0 and header_size.height() > 0:
-                    self.width = header_size.width()
-                    self.height = header_size.height()
+                img = QImage(file_path)
+                if not img.isNull():
+                    self.image = img
+                    self.width = img.width()
+                    self.height = img.height()
+                    try:
+                        mtime = os.path.getmtime(file_path)
+                    except OSError:
+                        mtime = 0
+                    ImageLoader.instance()._cache[os.path.abspath(file_path)] = (mtime, img)
                 else:
+                    self.image = QImage()
                     self.width = 0
                     self.height = 0
-
-                self.image = QImage()
-                ImageLoader.instance().load_async(file_path, self._on_image_loaded)
         else:
             self.image = QImage()
             self.width = 0
@@ -112,13 +114,17 @@ class ImportLayer(TransformLayer):
                 self.height = cached.height()
                 changed = True
             else:
-                reader = QImageReader(new_path)
-                header_size = reader.size()
-                if header_size.isValid() and header_size.width() > 0 and header_size.height() > 0:
-                    self.width = header_size.width()
-                    self.height = header_size.height()
+                img = QImage(new_path)
+                if not img.isNull():
+                    self.image = img
+                    self.width = img.width()
+                    self.height = img.height()
+                    try:
+                        mtime = os.path.getmtime(new_path)
+                    except OSError:
+                        mtime = 0
+                    ImageLoader.instance()._cache[os.path.abspath(new_path)] = (mtime, img)
                     changed = True
-                ImageLoader.instance().load_async(new_path, self._on_image_loaded)
         if changed:
             self.changed.emit()
         return changed

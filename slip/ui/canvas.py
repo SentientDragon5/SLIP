@@ -1,7 +1,4 @@
-"""
-SLIP Canvas: Multi-Layer Viewport with Decoupled Renderer and Interactive Pan/Zoom.
-"""
-
+import os
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem
@@ -23,6 +20,7 @@ class CanvasView(QGraphicsView):
         self.setBackgroundBrush(QBrush(QColor("#141519")))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setAcceptDrops(True)
 
         self.layer_tree = layer_tree
         self._composite_item = None
@@ -118,8 +116,61 @@ class CanvasView(QGraphicsView):
         """Reset rotation, zoom, and frame document in the viewport center."""
         self.resetTransform()
         self.centerOn(0, 0)
-        if self._doc_rect:
+        if self._doc_rect and self.viewport().width() > 10 and self.viewport().height() > 10:
             self.fitInView(self._doc_rect.adjusted(-40, -40, 40, 40), Qt.KeepAspectRatio)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
+            self.recenter()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self._is_panning and self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
+            self.recenter()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls() or event.mimeData().hasText():
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasUrls() or event.mimeData().hasText():
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        paths = []
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    paths.append(url.toLocalFile())
+        elif event.mimeData().hasText():
+            t = event.mimeData().text().strip()
+            if os.path.isfile(t):
+                paths.append(t)
+
+        added_any = False
+        if paths and self.layer_tree:
+            from slip.layers.import_layer import ImportLayer
+            for p in paths:
+                ext = os.path.splitext(p)[1].lower()
+                if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") and os.path.isfile(p):
+                    layer = ImportLayer.from_file(p)
+                    if layer:
+                        main_win = self.window()
+                        if hasattr(main_win, "add_layer"):
+                            main_win.add_layer(layer)
+                        else:
+                            self.layer_tree.add_layer(layer)
+                        added_any = True
+        if added_any:
+            event.acceptProposedAction()
+            self.recenter()
+            return
+        super().dropEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MiddleButton:

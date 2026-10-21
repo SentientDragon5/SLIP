@@ -2,6 +2,7 @@
 SLIP Application Entry Point.
 """
 
+import os
 import sys
 import argparse
 from PySide6.QtWidgets import QApplication
@@ -48,12 +49,16 @@ def main(argv=None):
                     l = cls.create_layer()
                     if l: window.add_layer(l)
 
-    # Positional files
+    # Positional files (projects or image layers)
     for p in args.files:
-        cls = get_layer_class_for_file(p, layer_classes)
-        if cls:
-            l = cls.from_file(p)
-            if l: window.add_layer(l)
+        ext = os.path.splitext(p)[1].lower()
+        if ext in (".slip", ".yaml", ".yml") and os.path.isfile(p):
+            window.open_project(p)
+        else:
+            cls = get_layer_class_for_file(p, layer_classes)
+            if cls:
+                l = cls.from_file(p)
+                if l: window.add_layer(l)
 
     sys.exit(app.exec())
 

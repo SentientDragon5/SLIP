@@ -1,13 +1,14 @@
-"""
-SLIP Main Window: Dynamic Layer Registry, Layer Viewer, Layer Inspector, and YAML Text Editor.
-"""
-
+import os
 import copy
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtGui import QCursor, QUndoStack, QUndoCommand, QKeySequence
-from PySide6.QtWidgets import QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget, QWidget
+from PySide6.QtWidgets import (
+    QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
+    QWidget, QFileDialog, QMessageBox
+)
 from slip.layers import discover_layer_types, get_unique_layer_name
 from slip.core.layer_tree import LayerTree
+from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT
 from slip.ui.canvas import CanvasView
 from slip.ui.layer_viewer import LayerViewer
@@ -44,7 +45,6 @@ class SlipMainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SLIP — Layered Image Processor")
         self.resize(1280, 800)
         self.setDockOptions(QMainWindow.AllowNestedDocks | QMainWindow.AllowTabbedDocks)
         self.setDockNestingEnabled(True)
@@ -65,10 +65,16 @@ class SlipMainWindow(QMainWindow):
         self.canvas = CanvasView(self, layer_tree=self.layer_tree)
         self.setCentralWidget(self.canvas)
 
+        # Document File State & Dirty Tracking
+        self.current_project_path: str | None = None
+        self.settings = QSettings("SLIP", "SLIP")
+        self._update_window_title()
+
         self._init_menus()
         self._init_docks()
 
         # Wiring
+        self.undo_stack.cleanChanged.connect(self._on_undo_clean_changed)
         self.layer_tree.selection_changed.connect(self._on_tree_selection_changed)
         self.layer_viewer.stateCommitted.connect(self.commit_undo)
         self.text_editor.stateCommitted.connect(self.commit_undo)
@@ -98,6 +104,247 @@ class SlipMainWindow(QMainWindow):
             self.status_bar.set_last_action(self.undo_stack.undoText(), can_undo=True)
         else:
             self.status_bar.set_last_action(None, can_undo=False)
+
+    def _on_undo_clean_changed(self, is_clean: bool = True):
+        try:
+            self._update_window_title()
+        except RuntimeError:
+            pass
+
+    def _update_window_title(self):
+        try:
+            doc_name = os.path.basename(self.current_project_path) if self.current_project_path else "Untitled"
+            self.setWindowTitle(f"SLIP — {doc_name}[*]")
+            self.setWindowModified(not self.undo_stack.isClean())
+        except RuntimeError:
+            pass
+
+    def _get_recent_files(self) -> list[str]:
+        raw = self.settings.value("recent_files", [])
+        if isinstance(raw, str):
+            return [raw] if raw else []
+        return list(raw) if raw else []
+
+    def _add_recent_file(self, file_path: str):
+        if not file_path:
+            return
+        norm = os.path.abspath(file_path)
+        recent = [p for p in self._get_recent_files() if os.path.abspath(p) != norm]
+        recent.insert(0, norm)
+        recent = recent[:10]
+        self.settings.setValue("recent_files", recent)
+        self._update_recent_menu()
+
+    def _update_recent_menu(self):
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.clear()
+        recent = self._get_recent_files()
+        existing = [p for p in recent if os.path.exists(p)]
+        if existing:
+            for p in existing:
+                bname = os.path.basename(p)
+                self.recent_menu.addAction(f"{bname}  ({p})", lambda path=p: self.open_project(path))
+            self.recent_menu.addSeparator()
+            self.recent_menu.addAction("Clear Recent Files", self._clear_recent_files)
+        else:
+            act = self.recent_menu.addAction("No Recent Files")
+            act.setEnabled(False)
+
+    def _clear_recent_files(self):
+        self.settings.setValue("recent_files", [])
+        self._update_recent_menu()
+
+    def new_project(self):
+        """Create a fresh empty document after prompting to save if dirty."""
+        if not self._maybe_save_changes():
+            return
+        self.layer_tree.root_layers = []
+        self.layer_tree.width = 512
+        self.layer_tree.height = 512
+        self.layer_tree.bg_color = None
+        self.layer_tree.fake_user_textures = set()
+        self.layer_tree.selected_layers = []
+        self.current_project_path = None
+        self.undo_stack.clear()
+        self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
+        self.undo_stack.setClean()
+
+        self.layer_tree.document_resized.emit(512, 512)
+        self.layer_tree.document_bg_changed.emit(None)
+        self.layer_tree.topology_changed.emit()
+        self.layer_tree.selection_changed.emit([])
+        self._update_window_title()
+        self.canvas.render_composite()
+        self.canvas.recenter()
+        self.status_bar.set_last_action("New Project Created", can_undo=False)
+
+    def open_project(self, file_path: str = None):
+        """Open a .slip bundle, .yaml project file, or image file."""
+        if not file_path:
+            if not self._maybe_save_changes():
+                return
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Open Project or Image",
+                self.current_project_path or "",
+                "All Supported (*.slip *.yaml *.yml *.png *.jpg *.jpeg *.webp);;SLIP Projects (*.slip *.yaml *.yml);;Image Files (*.png *.jpg *.jpeg *.webp);;All Files (*.*)"
+            )
+            if not path:
+                return
+        else:
+            if not self._maybe_save_changes():
+                return
+            path = file_path
+
+        if not os.path.isfile(path):
+            QMessageBox.warning(self, "Open Error", f"File not found:\n{path}")
+            return
+
+        ext = os.path.splitext(path)[1].lower()
+        if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
+            from slip.layers.import_layer import ImportLayer
+            layer = ImportLayer.from_file(path)
+            if layer:
+                self.new_project()
+                self.add_layer(layer)
+                self.current_project_path = None
+                self._add_recent_file(path)
+                self._update_window_title()
+                self.canvas.render_composite()
+                self.canvas.recenter()
+                self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
+                return
+            else:
+                QMessageBox.warning(self, "Open Error", f"Failed to load image from:\n{path}")
+                return
+
+        ok = ProjectIO.load_project(self.layer_tree, path)
+        if ok:
+            self.current_project_path = path
+            self.undo_stack.clear()
+            self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
+            self.undo_stack.setClean()
+            self._add_recent_file(path)
+            self._update_window_title()
+            self.canvas.render_composite()
+            self.canvas.recenter()
+            self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
+        else:
+            QMessageBox.warning(self, "Open Error", f"Failed to load project from:\n{path}")
+
+    def save_project(self) -> bool:
+        """Save to current project path, or delegate to save_as if untitled."""
+        if self.current_project_path:
+            ok = ProjectIO.save_project(self.layer_tree, self.current_project_path)
+            if ok:
+                self.undo_stack.setClean()
+                self._update_window_title()
+                self.status_bar.set_last_action(f"Saved {os.path.basename(self.current_project_path)}", can_undo=self.undo_stack.canUndo())
+                return True
+            else:
+                QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{self.current_project_path}")
+                return False
+        return self.save_project_as()
+
+    def save_project_as(self) -> bool:
+        """Prompt user for a destination path and save (.slip or .yaml)."""
+        default_name = self.current_project_path or "untitled.slip"
+        path, sel_filter = QFileDialog.getSaveFileName(
+            self,
+            "Save Project As",
+            default_name,
+            "SLIP Bundles (*.slip);;YAML Manifests (*.yaml *.yml);;All Files (*.*)"
+        )
+        if not path:
+            return False
+
+        ext = os.path.splitext(path)[1].lower()
+        if not ext:
+            if "YAML" in sel_filter:
+                path += ".yaml"
+            else:
+                path += ".slip"
+
+        ok = ProjectIO.save_project(self.layer_tree, path)
+        if ok:
+            self.current_project_path = path
+            self.undo_stack.setClean()
+            self._add_recent_file(path)
+            self._update_window_title()
+            self.status_bar.set_last_action(f"Saved as {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
+            return True
+        else:
+            QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{path}")
+            return False
+
+    def save_project_copy(self) -> bool:
+        """Save a duplicate of the current document without changing active file path."""
+        default_name = "copy_" + (os.path.basename(self.current_project_path) if self.current_project_path else "untitled.slip")
+        path, sel_filter = QFileDialog.getSaveFileName(
+            self,
+            "Save Project Copy",
+            default_name,
+            "SLIP Bundles (*.slip);;YAML Manifests (*.yaml *.yml);;All Files (*.*)"
+        )
+        if not path:
+            return False
+
+        ext = os.path.splitext(path)[1].lower()
+        if not ext:
+            if "YAML" in sel_filter:
+                path += ".yaml"
+            else:
+                path += ".slip"
+
+        ok = ProjectIO.save_project(self.layer_tree, path)
+        if ok:
+            self.status_bar.set_last_action(f"Saved copy to {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
+            return True
+        else:
+            QMessageBox.warning(self, "Save Error", f"Failed to save copy to:\n{path}")
+            return False
+
+    def export_image(self, fmt: str = "PNG"):
+        """Render composite and export flattened image (PNG or JPEG)."""
+        stem = os.path.splitext(os.path.basename(self.current_project_path or "render"))[0]
+        ext = ".png" if fmt.upper() == "PNG" else ".jpg"
+        default_path = stem + ext
+        filter_str = "PNG Images (*.png)" if fmt.upper() == "PNG" else "JPEG Images (*.jpg *.jpeg)"
+
+        path, _ = QFileDialog.getSaveFileName(self, f"Export {fmt}", default_path, filter_str)
+        if not path:
+            return
+
+        ok = ProjectIO.export_image(self.layer_tree, path, image_format=fmt, include_background=True)
+        if ok:
+            self.status_bar.set_last_action(f"Exported {fmt}: {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
+        else:
+            QMessageBox.warning(self, "Export Error", f"Failed to export {fmt} image to:\n{path}")
+
+    def _maybe_save_changes(self) -> bool:
+        """Check for unsaved changes and prompt user. Returns True to proceed, False to abort."""
+        if not self.undo_stack.isClean() and len(self.layer_tree.all_layers()) > 0:
+            doc_name = os.path.basename(self.current_project_path) if self.current_project_path else "Untitled"
+            res = QMessageBox.question(
+                self,
+                "Unsaved Changes",
+                f"Save changes to '{doc_name}' before continuing?",
+                QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+                QMessageBox.Save
+            )
+            if res == QMessageBox.Save:
+                return self.save_project()
+            elif res == QMessageBox.Cancel:
+                return False
+        return True
+
+    def closeEvent(self, event):
+        """Intercept window close to protect unsaved work."""
+        if self._maybe_save_changes():
+            event.accept()
+        else:
+            event.ignore()
 
     def _on_tree_selection_changed(self, selected: list):
         layer = selected[0] if selected else None
@@ -129,19 +376,21 @@ class SlipMainWindow(QMainWindow):
 
         # File
         self.file_menu = mb.addMenu("&File")
-        for text, key in [("&New", "Ctrl+N"), ("&Open...", "Ctrl+O"), ("Open &Recent", "Ctrl+Shift+O")]:
-            act = self.file_menu.addAction(text)
-            if key: act.setShortcut(key)
+        self.act_new = self.file_menu.addAction("&New", self.new_project, "Ctrl+N")
+        self.act_open = self.file_menu.addAction("&Open...", self.open_project, "Ctrl+O")
+        self.recent_menu = self.file_menu.addMenu("Open &Recent")
+        self._update_recent_menu()
 
         self.file_menu.addSeparator()
-        for text, key in [("&Save", "Ctrl+S"), ("Save &As...", "Ctrl+Shift+S"), ("Save &Copy...", None)]:
-            act = self.file_menu.addAction(text)
-            if key: act.setShortcut(key)
+        self.act_save = self.file_menu.addAction("&Save", self.save_project, "Ctrl+S")
+        self.act_save_as = self.file_menu.addAction("Save &As...", self.save_project_as, "Ctrl+Shift+S")
+        self.act_save_copy = self.file_menu.addAction("Save &Copy...", self.save_project_copy)
 
         self.file_menu.addSeparator()
         self.import_menu = self.file_menu.addMenu("&Import")
         self.export_menu = self.file_menu.addMenu("&Export")
-        self.export_menu.addAction("&PNG")
+        self.export_menu.addAction("&PNG Image...", lambda: self.export_image("PNG"))
+        self.export_menu.addAction("&JPEG Image...", lambda: self.export_image("JPEG"))
 
         # Edit (Global Undo, Redo, Cut, Copy, Paste)
         self.edit_menu = mb.addMenu("&Edit")
@@ -189,6 +438,8 @@ class SlipMainWindow(QMainWindow):
         if layer and getattr(layer, "is_valid", True):
             added = self.layer_tree.add_layer(layer)
             self.commit_undo(f"Add {added.name}")
+            self.canvas.render_composite()
+            self.canvas.recenter()
             return added
         return None
 
