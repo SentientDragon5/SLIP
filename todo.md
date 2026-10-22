@@ -9,6 +9,7 @@
 - [ ] **Snapping Engine**:
   - [ ] Implement bounding/center snapping for transform gizmos.
   - [ ] Support snap targets: canvas bounds, layer bounds, and composition guides.
+- [ ] lets decouple the transform (and gizmos in general) from the actual rendered image. moving the gizmo should be instantaneous and fluid. the actual image (rendered as close to real time) can lag (because some operations will), but the gizmo (and the User interface as a whole should be decoupled.)
 
 ## 2. Interactive Cropping & Composition Tools
 - [ ] **Crop Tool & Procedural Crop Layer**:
@@ -55,9 +56,10 @@
 - [ ] **Tri-Modal Selection State & Styling**:
   - [ ] Synchronize selection state across all three equal modalities (Hierarchy, Graph, Code).
   - [ ] Distinct visual styling for "Selected here" vs. "Selected in alternate modality".
-- [ ] **Multi-Selection Inspector**:
-  - [ ] Distinguish primary selected layer vs. secondary multiselected layers.
-  - [ ] Multi-layer batch property editing in inspector for shared parameters.
+- [x] **Multi-Selection & Inspector Batch Editing**:
+  - [x] Distinguish primary selected layer vs. secondary multiselected layers (solid primary border, dashed secondary border, unified row container without text badges).
+  - [x] Multi-layer batch property editing in inspector for shared parameters (opacity, blend mode, visibility).
+  - [x] Immediate selection synchronization upon adding new layers.
 - [ ] **YAML Code Editor Polish**:
   - [ ] Concrete Syntax Tree (CST) updates to preserve cursor position and indentation formatting during live sync.
   - [ ] Active layer bounding highlight box in code gutter.
@@ -82,6 +84,9 @@
   - [ ] Real-time two-way synchronization with Hierarchy and Code modalities.
 - [ ] **Multi-Step & Instantiable Pipelines**:
   - [ ] Sub-scene output textures instantiable within other output compositions with parameter overrides.
-- [ ] **Codebase Cleanup & Packaging**:
-  - [ ] Eliminate dead code and redundant math pathways across adjustment layers.
-  - [ ] Build production executable (`slip.exe`) via PyInstaller/Nuitka into `/builds/`.
+- [x] **Modular Field Editors & UI Modernization**:
+  - [x] Extract and standardize Blender-style slider fill bar (`Slider`) across all inspector parameters.
+  - [x] Decouple color pickers, spinboxes, vector editors, and text fields into modular `slip/ui/field_editors/`.
+- [x] **Build Pipeline, Makefile & Packaging**:
+  - [x] Cross-platform `Makefile` (`make install`, `make run`, `make build`, `make clean`, `make clean-all`).
+  - [x] Build standalone production executable (`slip.exe`) via PyInstaller into `/builds/`.

@@ -196,3 +196,37 @@ During interactive testing with multi-megapixel images and rapid slider tweaks, 
 | **Color Math (Saturation/Tint)** | Extracted separate 2D float channels creating 6+ full-size float allocations per frame. | Vectorized 3D channel slicing and broadcasted luminance math. | Reduced frame allocations from 7 to 2. | 
 | **Vignette Layer** | Recomputed 2D meshgrids (`np.linspace`) and radial distance maps (`np.sqrt`) every frame. | Cached normalized radial distance grid in `_DIST_CACHE[(w, h)]`. | Distance math executed once per resolution change; subsequent renders are instant. | 
 | **Background Notifications** | Modal popup dialogs interrupted user workflows during operations. | Migrated all task tracking to bottom-right status bar progress bar with descriptive activity labels. | **Non-intrusive, fluid UX** without modal interruptions. | 
+
+## 5. Multi-Selection, Modular Field Editors & Build System
+
+### Multi-Selection & Primary Active State
+* **Visual Hierarchy Distinction**:
+  * **Primary Selected Layer**: Unified row with solid `#27436E` background and `1px solid #4C8BF5` border.
+  * **Secondary Multi-Selected Layers**: Unified row with subtle `rgba(76, 139, 245, 0.14)` background and `1px dashed rgba(76, 139, 245, 0.45)` border.
+  * Clean presentation without separate boxes around type icons or noisy `[PRIMARY]` text badges.
+* **Selection Synchronization**:
+  * Synchronized Outliner selection model via `QItemSelectionModel.NoUpdate` to preserve multi-selections while tracking primary focus.
+  * Immediate selection assignment when adding new layers via Quick-Add palette or File menu.
+* **Batch Inspector Editing**:
+  * Inspector supports simultaneous multi-selection editing for shared parameters (e.g., layer opacity, visibility, and blend mode).
+
+### Modular Field Editors (`slip.ui.field_editors`)
+* **Package Decoupling**: Centralized all parameter inputs into a dedicated module:
+  * [`slider.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/field_editors/slider.py): Blender-style fill-bar slider with horizontal scrub drag, direct text input override, and normalized scaling.
+  * [`color_picker.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/field_editors/color_picker.py): Compact HSV color wheel with screen eyedropper and HDR clipboard support.
+  * [`color_box.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/field_editors/color_box.py): Color chip trigger button with real-time swatch preview.
+  * [`spinbox.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/field_editors/spinbox.py): Drag-scrub numeric spinbox.
+  * [`vector_edit.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/field_editors/vector_edit.py): Two- and three-axis coordinate scrubbers (`Vector2Edit`, `Vector3Edit`).
+  * [`text_field.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/field_editors/text_field.py): Validated text input fields.
+* **Standardized Opacity Scrubber**: Replaced native Qt slider with interactive fill-bar slider across all layer inspectors.
+
+### Welcome Menu & Non-Intrusive Loading
+* **Welcome Menu**: Centered canvas start overlay (`CanvasEmptyOverlay`) shown strictly on empty launches with shortcuts for *Start a New Project*, *Open a Project or Image*, and *Start with an Example*.
+* **Immediate Action Dismissal**: Menu dismisses instantly when an action is selected so it never lingers or pops up during file loading.
+* **Status Bar Loading Indicator**: All long-running operations (image imports, project loading, saves, and exports) display non-intrusively in the bottom-right corner loading bar of [`SlipStatusBar`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/ui/status_bar.py).
+
+### Build Pipeline & Makefile
+* **Cross-Platform Makefile**: Added root [`Makefile`](file:///c:/Users/Logan/Logan/Github/SLIP/Makefile) supporting `make install`, `make run`, `make build`, `make clean`, and `make clean-all`.
+* **PyInstaller Executable Configuration**: Configured [`slip.spec`](file:///c:/Users/Logan/Logan/Github/SLIP/slip.spec) bundling assets (`images/`), hidden imports (`PySide6`, `yaml`, `PIL`, `numpy`), and windowed application flags into `/builds/slip.exe`.
+* **Streamlined Documentation**: Updated [`README.md`](file:///c:/Users/Logan/Logan/Github/SLIP/README.md) with concise quick-start instructions and shortcut reference.
+

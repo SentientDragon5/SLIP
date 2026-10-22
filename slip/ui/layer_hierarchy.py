@@ -4,7 +4,7 @@ Pure UI observer connecting to the backend LayerTree model.
 Supports single-selection, multi-selection with visual distinction between Primary and Secondary selections.
 """
 
-from PySide6.QtCore import Qt, Signal, QPoint, QEvent
+from PySide6.QtCore import Qt, Signal, QPoint, QEvent, QItemSelectionModel
 from PySide6.QtGui import QKeyEvent, QKeySequence, QCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -318,7 +318,6 @@ class LayerHierarchy(QWidget):
             found_sel = []
             for it in all_items:
                 if hasattr(it, "layer") and it.layer.name in selected_names:
-                    it.setSelected(True)
                     found_sel.append(it)
                     if it.layer.name == primary_name:
                         primary_item = it
@@ -327,14 +326,20 @@ class LayerHierarchy(QWidget):
                 primary_item = found_sel[0]
 
             if primary_item:
-                self.tree.setCurrentItem(primary_item)
+                idx = self.tree.indexFromItem(primary_item)
+                if idx.isValid():
+                    self.tree.selectionModel().setCurrentIndex(idx, QItemSelectionModel.NoUpdate)
             elif self.tree.topLevelItemCount() > 0:
                 first = self.tree.topLevelItem(0)
-                self.tree.setCurrentItem(first)
-                first.setSelected(True)
-                primary_item = first
+                idx = self.tree.indexFromItem(first)
+                if idx.isValid():
+                    self.tree.selectionModel().setCurrentIndex(idx, QItemSelectionModel.NoUpdate)
+                found_sel = [first]
             else:
                 self.layerSelected.emit(None)
+
+            for it in all_items:
+                it.setSelected(it in found_sel)
         finally:
             self._syncing_selection = False
 
@@ -375,16 +380,25 @@ class LayerHierarchy(QWidget):
             primary_name = self.layer_tree.primary_layer.name if (self.layer_tree and self.layer_tree.primary_layer) else (target_names[0] if target_names else None)
             all_items = self._get_all_tree_items()
             primary_item = None
+            found_sel = []
             for it in all_items:
-                is_target = hasattr(it, "layer") and it.layer.name in target_names
-                it.setSelected(is_target)
-                if is_target and it.layer.name == primary_name:
-                    primary_item = it
+                if hasattr(it, "layer") and it.layer.name in target_names:
+                    found_sel.append(it)
+                    if it.layer.name == primary_name:
+                        primary_item = it
+
+            if not primary_item and found_sel:
+                primary_item = found_sel[0]
 
             if primary_item:
-                self.tree.setCurrentItem(primary_item)
+                idx = self.tree.indexFromItem(primary_item)
+                if idx.isValid():
+                    self.tree.selectionModel().setCurrentIndex(idx, QItemSelectionModel.NoUpdate)
             elif not target_names:
                 self.tree.setCurrentItem(None)
+
+            for it in all_items:
+                it.setSelected(it in found_sel)
         finally:
             self._syncing_selection = False
 

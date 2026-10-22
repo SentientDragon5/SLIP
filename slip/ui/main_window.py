@@ -177,7 +177,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_tree.height = 512
         self.layer_tree.bg_color = None
         self.layer_tree.fake_user_textures = set()
-        self.layer_tree.is_canvas_established = False
+        self.layer_tree.is_canvas_established = True
         self.layer_tree.selected_layers = []
         self.layer_tree.set_export_path(None)
         self.current_project_path = None
@@ -197,6 +197,9 @@ class SlipMainWindow(QMainWindow):
 
     def open_project(self, file_path: str = None):
         """Open a .slip bundle, .yaml project file, or image file."""
+        if hasattr(self.canvas, "_empty_state"):
+            self.canvas._empty_state.hide()
+
         if not file_path:
             if not self._maybe_save_changes():
                 return

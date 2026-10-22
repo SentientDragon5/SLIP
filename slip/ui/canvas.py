@@ -14,7 +14,7 @@ from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
 
 
 class CanvasEmptyOverlay(QWidget):
-    """VS Code-style start and empty state overlay shown when no layers or image are open."""
+    """VS Code-style welcome menu shown when no project, canvas, or layers are established."""
 
     def __init__(self, parent_canvas: "CanvasView"):
         super().__init__(parent_canvas.viewport())
@@ -74,16 +74,19 @@ class CanvasEmptyOverlay(QWidget):
         layout.addWidget(actions_box, alignment=Qt.AlignCenter)
 
     def _on_new_project(self):
+        self.hide()
         main_win = self.canvas.window()
         if hasattr(main_win, "new_project"):
             main_win.new_project()
 
     def _on_open_project(self):
+        self.hide()
         main_win = self.canvas.window()
         if hasattr(main_win, "open_project"):
             main_win.open_project()
 
     def _on_open_example(self):
+        self.hide()
         main_win = self.canvas.window()
         roots = [
             getattr(sys, "_MEIPASS", ""),
@@ -133,7 +136,7 @@ class CanvasView(QGraphicsView):
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
-        # Empty State / VS Code-style Start Overlay
+        # Welcome Menu / VS Code-Style Start Overlay
         self._empty_state = CanvasEmptyOverlay(self)
 
         if layer_tree:
@@ -153,7 +156,6 @@ class CanvasView(QGraphicsView):
         layer_tree.selection_changed.connect(self._on_selection_changed)
         layer_tree.fake_user_changed.connect(lambda *_: self._update_empty_state())
         layer_tree.export_path_changed.connect(lambda *_: self._update_empty_state())
-
         if layer_tree.width > 0 and layer_tree.height > 0:
             self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
         self.render_composite()
@@ -181,7 +183,6 @@ class CanvasView(QGraphicsView):
 
     def _on_doc_bg_changed(self, color: QColor | None):
         self.set_canvas_bg(color)
-        self._update_empty_state()
 
     def set_canvas_size(self, width: int, height: int, recenter: bool = False):
         """Set the canvas document dimensions."""
@@ -216,7 +217,6 @@ class CanvasView(QGraphicsView):
 
     def render_composite(self):
         """Re-composite all visible layers using the decoupled headless SlipRenderer."""
-        self._update_empty_state()
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
 
@@ -243,8 +243,10 @@ class CanvasView(QGraphicsView):
     def _update_empty_state(self):
         has_data = bool(self.layer_tree and getattr(self.layer_tree, "has_data", False))
         if hasattr(self, "_empty_state"):
-            self._empty_state.setVisible(not has_data)
-            if not has_data:
+            if has_data:
+                self._empty_state.hide()
+            else:
+                self._empty_state.show()
                 self._empty_state.setGeometry(self.viewport().rect())
 
     def recenter(self):

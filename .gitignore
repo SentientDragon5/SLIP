@@ -185,3 +185,4 @@ cython_debug/
 .cursorindexingignore
 /examples/sample_output
 /scratch
+*.zip
