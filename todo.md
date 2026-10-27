@@ -13,7 +13,7 @@
 
 ## 2. Interactive Cropping & Composition Tools
 - [ ] Crop Tool & Procedural Crop Layer:
-  - [ ] Freeform bounding box crop and aspect ratio presets (1:1, 4:3, 16:9, 3:2, custom `w:h`).
+  - [ ] Freeform bounding box crop and aspect ratio presets (1:1, 4:3, 16:9, 3:2, custom `w:h`), and resolution presets (HD, QHD).
   - [ ] Layer-based cropping: Place as a layer in hierarchy to redefine final output canvas dimensions.
   - [ ] Canvas rendering: Crop leveled as new active canvas bounds.
   - [ ] Out-of-bounds canvas indicator: When selecting layers below the crop, display full uncropped source with a darkened overlay outside a crisp white canvas boundary rectangle.
@@ -73,6 +73,8 @@
     - [ ] the project should also have an option to be created with a git repo (like how godot does it), and optionally with an agents.md
 
 ## 6. Variables System, Graph Engine & Outputs Tab
+Lets change the current "texture picker" into a variables tab. lets add buttons at the top for add new variable (drop down of each type of variable, foldable group) like a shader editor. Textures should auto be added to the variables in a "Textures" group. currently the only variable type should be textures. the project should start with an output texture that is the current workspace
+An output texture is a collection of layers with inputs (the current layer tree). there should always be a currently selected output texture, which is in view, if there is no current output texture then show the welcome screen
 - [ ] Dedicated Outputs Tab (New Pane):
   - [ ] Create dedicated dockable pane for project output targets.
   - [ ] Support flexible output formats (primarily output textures as PNG, multi-pass albedo/roughness/metallic maps, data exports).
@@ -85,9 +87,6 @@
   - [ ] Hierarchical parenting transforms for vector and shape layers.
   - [ ] `ArrayModifierLayer` (linear and 2D grid replication with offset/scale steps).
   - [ ] `MirrorModifierLayer` (axis reflection).
-- [ ] Topological Node Graph Modality:
-  - [ ] Full node-and-wire visual graph editor as an equal representation of compositing topology.
-  - [ ] Real-time two-way synchronization with Hierarchy and Code modalities.
 - [ ] Multi-Step & Instantiable Pipelines:
   - [ ] Sub-scene output textures instantiable within other output compositions with parameter overrides.
 - [x] Modular Field Editors & UI Modernization:
@@ -96,3 +95,8 @@
 - [x] Build Pipeline, Makefile & Packaging:
   - [x] Cross-platform `Makefile` (`make install`, `make run`, `make build`, `make clean`, `make clean-all`).
   - [x] Build standalone production executable (`slip.exe`) via PyInstaller into `/builds/`.
+
+## Graph
+- [ ] Topological Node Graph Modality:
+  - [ ] Full node-and-wire visual graph editor as an equal representation of compositing topology.
+  - [ ] Real-time two-way synchronization with Hierarchy and Code modalities.

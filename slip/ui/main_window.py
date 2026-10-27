@@ -496,6 +496,9 @@ class SlipMainWindow(QMainWindow):
                 self.inspector.set_layers([added], primary=added)
 
     def _on_inspector_layer_modified(self, layer):
+        # Skip heavy full-tree visual refreshes during real-time gizmo dragging
+        if hasattr(self, "canvas") and hasattr(self.canvas, "gizmo") and getattr(self.canvas.gizmo, "_active_mode", 0) != 0:
+            return
         self.layer_hierarchy.refresh()
         if not self._is_restoring_undo:
             self._undo_debounce_timer.start(400)

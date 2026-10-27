@@ -411,9 +411,11 @@ class TransformGizmoItem(QGraphicsItem):
             mode = self._active_mode
             self._active_mode = self.MODE_NONE
 
-            # Commit undo snapshot and update inspector on done
+            # Commit undo snapshot, finalize render, and update inspector on done
             if self._has_moved and self.layer:
                 self.layer.changed.emit()
+                if hasattr(self.canvas_view, "render_composite"):
+                    self.canvas_view.render_composite(immediate=True)
                 main_win = self.canvas_view.window()
                 if hasattr(main_win, "commit_undo"):
                     main_win.commit_undo(f"Transform {self.layer.name}")
