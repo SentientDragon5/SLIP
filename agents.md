@@ -4,6 +4,14 @@ These guidelines capture established project principles, design requirements, an
 
 Don't build the application unless directly told to.
 
+# Tenants:
+**YAGNI** dont write it until you need it
+**DRY** extract paterns after second duplication not before
+**Fail Fast** Explicit Errors bea silent failures
+**Simple First** Write the obvious solution, optimize only if needed
+**Delete Agressively** Less code = fewer bugs
+**Semantic Naming** Always give variables, parameters, functions with self documenting names that optimize comprehension over brevity
+
 ---
 
 ## 1. UI/UX & Design Principles
