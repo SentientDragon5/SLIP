@@ -10,6 +10,7 @@ from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
 from slip.core.render_worker import RenderWorkerSignals, AsyncRenderTask
+from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
 
@@ -133,6 +134,11 @@ class CanvasView(QGraphicsView):
         self._pan_start = QPointF()
         self._has_initial_centered = False
 
+        # Snapping Engine & Visual Magnetic Guidelines (Electric Cyan)
+        self.snapping_engine = SnappingEngine()
+        self.snap_indicator = SnapIndicatorItem()
+        self.scene().addItem(self.snap_indicator)
+
         # On-Canvas Interactive Transform Gizmo (Godot-Style)
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
@@ -158,6 +164,10 @@ class CanvasView(QGraphicsView):
         if layer_tree:
             self.bind_layer_tree(layer_tree)
 
+    def get_zoom_factor(self) -> float:
+        """Get the current viewport scale factor for zoom-adaptive thresholds."""
+        return max(0.001, abs(self.transform().m11()))
+
     def bind_layer_tree(self, layer_tree: LayerTree):
         """Bind canvas viewport directly to backend LayerTree model."""
         self.layer_tree = layer_tree
@@ -178,6 +188,8 @@ class CanvasView(QGraphicsView):
 
     def _on_selection_changed(self, selected: list):
         target = selected[0] if selected else None
+        if hasattr(self, "snap_indicator"):
+            self.snap_indicator.clear()
         self.gizmo.set_target_layer(target)
 
     def _on_tree_changed(self):

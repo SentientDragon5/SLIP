@@ -601,7 +601,20 @@ class SlipMainWindow(QMainWindow):
 
         self.view_menu = mb.addMenu("&View")
         self.view_menu.addAction("&Recenter", self.canvas.recenter, ".")
+        self.view_menu.addSeparator()
+        self.act_snap = self.view_menu.addAction("&Snap to Bounds & Guides")
+        self.act_snap.setCheckable(True)
+        self.act_snap.setChecked(True)
+        self.act_snap.setShortcut(QKeySequence("Ctrl+Shift+;"))
+        self.act_snap.toggled.connect(self._toggle_snapping)
+
         self.win_menu = mb.addMenu("&Window")
+
+    def _toggle_snapping(self, checked: bool):
+        if hasattr(self, "canvas") and hasattr(self.canvas, "snapping_engine"):
+            self.canvas.snapping_engine.enabled = checked
+            if not checked and hasattr(self.canvas, "snap_indicator"):
+                self.canvas.snap_indicator.clear()
 
     def _popup_add_layer_menu(self):
         self.quick_add_palette.show_palette()

@@ -51,7 +51,7 @@ class GuidesLayer(BaseLayer):
 </svg>"""
 
     def __init__(self, name="Guides", **kwargs):
-        super().__init__(name=name, **kwargs)
+        super().__init__(name=name)
         self.show_rule_of_thirds = kwargs.get("show_rule_of_thirds", True)
         self.show_third_points = kwargs.get("show_third_points", True)
         self.show_golden_ratio = kwargs.get("show_golden_ratio", False)

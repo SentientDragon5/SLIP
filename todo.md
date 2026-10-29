@@ -6,9 +6,9 @@
 - [ ] Gizmo Anchor Transformation:
   - [ ] Scale from opposite corner by default; hold `Alt`/`Option` to scale from center.
   - [ ] Commit transformed gizmo coordinates to Inspector and YAML editor on drag release.
-- [ ] Snapping Engine:
-  - [ ] Implement bounding/center snapping for transform gizmos.
-  - [ ] Support snap targets: canvas bounds, layer bounds, and composition guides.
+- [x] Snapping Engine:
+  - [x] Implement bounding/center snapping for transform gizmos.
+  - [x] Support snap targets: canvas bounds, layer bounds, and composition guides.
 - [ ] lets decouple the transform (and gizmos in general) from the actual rendered image. moving the gizmo should be instantaneous and fluid. the actual image (rendered as close to real time) can lag (because some operations will), but the gizmo (and the User interface as a whole should be decoupled.)
 
 ## 2. Interactive Cropping & Composition Tools
@@ -95,6 +95,9 @@ An output texture is a collection of layers with inputs (the current layer tree)
 - [x] Build Pipeline, Makefile & Packaging:
   - [x] Cross-platform `Makefile` (`make install`, `make run`, `make build`, `make clean`, `make clean-all`).
   - [x] Build standalone production executable (`slip.exe`) via PyInstaller into `/builds/`.
+
+
+[snapping.py#L154-169](textBlock;file:///c%3A/Users/Logan/Logan/Github/SLIP/slip/ui/snapping.py#L154-169) would it be better code design to have this logic be in the guide layer itself, then expose the ability to set snapping  for a transform layer to the layer scripts? [/plan](slashCommand;plan) 
 
 ## Graph
 - [ ] Topological Node Graph Modality:

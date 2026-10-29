@@ -289,6 +289,25 @@ class TransformGizmoItem(QGraphicsItem):
             # Free move in scene coordinates
             nx = self._initial_pos[0] + delta_scene.x()
             ny = self._initial_pos[1] + delta_scene.y()
+
+            # Magnetic Snapping (Center, Edges, Corners)
+            b = self._get_local_bounds()
+            half_w = abs(b.width()) / 2.0
+            half_h = abs(b.height()) / 2.0
+            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
+            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
+
+            if hasattr(self.canvas_view, "snapping_engine"):
+                snapped_pos, guides = self.canvas_view.snapping_engine.snap_translation(
+                    QPointF(nx, ny), half_w, half_h,
+                    self.canvas_view.layer_tree, self.layer,
+                    view_scale=view_scale,
+                    disabled=bypass_snap
+                )
+                nx, ny = snapped_pos.x(), snapped_pos.y()
+                if hasattr(self.canvas_view, "snap_indicator"):
+                    self.canvas_view.snap_indicator.set_guides(guides)
+
             self.layer.set_position(round(nx, 1), round(ny, 1))
 
         elif self._active_mode == self.MODE_MOVE_X:
@@ -298,6 +317,25 @@ class TransformGizmoItem(QGraphicsItem):
             dot = delta_scene.x() * unit_x.x() + delta_scene.y() * unit_x.y()
             nx = self._initial_pos[0] + dot * unit_x.x()
             ny = self._initial_pos[1] + dot * unit_x.y()
+
+            b = self._get_local_bounds()
+            half_w = abs(b.width()) / 2.0
+            half_h = abs(b.height()) / 2.0
+            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
+            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
+
+            if hasattr(self.canvas_view, "snapping_engine") and abs(self.layer.rotation) < 1e-2:
+                snapped_pos, guides = self.canvas_view.snapping_engine.snap_translation(
+                    QPointF(nx, ny), half_w, half_h,
+                    self.canvas_view.layer_tree, self.layer,
+                    view_scale=view_scale,
+                    disabled=bypass_snap
+                )
+                nx = snapped_pos.x()
+                v_guides = [g for g in guides if g.orientation == "V"]
+                if hasattr(self.canvas_view, "snap_indicator"):
+                    self.canvas_view.snap_indicator.set_guides(v_guides)
+
             self.layer.set_position(round(nx, 1), round(ny, 1))
 
         elif self._active_mode == self.MODE_MOVE_Y:
@@ -307,6 +345,25 @@ class TransformGizmoItem(QGraphicsItem):
             dot = delta_scene.x() * unit_y.x() + delta_scene.y() * unit_y.y()
             nx = self._initial_pos[0] + dot * unit_y.x()
             ny = self._initial_pos[1] + dot * unit_y.y()
+
+            b = self._get_local_bounds()
+            half_w = abs(b.width()) / 2.0
+            half_h = abs(b.height()) / 2.0
+            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
+            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
+
+            if hasattr(self.canvas_view, "snapping_engine") and abs(self.layer.rotation) < 1e-2:
+                snapped_pos, guides = self.canvas_view.snapping_engine.snap_translation(
+                    QPointF(nx, ny), half_w, half_h,
+                    self.canvas_view.layer_tree, self.layer,
+                    view_scale=view_scale,
+                    disabled=bypass_snap
+                )
+                ny = snapped_pos.y()
+                h_guides = [g for g in guides if g.orientation == "H"]
+                if hasattr(self.canvas_view, "snap_indicator"):
+                    self.canvas_view.snap_indicator.set_guides(h_guides)
+
             self.layer.set_position(round(nx, 1), round(ny, 1))
 
         elif self._active_mode == self.MODE_ROTATE:
@@ -317,13 +374,19 @@ class TransformGizmoItem(QGraphicsItem):
             current_mouse_angle = math.degrees(math.atan2(dy, dx))
             angle_delta = current_mouse_angle - self._initial_mouse_angle
 
-            new_rot = (self._initial_rotation + angle_delta) % 360.0
-            if new_rot > 180.0:
-                new_rot -= 360.0
+            raw_rot = (self._initial_rotation + angle_delta) % 360.0
+            if raw_rot > 180.0:
+                raw_rot -= 360.0
 
-            # Hold Ctrl to snap to 15-degree steps
-            if event.modifiers() & Qt.ControlModifier:
-                new_rot = round(new_rot / 15.0) * 15.0
+            bypass_snap = bool(event.modifiers() & Qt.AltModifier)
+            force_step = bool(event.modifiers() & Qt.ControlModifier)
+
+            if hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
+                new_rot, is_snapped = self.canvas_view.snapping_engine.snap_rotation(
+                    raw_rot, step_deg=15.0, force_step=force_step
+                )
+            else:
+                new_rot = raw_rot
 
             self.layer.set_rotation(round(new_rot, 1))
 
@@ -363,6 +426,10 @@ class TransformGizmoItem(QGraphicsItem):
             is_corner = (sign_x != 0.0 and sign_y != 0.0)
             preserve_aspect = is_corner or bool(event.modifiers() & Qt.ShiftModifier)
 
+            scale_guides = []
+            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
+            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
+
             if scale_from_center:
                 # Symmetrical scale from center (Godot Alt behavior)
                 new_w = max(2.0, w0 + 2.0 * sign_x * local_dx) if sign_x != 0.0 else w0
@@ -371,6 +438,28 @@ class TransformGizmoItem(QGraphicsItem):
                     scale_factor = max(new_w / w0, new_h / h0)
                     new_w = max(2.0, w0 * scale_factor)
                     new_h = max(2.0, h0 * scale_factor)
+
+                # Snap moving edge to targets if unrotated
+                if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
+                    cx, cy = self.layer.x, self.layer.y
+                    if sign_x != 0.0:
+                        moving_x = cx + sign_x * (new_w / 2.0)
+                        snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
+                            moving_x, is_horizontal_axis=True, layer_tree=self.canvas_view.layer_tree,
+                            active_layer=self.layer, view_scale=view_scale
+                        )
+                        if gx:
+                            new_w = max(2.0, abs(snapped_x - cx) * 2.0)
+                            scale_guides.append(gx)
+                    if sign_y != 0.0:
+                        moving_y = cy + sign_y * (new_h / 2.0)
+                        snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
+                            moving_y, is_horizontal_axis=False, layer_tree=self.canvas_view.layer_tree,
+                            active_layer=self.layer, view_scale=view_scale
+                        )
+                        if gy:
+                            new_h = max(2.0, abs(snapped_y - cy) * 2.0)
+                            scale_guides.append(gy)
 
                 new_sx = new_w / base_w
                 new_sy = new_h / base_h
@@ -397,11 +486,39 @@ class TransformGizmoItem(QGraphicsItem):
                 new_scene_x = self._initial_pos[0] + (cl_x * cos_r - cl_y * sin_r)
                 new_scene_y = self._initial_pos[1] + (cl_x * sin_r + cl_y * cos_r)
 
+                # Snap moving edge to targets if unrotated
+                if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
+                    anchor_scene_x = self._initial_pos[0] + (p_anchor0[0] * cos_r - p_anchor0[1] * sin_r)
+                    anchor_scene_y = self._initial_pos[1] + (p_anchor0[0] * sin_r + p_anchor0[1] * cos_r)
+                    if sign_x != 0.0:
+                        moving_x = anchor_scene_x + sign_x * new_w
+                        snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
+                            moving_x, is_horizontal_axis=True, layer_tree=self.canvas_view.layer_tree,
+                            active_layer=self.layer, view_scale=view_scale
+                        )
+                        if gx:
+                            new_w = max(2.0, abs(snapped_x - anchor_scene_x))
+                            new_scene_x = anchor_scene_x + sign_x * (new_w / 2.0)
+                            scale_guides.append(gx)
+                    if sign_y != 0.0:
+                        moving_y = anchor_scene_y + sign_y * new_h
+                        snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
+                            moving_y, is_horizontal_axis=False, layer_tree=self.canvas_view.layer_tree,
+                            active_layer=self.layer, view_scale=view_scale
+                        )
+                        if gy:
+                            new_h = max(2.0, abs(snapped_y - anchor_scene_y))
+                            new_scene_y = anchor_scene_y + sign_y * (new_h / 2.0)
+                            scale_guides.append(gy)
+
                 new_sx = new_w / base_w
                 new_sy = new_h / base_h
 
                 self.layer.set_position(round(new_scene_x, 1), round(new_scene_y, 1))
                 self.layer.set_scale(round(new_sx, 3), round(new_sy, 3))
+
+            if hasattr(self.canvas_view, "snap_indicator"):
+                self.canvas_view.snap_indicator.set_guides(scale_guides)
 
         self.update_geometry()
         event.accept()
@@ -410,6 +527,10 @@ class TransformGizmoItem(QGraphicsItem):
         if event.button() == Qt.LeftButton and self._active_mode != self.MODE_NONE:
             mode = self._active_mode
             self._active_mode = self.MODE_NONE
+
+            # Clear magnetic guidelines
+            if hasattr(self.canvas_view, "snap_indicator"):
+                self.canvas_view.snap_indicator.clear()
 
             # Commit undo snapshot, finalize render, and update inspector on done
             if self._has_moved and self.layer:
