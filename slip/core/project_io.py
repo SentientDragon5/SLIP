@@ -42,13 +42,13 @@ def _absolutize_path(path: str, base_dir: str) -> str:
 
 
 def _walk_dict_paths(data, transform_fn):
-    """Recursively transform all 'path' fields in layers, textures, and child groups."""
+    """Recursively transform all 'path' fields in layers, textures, outputs, and child groups."""
     if isinstance(data, dict):
         new_d = {}
         for k, v in data.items():
             if k in ("path", "file_path", "export_path") and isinstance(v, str):
                 new_d[k] = transform_fn(v)
-            elif k in ("layers", "textures") and isinstance(v, list):
+            elif k in ("layers", "textures", "outputs") and isinstance(v, list):
                 new_d[k] = [_walk_dict_paths(item, transform_fn) for item in v]
             elif isinstance(v, (dict, list)):
                 new_d[k] = _walk_dict_paths(v, transform_fn)
@@ -142,9 +142,10 @@ class ProjectIO:
             textures_dir = os.path.join(temp_dir, "textures")
             os.makedirs(textures_dir, exist_ok=True)
 
-            # Collect all texture paths
+            # Collect all texture paths across all output textures in the project
             all_paths = set()
-            for l in layer_tree.all_layers():
+            project_layers = layer_tree.all_project_layers() if hasattr(layer_tree, "all_project_layers") else layer_tree.all_layers()
+            for l in project_layers:
                 p = getattr(l, "file_path", None)
                 if p and os.path.isfile(p):
                     all_paths.add(os.path.abspath(p))

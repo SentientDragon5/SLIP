@@ -1,10 +1,12 @@
 """
 SLIP LayerTree: UI-Independent Document Model and Declarative Reconciliation Engine.
-Acts as the single authoritative source of truth for layer hierarchy, properties, and YAML serialization.
+Acts as the single authoritative source of truth for output textures, layer hierarchy,
+project variables, properties, and YAML serialization.
 """
 
 import os
 import re
+import copy
 import yaml
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QImage
@@ -32,10 +34,64 @@ IndentedYamlDumper.add_representer(
 )
 
 
-class LayerTree(QObject):
-    """Authoritative document model for the layer hierarchy, document dimensions, and background."""
+class OutputTexture:
+    """Represents an output texture composition: a collection of layers with canvas & export settings."""
 
-    # Reactive signals for decoupled observers (Canvas, LayerViewer, LayerInspector, TextEditor)
+    def __init__(
+        self,
+        name: str = "Output Texture",
+        width: int = 512,
+        height: int = 512,
+        bg_color: QColor | None = None,
+        export_path: str | None = None,
+        layers: list[BaseLayer] | None = None,
+        group: str = "Textures",
+        is_canvas_established: bool = True,
+    ):
+        self.name: str = name
+        self.width: int = int(width) if width > 0 else 512
+        self.height: int = int(height) if height > 0 else 512
+        self.bg_color: QColor | None = bg_color
+        self.export_path: str | None = export_path
+        self.layers: list[BaseLayer] = list(layers) if layers is not None else []
+        self.group: str = group or "Textures"
+        self.is_canvas_established: bool = bool(is_canvas_established)
+        self.preview_image: QImage | None = None
+
+    def all_layers(self) -> list[BaseLayer]:
+        """Return a flat list of all layers in this output texture."""
+        results = []
+        def walk(layer_list):
+            for l in layer_list:
+                results.append(l)
+                if isinstance(l, GroupLayer) and hasattr(l, "layers"):
+                    walk(l.layers)
+        walk(self.layers)
+        return results
+
+    def to_dict(self) -> dict:
+        """Serialize this output texture to a dictionary, storing only overridden parameters."""
+        d = {
+            "name": self.name,
+            "type": "output_texture",
+        }
+        if int(self.width) != 512:
+            d["width"] = int(self.width)
+        if int(self.height) != 512:
+            d["height"] = int(self.height)
+        if self.bg_color is not None:
+            d["background"] = self.bg_color.name().upper()
+        if self.export_path:
+            d["export_path"] = self.export_path
+        if self.layers:
+            d["layers"] = [l.to_dict() for l in self.layers]
+        return d
+
+
+class LayerTree(QObject):
+    """Authoritative document model for output textures, layer hierarchy, variables, and background."""
+
+    # Reactive signals for decoupled observers (Canvas, LayerHierarchy, Inspector, VariablesPanel, TextEditor)
     topology_changed = Signal()
     node_modified = Signal(object)
     document_resized = Signal(int, int)
@@ -43,38 +99,347 @@ class LayerTree(QObject):
     selection_changed = Signal(list)
     fake_user_changed = Signal(str, bool)
     export_path_changed = Signal(object)
+    active_output_changed = Signal(object)
+    variables_changed = Signal()
+    output_preview_updated = Signal(object)
 
     def __init__(self, width: int = 0, height: int = 0, bg_color: QColor | None = None, parent=None):
         super().__init__(parent)
-        self.root_layers: list[BaseLayer] = []
-        self.width = width
-        self.height = height
-        self.bg_color = bg_color
-        self.export_path: str | None = None
+        self._width: int = width
+        self._height: int = height
+        self._bg_color: QColor | None = bg_color
+        self._export_path: str | None = None
+        self._is_canvas_established: bool = False
+        self._fallback_layers: list[BaseLayer] = []
+
+        self.output_textures: list[OutputTexture] = []
+        self._active_output: OutputTexture | None = None
+
+        self.variable_groups: list[dict] = [{"name": "Textures", "expanded": True}]
+        self.texture_variable_groups: dict[str, str] = {}
+        self.fake_user_textures: set[str] = set()
+
         self.selected_layers: list[BaseLayer] = []
         self.primary_layer: BaseLayer | None = None
         self.clipboard: list[BaseLayer] = []
-        self._is_updating = False
-        self.fake_user_textures: set[str] = set()
-        self.is_canvas_established: bool = False
+        self._is_updating: bool = False
+
+        if width > 0 and height > 0:
+            initial_out = OutputTexture(
+                name="Output Texture",
+                width=width,
+                height=height,
+                bg_color=bg_color,
+                is_canvas_established=True,
+            )
+            self.output_textures.append(initial_out)
+            self._active_output = initial_out
+
+    # -------------------------------------------------------------------------
+    # Active Output Texture Delegation Properties
+    # -------------------------------------------------------------------------
+
+    @property
+    def active_output(self) -> OutputTexture | None:
+        return self._active_output
+
+    @property
+    def root_layers(self) -> list[BaseLayer]:
+        if self._active_output is not None:
+            return self._active_output.layers
+        return self._fallback_layers
+
+    @root_layers.setter
+    def root_layers(self, layers: list[BaseLayer]):
+        layers_list = list(layers) if layers is not None else []
+        if layers_list and self._active_output is None:
+            self.ensure_active_output()
+        if self._active_output is not None:
+            self._active_output.layers = layers_list
+            self._auto_register_layer_textures(layers_list)
+        else:
+            self._fallback_layers = layers_list
+
+    @property
+    def width(self) -> int:
+        if self._active_output is not None:
+            return self._active_output.width
+        return self._width
+
+    @width.setter
+    def width(self, val: int):
+        self._width = int(val)
+        if self._active_output is not None and val > 0:
+            self._active_output.width = int(val)
+
+    @property
+    def height(self) -> int:
+        if self._active_output is not None:
+            return self._active_output.height
+        return self._height
+
+    @height.setter
+    def height(self, val: int):
+        self._height = int(val)
+        if self._active_output is not None and val > 0:
+            self._active_output.height = int(val)
+
+    @property
+    def bg_color(self) -> QColor | None:
+        if self._active_output is not None:
+            return self._active_output.bg_color
+        return self._bg_color
+
+    @bg_color.setter
+    def bg_color(self, val: QColor | None):
+        self._bg_color = val
+        if self._active_output is not None:
+            self._active_output.bg_color = val
+
+    @property
+    def export_path(self) -> str | None:
+        if self._active_output is not None:
+            return self._active_output.export_path
+        return self._export_path
+
+    @export_path.setter
+    def export_path(self, val: str | None):
+        self._export_path = val
+        if self._active_output is not None:
+            self._active_output.export_path = val
+
+    @property
+    def is_canvas_established(self) -> bool:
+        if self._active_output is not None:
+            return self._active_output.is_canvas_established
+        return self._is_canvas_established
+
+    @is_canvas_established.setter
+    def is_canvas_established(self, val: bool):
+        self._is_canvas_established = bool(val)
+        if self._active_output is not None:
+            self._active_output.is_canvas_established = bool(val)
 
     @property
     def has_data(self) -> bool:
-        """Return True if project contains active layers, fake user textures, established canvas, or project configurations."""
-        if bool(self.root_layers):
-            return True
-        if bool(self.fake_user_textures):
-            return True
-        if bool(self.export_path):
-            return True
-        if self.bg_color is not None:
-            return True
-        if self.is_canvas_established:
-            return True
-        return False
+        """Return True if there is a currently selected output texture in the workspace."""
+        return self._active_output is not None
+
+    # -------------------------------------------------------------------------
+    # Output Texture & Variable Group Management
+    # -------------------------------------------------------------------------
+
+    def ensure_active_output(
+        self,
+        name: str = "Output Texture",
+        width: int = 512,
+        height: int = 512,
+        is_canvas_established: bool = False,
+    ) -> OutputTexture:
+        """Ensure at least one OutputTexture exists and is currently selected."""
+        if self._active_output is not None:
+            return self._active_output
+
+        if self.output_textures:
+            self._active_output = self.output_textures[0]
+        else:
+            w = self._width if self._width > 0 else width
+            h = self._height if self._height > 0 else height
+            out = OutputTexture(
+                name=name,
+                width=w,
+                height=h,
+                bg_color=self._bg_color,
+                export_path=self._export_path,
+                layers=list(self._fallback_layers),
+                group="Textures",
+                is_canvas_established=is_canvas_established or self._is_canvas_established,
+            )
+            self._fallback_layers = []
+            self.output_textures.append(out)
+            self._active_output = out
+
+        self.ensure_variable_group("Textures")
+        if not self._is_updating:
+            self.active_output_changed.emit(self._active_output)
+            self.variables_changed.emit()
+        return self._active_output
+
+    def add_output_texture(
+        self,
+        name: str = "Output Texture",
+        width: int = 512,
+        height: int = 512,
+        bg_color: QColor | None = None,
+        group: str = "Textures",
+        select: bool = True,
+    ) -> OutputTexture:
+        """Create a new OutputTexture, add it to the project, and optionally set it as active."""
+        existing_names = [o.name for o in self.output_textures]
+        unique_name = get_unique_layer_name(name, existing_names)
+        self.ensure_variable_group(group or "Textures")
+        out = OutputTexture(
+            name=unique_name,
+            width=width,
+            height=height,
+            bg_color=bg_color,
+            group=group or "Textures",
+            is_canvas_established=True,
+        )
+        self.output_textures.append(out)
+        if select or self._active_output is None:
+            self.set_active_output(out)
+        else:
+            self.variables_changed.emit()
+            self.topology_changed.emit()
+        return out
+
+    def remove_output_texture(self, output_tex: OutputTexture):
+        """Remove an OutputTexture. Selects another if available, or sets active_output to None (Welcome Screen)."""
+        if output_tex not in self.output_textures:
+            return
+        idx = self.output_textures.index(output_tex)
+        self.output_textures.remove(output_tex)
+        if self._active_output is output_tex:
+            if self.output_textures:
+                next_idx = min(idx, len(self.output_textures) - 1)
+                self.set_active_output(self.output_textures[next_idx])
+            else:
+                self._active_output = None
+                self.selected_layers = []
+                self.primary_layer = None
+                self.active_output_changed.emit(None)
+                self.variables_changed.emit()
+                self.topology_changed.emit()
+                self.selection_changed.emit([])
+        else:
+            self.variables_changed.emit()
+            self.topology_changed.emit()
+
+    def set_active_output(self, output_tex: OutputTexture | None):
+        """Set the currently active OutputTexture in view."""
+        if output_tex is not None and output_tex not in self.output_textures:
+            self.output_textures.append(output_tex)
+
+        if output_tex is None and self.output_textures:
+            output_tex = self.output_textures[0]
+
+        self._active_output = output_tex
+        if output_tex is not None:
+            self.selected_layers = [output_tex.layers[0]] if output_tex.layers else []
+            self.primary_layer = self.selected_layers[0] if self.selected_layers else None
+            self.document_resized.emit(output_tex.width, output_tex.height)
+            self.document_bg_changed.emit(output_tex.bg_color)
+            self.export_path_changed.emit(output_tex.export_path)
+        else:
+            self.selected_layers = []
+            self.primary_layer = None
+            self.document_bg_changed.emit(None)
+            self.export_path_changed.emit(None)
+
+        self.active_output_changed.emit(output_tex)
+        self.variables_changed.emit()
+        self.topology_changed.emit()
+        self.selection_changed.emit(self.selected_layers)
+
+    def ensure_variable_group(self, group_name: str, expanded: bool = True) -> dict:
+        """Ensure a variable group exists in variable_groups."""
+        name = (group_name or "Textures").strip() or "Textures"
+        for g in self.variable_groups:
+            if g["name"] == name:
+                return g
+        new_g = {"name": name, "expanded": bool(expanded)}
+        self.variable_groups.append(new_g)
+        return new_g
+
+    def add_variable_group(self, base_name: str = "New Group") -> str:
+        """Create a new foldable variable group and return its unique name."""
+        existing = [g["name"] for g in self.variable_groups]
+        unique = get_unique_layer_name(base_name, existing)
+        self.variable_groups.append({"name": unique, "expanded": True})
+        self.variables_changed.emit()
+        return unique
+
+    def rename_variable_group(self, old_name: str, new_name: str) -> str:
+        """Rename an existing variable group and update all assigned variables."""
+        new_clean = new_name.strip()
+        if not new_clean or new_clean == old_name:
+            return old_name
+        existing = [g["name"] for g in self.variable_groups if g["name"] != old_name]
+        unique = get_unique_layer_name(new_clean, existing)
+        for g in self.variable_groups:
+            if g["name"] == old_name:
+                g["name"] = unique
+                break
+        for o in self.output_textures:
+            if o.group == old_name:
+                o.group = unique
+        for k, v in list(self.texture_variable_groups.items()):
+            if v == old_name:
+                self.texture_variable_groups[k] = unique
+        self.variables_changed.emit()
+        return unique
+
+    def remove_variable_group(self, group_name: str):
+        """Remove a custom variable group, moving its variables to 'Textures'."""
+        if group_name == "Textures":
+            return
+        self.ensure_variable_group("Textures")
+        self.variable_groups = [g for g in self.variable_groups if g["name"] != group_name]
+        for o in self.output_textures:
+            if o.group == group_name:
+                o.group = "Textures"
+        for k, v in list(self.texture_variable_groups.items()):
+            if v == group_name:
+                self.texture_variable_groups[k] = "Textures"
+        self.variables_changed.emit()
+
+    def set_variable_group_expanded(self, group_name: str, expanded: bool):
+        """Set the expanded/collapsed state of a foldable group."""
+        for g in self.variable_groups:
+            if g["name"] == group_name:
+                g["expanded"] = bool(expanded)
+                break
+
+    def set_texture_group(self, file_path: str, group_name: str):
+        """Assign an imported texture variable to a group."""
+        if not file_path:
+            return
+        norm = os.path.abspath(file_path)
+        target_group = (group_name or "Textures").strip() or "Textures"
+        self.ensure_variable_group(target_group)
+        self.texture_variable_groups[norm] = target_group
+        self.variables_changed.emit()
+
+    def get_texture_group(self, file_path: str) -> str:
+        """Return the group name for a texture variable (defaults to 'Textures')."""
+        if not file_path:
+            return "Textures"
+        norm = os.path.abspath(file_path)
+        grp = self.texture_variable_groups.get(norm, "Textures")
+        valid_names = {g["name"] for g in self.variable_groups}
+        return grp if grp in valid_names else "Textures"
+
+    def _auto_register_layer_textures(self, layers: list[BaseLayer]):
+        """Automatically register any textures from layers into the 'Textures' variable group."""
+        self.ensure_variable_group("Textures")
+        def walk(layer_list):
+            for l in layer_list:
+                fp = getattr(l, "file_path", None)
+                if fp:
+                    norm = os.path.abspath(fp)
+                    self.fake_user_textures.add(norm)
+                    self.texture_variable_groups.setdefault(norm, "Textures")
+                if isinstance(l, GroupLayer) and hasattr(l, "layers"):
+                    walk(l.layers)
+        walk(layers)
+
+    # -------------------------------------------------------------------------
+    # Standard LayerTree Operations
+    # -------------------------------------------------------------------------
 
     def set_export_path(self, path: str | None):
-        """Set cached export destination path."""
+        """Set cached export destination path on the active output texture."""
         norm = os.path.abspath(path) if path else None
         if self.export_path != norm:
             self.export_path = norm
@@ -93,23 +458,34 @@ class LayerTree(QObject):
             return
         norm = os.path.abspath(file_path)
         if enabled:
+            self.ensure_variable_group("Textures")
             self.fake_user_textures.add(norm)
+            self.texture_variable_groups.setdefault(norm, "Textures")
         else:
             self.fake_user_textures.discard(norm)
         self.fake_user_changed.emit(norm, enabled)
+        self.variables_changed.emit()
         self.topology_changed.emit()
 
     def all_layers(self) -> list[BaseLayer]:
-        """Return a flat list of all layers across the entire tree hierarchy."""
+        """Return a flat list of all layers in the active output texture."""
+        if self._active_output is not None:
+            return self._active_output.all_layers()
         results = []
         def walk(layers):
             for l in layers:
                 results.append(l)
                 if isinstance(l, GroupLayer) and hasattr(l, "layers"):
                     walk(l.layers)
-        walk(self.root_layers)
+        walk(self._fallback_layers)
         return results
 
+    def all_project_layers(self) -> list[BaseLayer]:
+        """Return a flat list of all layers across all output textures in the project."""
+        results = []
+        for out in self.output_textures:
+            results.extend(out.all_layers())
+        return results
 
     def find_parent(self, layer: BaseLayer) -> tuple[list[BaseLayer], int]:
         """Find the containing list and index of a layer (root_layers or GroupLayer.layers)."""
@@ -121,32 +497,42 @@ class LayerTree(QObject):
         return None, -1
 
     def set_canvas_size(self, width: int, height: int, is_user_set: bool = True):
-        """Set document canvas dimensions."""
+        """Set active output texture canvas dimensions."""
         if width <= 0 or height <= 0:
             return
+        if self._active_output is None and is_user_set:
+            self.ensure_active_output(width=width, height=height, is_canvas_established=True)
         if is_user_set:
             self.is_canvas_established = True
         if self.width != width or self.height != height:
             self.width = width
             self.height = height
             self.document_resized.emit(width, height)
+            self.variables_changed.emit()
 
     def set_canvas_bg(self, color: QColor | None):
-        """Set document canvas background color."""
+        """Set active output texture canvas background color."""
         if self.bg_color != color:
             self.bg_color = color
             self.document_bg_changed.emit(color)
+            self.variables_changed.emit()
 
     def add_layer(self, layer: BaseLayer, parent: GroupLayer | None = None, index: int = 0) -> BaseLayer:
-        """Add a layer to the document root or into a group folder."""
+        """Add a layer to the active output texture (creating one if none exists) or into a group folder."""
         if not getattr(layer, "is_valid", True):
             return layer
 
-        # Ensure unique name
+        was_empty_project = (self._active_output is None)
+        self.ensure_active_output(is_canvas_established=False)
+
+        # Ensure unique name within active output texture
         layer.name = get_unique_layer_name(layer.name, [l.name for l in self.all_layers()])
 
         # Connect property change hook
         layer.changed.connect(lambda l=layer: self._on_node_changed(l))
+
+        # Auto-register any texture file into the 'Textures' variable group
+        self._auto_register_layer_textures([layer])
 
         target_list = parent.layers if parent is not None else self.root_layers
         if index < 0 or index > len(target_list):
@@ -155,15 +541,19 @@ class LayerTree(QObject):
             target_list.insert(index, layer)
 
         # Auto-size canvas on first layer only if not already established
-        if not self.is_canvas_established:
+        if not self.is_canvas_established or was_empty_project:
             if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
                 self.set_canvas_size(layer.width, layer.height, is_user_set=True)
             elif len(self.root_layers) == 1:
                 self.set_canvas_size(512, 512, is_user_set=False)
+                self.document_resized.emit(self.width, self.height)
 
         self.selected_layers = [layer]
         self.primary_layer = layer
+        if self._active_output is not None:
+            self._active_output.preview_image = None
         self.topology_changed.emit()
+        self.variables_changed.emit()
         self.selection_changed.emit(self.selected_layers)
         return layer
 
@@ -180,7 +570,10 @@ class LayerTree(QObject):
 
         if removed:
             self.selected_layers = [l for l in self.selected_layers if l not in layers]
+            if self._active_output is not None:
+                self._active_output.preview_image = None
             self.topology_changed.emit()
+            self.variables_changed.emit()
             self.selection_changed.emit(self.selected_layers)
 
     def move_layer(self, layer: BaseLayer, delta: int) -> bool:
@@ -192,7 +585,10 @@ class LayerTree(QObject):
         new_idx = idx + delta
         if 0 <= new_idx < len(container):
             container[idx], container[new_idx] = container[new_idx], container[idx]
+            if self._active_output is not None:
+                self._active_output.preview_image = None
             self.topology_changed.emit()
+            self.variables_changed.emit()
             return True
         return False
 
@@ -201,12 +597,9 @@ class LayerTree(QObject):
         if not layers:
             return None
 
-        # Filter out children if ancestor is also selected
         sel_set = set(layers)
         top_selected = []
         for l in layers:
-            p, _ = self.find_parent(l)
-            # Find if any parent group is in sel_set
             has_ancestor = False
             for cand in self.all_layers():
                 if isinstance(cand, GroupLayer) and cand in sel_set and l in cand.layers:
@@ -228,13 +621,11 @@ class LayerTree(QObject):
         group = GroupLayer(name=unique_group_name)
         group.changed.connect(lambda g=group: self._on_node_changed(g))
 
-        # Remove items from current containers and place into group
         group_children = []
         for l in top_selected:
             c, idx = self.find_parent(l)
             if c is not None and idx >= 0:
                 group_children.append(c.pop(idx))
-                # Adjust insert_idx if we removed an item before it in the same container
                 if c is container and idx < insert_idx:
                     insert_idx -= 1
 
@@ -263,6 +654,7 @@ class LayerTree(QObject):
         if not self.clipboard:
             return []
 
+        self.ensure_active_output()
         container, idx = self.find_parent(target_layer) if target_layer else (self.root_layers, 0)
         if container is None:
             container = self.root_layers
@@ -273,11 +665,13 @@ class LayerTree(QObject):
             clone = l.clone()
             clone.name = get_unique_layer_name(clone.name, [x.name for x in self.all_layers()])
             clone.changed.connect(lambda c=clone: self._on_node_changed(c))
+            self._auto_register_layer_textures([clone])
             container.insert(idx + i, clone)
             pasted.append(clone)
 
         self.selected_layers = list(pasted)
         self.primary_layer = pasted[0] if pasted else None
+        self.variables_changed.emit()
         self.topology_changed.emit()
         self.selection_changed.emit(self.selected_layers)
         return pasted
@@ -297,6 +691,8 @@ class LayerTree(QObject):
     def _on_node_changed(self, node: BaseLayer):
         """Internal callback when a layer's changed signal fires."""
         if not self._is_updating:
+            if self._active_output is not None:
+                self._active_output.preview_image = None
             if not self.is_canvas_established:
                 if node and hasattr(node, "width") and hasattr(node, "height") and node.width > 0 and node.height > 0:
                     self.set_canvas_size(node.width, node.height, is_user_set=True)
@@ -306,82 +702,432 @@ class LayerTree(QObject):
     # Declarative YAML Serialization & Diff-Aware Reconciliation
     # -------------------------------------------------------------------------
 
-    def to_dict(self) -> dict:
-        """Serialize full document model to a structured dictionary."""
-        doc_data = {
-            "width": int(self.width),
-            "height": int(self.height),
-            "background": self.bg_color.name().upper() if self.bg_color else None,
-        }
-        if self.export_path:
-            doc_data["export_path"] = self.export_path
+    def _collect_all_texture_paths(self) -> list[str]:
+        """Collect all unique texture file paths across all output layers and fake-user variables."""
+        paths = []
+        seen = set()
+        for l in self.all_project_layers():
+            fp = getattr(l, "file_path", None)
+            if fp:
+                norm = os.path.abspath(fp)
+                if norm not in seen:
+                    seen.add(norm)
+                    paths.append(norm)
+        for fp in sorted(self.fake_user_textures):
+            norm = os.path.abspath(fp)
+            if norm not in seen:
+                seen.add(norm)
+                paths.append(norm)
+        return paths
 
-        data = {
-            "document": doc_data,
-            "layers": [l.to_dict() for l in self.root_layers],
-        }
-        if self.fake_user_textures:
-            data["textures"] = [{"path": p, "fake_user": True} for p in sorted(self.fake_user_textures)]
+    def to_dict(self) -> dict:
+        """Serialize full project hierarchically by variable groups, storing only overridden parameters."""
+        self.ensure_variable_group("Textures")
+        data: dict = {}
+        valid_groups = [g["name"] for g in self.variable_groups]
+        valid_group_set = set(valid_groups)
+        all_tex_paths = self._collect_all_texture_paths()
+
+        for g in self.variable_groups:
+            gname = g["name"]
+            items = []
+
+            # 1. Output Textures in this group
+            for out_tex in self.output_textures:
+                out_grp = out_tex.group if out_tex.group in valid_group_set else "Textures"
+                if out_grp != gname:
+                    continue
+                out_dict = out_tex.to_dict()
+                if len(self.output_textures) > 1 and out_tex is self._active_output:
+                    out_dict["active"] = True
+                items.append(out_dict)
+
+            # 2. Input Textures in this group
+            for norm_path in all_tex_paths:
+                t_grp = self.texture_variable_groups.get(norm_path, "Textures")
+                if t_grp not in valid_group_set:
+                    t_grp = "Textures"
+                if t_grp != gname:
+                    continue
+                tex_entry = {
+                    "name": os.path.basename(norm_path),
+                    "type": "texture",
+                    "path": norm_path,
+                }
+                if norm_path not in self.fake_user_textures:
+                    tex_entry["fake_user"] = False
+                items.append(tex_entry)
+
+            data[gname] = items
+
         return data
 
     def to_yaml(self) -> str:
-        """Serialize document to a formatted YAML string with clean indentation and vector formatting."""
-        return yaml.dump(self.to_dict(), Dumper=IndentedYamlDumper, sort_keys=False, default_flow_style=False, indent=2)
+        """Serialize project variable groups, output textures, layers, and input textures to YAML."""
+        d = self.to_dict()
+        if not d:
+            return "{}\n"
+        return yaml.dump(d, Dumper=IndentedYamlDumper, sort_keys=False, default_flow_style=False, indent=2)
+
+    def _is_legacy_format(self, data: dict) -> bool:
+        """Return True if data uses the legacy top-level 'document'/'layers'/'outputs' schema."""
+        legacy_keys = {"document", "layers", "outputs", "variable_groups", "has_active_output", "active_output"}
+        if any(k in data for k in legacy_keys):
+            return True
+        if "textures" in data and "Textures" not in data:
+            tex_val = data["textures"]
+            if isinstance(tex_val, list) and all(
+                isinstance(x, str) or (isinstance(x, dict) and "type" not in x and "path" in x)
+                for x in tex_val
+            ):
+                return True
+        return False
 
     def from_dict(self, data: dict):
-        """Reconstruct document directly from dictionary in-place."""
+        """Reconstruct document directly from hierarchical group dictionary (or legacy dict) in-place."""
         if not isinstance(data, dict):
+            return
+
+        if not self._is_legacy_format(data):
+            self._from_hierarchical_dict(data)
             return
 
         self._is_updating = True
         try:
-            doc_info = data.get("document", {})
-            w = doc_info.get("width", self.width)
-            h = doc_info.get("height", self.height)
-            bg = doc_info.get("background", None)
-            self.width = int(w)
-            self.height = int(h)
-            self.bg_color = QColor(bg) if bg else None
-            self.is_canvas_established = True
-            new_export = doc_info.get("export_path", None)
-            self.export_path = os.path.abspath(new_export) if new_export else None
+            # Legacy format support (.slip / .yaml files saved with 'document:' / 'layers:' / 'outputs:')
+            self.variable_groups = [{"name": "Textures", "expanded": True}]
+            if "variable_groups" in data and isinstance(data["variable_groups"], list):
+                seen = {"Textures"}
+                for g in data["variable_groups"]:
+                    if isinstance(g, dict) and g.get("name"):
+                        gname = str(g["name"])
+                        if gname == "Textures":
+                            self.variable_groups[0]["expanded"] = bool(g.get("expanded", True))
+                        elif gname not in seen:
+                            seen.add(gname)
+                            self.variable_groups.append({"name": gname, "expanded": bool(g.get("expanded", True))})
 
-            # Restore fake user textures
             self.fake_user_textures = set()
+            self.texture_variable_groups = {}
             if "textures" in data and isinstance(data["textures"], list):
                 for item in data["textures"]:
-                    if isinstance(item, dict) and item.get("fake_user", False):
+                    if isinstance(item, dict):
                         p = item.get("path")
                         if p:
-                            self.fake_user_textures.add(os.path.abspath(p))
+                            norm = os.path.abspath(p)
+                            if item.get("fake_user", True):
+                                self.fake_user_textures.add(norm)
+                            grp = item.get("group", "Textures")
+                            self.ensure_variable_group(grp)
+                            self.texture_variable_groups[norm] = grp
                     elif isinstance(item, str):
-                        self.fake_user_textures.add(os.path.abspath(item))
+                        norm = os.path.abspath(item)
+                        self.fake_user_textures.add(norm)
+                        self.texture_variable_groups[norm] = "Textures"
 
-            layers_data = data.get("layers", [])
-            reconciled, _, _ = self._reconcile_layer_list(layers_data, self.root_layers)
-            self.root_layers = reconciled
-            self.selected_layers = [self.root_layers[0]] if self.root_layers else []
+            if data.get("has_active_output") is False and not data.get("outputs") and not data.get("layers"):
+                self.output_textures = []
+                self._active_output = None
+                self.selected_layers = []
+                self.primary_layer = None
+            elif "outputs" in data and isinstance(data["outputs"], list) and len(data["outputs"]) > 0:
+                existing_by_name = {o.name: o for o in self.output_textures}
+                new_outputs = []
+                for i, od in enumerate(data["outputs"]):
+                    if not isinstance(od, dict):
+                        continue
+                    oname = str(od.get("name", f"Output Texture {i + 1}"))
+                    ow = int(od.get("width", 512))
+                    oh = int(od.get("height", 512))
+                    obg = od.get("background", None)
+                    oexp = od.get("export_path", None)
+                    ogrp = str(od.get("group", "Textures"))
+                    self.ensure_variable_group(ogrp)
+
+                    matched_out = existing_by_name.get(oname)
+                    old_layers = matched_out.layers if matched_out else []
+                    reconciled_layers, _, _ = self._reconcile_layer_list(od.get("layers", []), old_layers)
+
+                    if matched_out is None:
+                        matched_out = OutputTexture(
+                            name=oname,
+                            width=ow,
+                            height=oh,
+                            bg_color=QColor(obg) if obg else None,
+                            export_path=os.path.abspath(oexp) if oexp else None,
+                            layers=reconciled_layers,
+                            group=ogrp,
+                            is_canvas_established=True,
+                        )
+                    else:
+                        matched_out.width = ow
+                        matched_out.height = oh
+                        matched_out.bg_color = QColor(obg) if obg else None
+                        matched_out.export_path = os.path.abspath(oexp) if oexp else None
+                        matched_out.layers = reconciled_layers
+                        matched_out.group = ogrp
+                        matched_out.is_canvas_established = True
+
+                    self._auto_register_layer_textures(reconciled_layers)
+                    new_outputs.append(matched_out)
+
+                self.output_textures = new_outputs
+                active_name = data.get("active_output")
+                self._active_output = next(
+                    (o for o in self.output_textures if o.name == active_name),
+                    self.output_textures[0] if self.output_textures else None,
+                )
+                self.selected_layers = [self.root_layers[0]] if self.root_layers else []
+                self.primary_layer = self.selected_layers[0] if self.selected_layers else None
+            else:
+                doc_info = data.get("document", {})
+                oname = str(doc_info.get("name", "Output Texture"))
+                w = int(doc_info.get("width", self.width if self.width > 0 else 512))
+                h = int(doc_info.get("height", self.height if self.height > 0 else 512))
+                bg = doc_info.get("background", None)
+                new_export = doc_info.get("export_path", None)
+
+                target_out = self._active_output or (self.output_textures[0] if self.output_textures else None)
+                old_layers = target_out.layers if target_out else []
+                layers_data = data.get("layers", [])
+                reconciled, _, _ = self._reconcile_layer_list(layers_data, old_layers)
+
+                if target_out is None:
+                    target_out = OutputTexture(
+                        name=oname,
+                        width=w,
+                        height=h,
+                        bg_color=QColor(bg) if bg else None,
+                        export_path=os.path.abspath(new_export) if new_export else None,
+                        layers=reconciled,
+                        group="Textures",
+                        is_canvas_established=True,
+                    )
+                else:
+                    target_out.name = oname
+                    target_out.width = w
+                    target_out.height = h
+                    target_out.bg_color = QColor(bg) if bg else None
+                    target_out.export_path = os.path.abspath(new_export) if new_export else None
+                    target_out.layers = reconciled
+                    target_out.is_canvas_established = True
+
+                self._auto_register_layer_textures(reconciled)
+                self.output_textures = [target_out]
+                self._active_output = target_out
+                self.selected_layers = [self.root_layers[0]] if self.root_layers else []
+                self.primary_layer = self.selected_layers[0] if self.selected_layers else None
         finally:
             self._is_updating = False
 
-        self.document_resized.emit(self.width, self.height)
-        self.document_bg_changed.emit(self.bg_color)
-        self.export_path_changed.emit(self.export_path)
+        if self._active_output is not None:
+            self.document_resized.emit(self.width, self.height)
+            self.document_bg_changed.emit(self.bg_color)
+            self.export_path_changed.emit(self.export_path)
+        self.active_output_changed.emit(self._active_output)
+        self.variables_changed.emit()
         self.topology_changed.emit()
         self.selection_changed.emit(self.selected_layers)
 
+    def _from_hierarchical_dict(self, data: dict) -> tuple[bool, bool]:
+        """Reconcile hierarchical variable-group dictionary in-place. Returns (topology_changed, property_changed)."""
+        self._is_updating = True
+        topology_altered = False
+        property_altered = False
+        old_active = self._active_output
+        old_w = self.width
+        old_h = self.height
+        old_bg = self.bg_color
+        old_exp = self.export_path
+        try:
+            old_expanded = {g["name"]: g.get("expanded", True) for g in self.variable_groups}
+            new_groups = []
+            seen_groups = set()
+
+            existing_outputs_by_name = {o.name: o for o in self.output_textures}
+            new_outputs: list[OutputTexture] = []
+            explicit_active: OutputTexture | None = None
+            new_fake_users: set[str] = set()
+            new_tex_groups: dict[str, str] = {}
+
+            for gname_raw, group_val in data.items():
+                gname = str(gname_raw).strip() or "Textures"
+                expanded = old_expanded.get(gname, True)
+                items_list = []
+                if isinstance(group_val, list):
+                    items_list = group_val
+                elif isinstance(group_val, dict):
+                    if "expanded" in group_val:
+                        expanded = bool(group_val["expanded"])
+                    if isinstance(group_val.get("variables"), list):
+                        items_list = group_val["variables"]
+                    elif isinstance(group_val.get("items"), list):
+                        items_list = group_val["items"]
+
+                if gname not in seen_groups:
+                    seen_groups.add(gname)
+                    new_groups.append({"name": gname, "expanded": expanded})
+
+                for i, item in enumerate(items_list):
+                    if not isinstance(item, dict):
+                        continue
+                    itype = str(item.get("type", "")).lower().replace(" ", "_")
+                    # Infer type if omitted
+                    if not itype:
+                        if "layers" in item or "width" in item or "height" in item or "background" in item:
+                            itype = "output_texture"
+                        elif "path" in item or "file_path" in item:
+                            itype = "texture"
+                        else:
+                            itype = "output_texture"
+
+                    if itype in ("output_texture", "output"):
+                        oname = str(item.get("name", f"Output Texture {len(new_outputs) + 1}")).strip() or "Output Texture"
+                        ow = int(item.get("width", 512))
+                        oh = int(item.get("height", 512))
+                        obg = item.get("background", None)
+                        oexp = item.get("export_path", None)
+
+                        matched_out = existing_outputs_by_name.get(oname)
+                        if matched_out is None and len(self.output_textures) == 1 and len(new_outputs) == 0:
+                            # If user renamed the single output texture in YAML, preserve its instance
+                            only_out = self.output_textures[0]
+                            if only_out.name not in [
+                                str(x.get("name", "")) for grp_v in data.values() if isinstance(grp_v, list) for x in grp_v if isinstance(x, dict)
+                            ]:
+                                matched_out = only_out
+                                matched_out.name = oname
+                                topology_altered = True
+
+                        old_layers = matched_out.layers if matched_out else []
+                        raw_layers = item.get("layers", [])
+                        layer_dicts = []
+                        if isinstance(raw_layers, list):
+                            layer_dicts = raw_layers
+                        elif isinstance(raw_layers, dict):
+                            for lk, lv in raw_layers.items():
+                                if isinstance(lv, dict):
+                                    ld = dict(lv)
+                                    ld.setdefault("name", str(lk))
+                                    ld.setdefault("type", str(lk).split()[0].lower())
+                                    layer_dicts.append(ld)
+
+                        reconciled_layers, l_topo, l_prop = self._reconcile_layer_list(layer_dicts, old_layers)
+                        if l_topo:
+                            topology_altered = True
+                        if l_prop:
+                            property_altered = True
+
+                        new_bg_col = QColor(obg) if obg else None
+                        new_exp_abs = os.path.abspath(oexp) if oexp else None
+
+                        if matched_out is None:
+                            matched_out = OutputTexture(
+                                name=oname,
+                                width=ow,
+                                height=oh,
+                                bg_color=new_bg_col,
+                                export_path=new_exp_abs,
+                                layers=reconciled_layers,
+                                group=gname,
+                                is_canvas_established=True,
+                            )
+                            topology_altered = True
+                        else:
+                            if (
+                                matched_out.width != ow
+                                or matched_out.height != oh
+                                or matched_out.bg_color != new_bg_col
+                                or matched_out.export_path != new_exp_abs
+                                or matched_out.group != gname
+                            ):
+                                property_altered = True
+                            matched_out.width = ow
+                            matched_out.height = oh
+                            matched_out.bg_color = new_bg_col
+                            matched_out.export_path = new_exp_abs
+                            matched_out.layers = reconciled_layers
+                            matched_out.group = gname
+                            matched_out.is_canvas_established = True
+                            if l_topo or l_prop:
+                                matched_out.preview_image = None
+
+                        if item.get("active", False):
+                            explicit_active = matched_out
+
+                        new_outputs.append(matched_out)
+                    elif itype in ("texture", "input_texture", "image"):
+                        p = item.get("path", item.get("file_path"))
+                        if p:
+                            norm = os.path.abspath(str(p))
+                            new_tex_groups[norm] = gname
+                            if item.get("fake_user", True):
+                                new_fake_users.add(norm)
+
+            if "Textures" not in seen_groups:
+                new_groups.insert(0, {"name": "Textures", "expanded": old_expanded.get("Textures", True)})
+
+            if [g["name"] for g in new_groups] != [g["name"] for g in self.variable_groups]:
+                topology_altered = True
+            self.variable_groups = new_groups
+
+            if len(new_outputs) != len(self.output_textures) or any(a is not b for a, b in zip(new_outputs, self.output_textures)):
+                topology_altered = True
+            self.output_textures = new_outputs
+
+            for out_tex in self.output_textures:
+                for l in out_tex.all_layers():
+                    fp = getattr(l, "file_path", None)
+                    if fp:
+                        norm = os.path.abspath(fp)
+                        new_tex_groups.setdefault(norm, "Textures")
+                        if norm not in new_fake_users and norm in self.fake_user_textures:
+                            new_fake_users.add(norm)
+
+            if new_fake_users != self.fake_user_textures or new_tex_groups != self.texture_variable_groups:
+                topology_altered = True
+            self.fake_user_textures = new_fake_users
+            self.texture_variable_groups = new_tex_groups
+
+            if explicit_active is not None:
+                self._active_output = explicit_active
+            elif old_active in self.output_textures:
+                self._active_output = old_active
+            elif self.output_textures:
+                self._active_output = self.output_textures[0]
+            else:
+                self._active_output = None
+
+            if self._active_output is not None:
+                valid_sel = [l for l in self.selected_layers if l in self.all_layers()]
+                if valid_sel:
+                    self.selected_layers = valid_sel
+                    self.primary_layer = valid_sel[0]
+                else:
+                    self.selected_layers = [self.root_layers[0]] if self.root_layers else []
+                    self.primary_layer = self.selected_layers[0] if self.selected_layers else None
+            else:
+                self.selected_layers = []
+                self.primary_layer = None
+        finally:
+            self._is_updating = False
+
+        if self._active_output is not old_active:
+            self.active_output_changed.emit(self._active_output)
+        if self._active_output is not None:
+            if self.width != old_w or self.height != old_h or self._active_output is not old_active:
+                self.document_resized.emit(self.width, self.height)
+            if self.bg_color != old_bg or self._active_output is not old_active:
+                self.document_bg_changed.emit(self.bg_color)
+            if self.export_path != old_exp or self._active_output is not old_active:
+                self.export_path_changed.emit(self.export_path)
+        self.variables_changed.emit()
+        self.topology_changed.emit()
+        self.selection_changed.emit(self.selected_layers)
+        return topology_altered, property_altered
+
     def apply_yaml(self, yaml_text: str) -> tuple[bool, list[dict]]:
-        """Parse, validate, and reconcile YAML text directly into LayerTree internal structure in-place.
-        Returns: (success: bool, errors: list[dict])
-        Each error dict contains:
-            - 'type': 'syntax' | 'validation'
-            - 'line': int | None (1-indexed)
-            - 'column': int | None (1-indexed)
-            - 'problem': str
-            - 'context': str | None
-            - 'snippet': str | None
-            - 'message': str
-        """
+        """Parse, validate, and reconcile YAML text directly into LayerTree internal structure in-place."""
         lines = yaml_text.splitlines()
 
         # 1. Parse YAML syntax
@@ -421,7 +1167,7 @@ class LayerTree(QObject):
                 "type": "validation",
                 "line": 1,
                 "column": 1,
-                "problem": "YAML root must be a mapping (dictionary), e.g. 'document:' and 'layers:'.",
+                "problem": "YAML root must be a mapping of variable groups (e.g. 'Textures:').",
                 "context": "Top-level structure",
                 "snippet": first_line,
                 "message": "Expected a YAML dictionary at the root.",
@@ -432,14 +1178,30 @@ class LayerTree(QObject):
         if validation_errors:
             return False, validation_errors
 
-        # 3. Normalize data format (support both standard 'layers: [...]' and shorthand 'layers: {name: props}')
+        if not self._is_legacy_format(data):
+            try:
+                topo_changed, prop_changed = self._from_hierarchical_dict(data)
+                if not topo_changed and prop_changed:
+                    self.node_modified.emit(None)
+                return True, []
+            except Exception as e:
+                return False, [{
+                    "type": "validation",
+                    "line": None,
+                    "column": None,
+                    "problem": f"Reconciliation error: {e}",
+                    "context": "Applying hierarchical group changes",
+                    "snippet": None,
+                    "message": str(e),
+                }]
+
+        # 3. Legacy format fallback ('document:' / 'layers:')
         layers_data = []
         if "layers" in data:
             raw_layers = data["layers"]
             if isinstance(raw_layers, list):
                 layers_data = raw_layers
             elif isinstance(raw_layers, dict):
-                # Shorthand mapping: layers: { exposure: {...}, image_layer: {...} }
                 for k, v in raw_layers.items():
                     if isinstance(v, dict):
                         d = dict(v)
@@ -453,9 +1215,17 @@ class LayerTree(QObject):
         topology_altered = False
         property_altered = False
         try:
+            self.ensure_active_output(is_canvas_established=True)
+
             # 4. Reconcile document properties
             doc_info = data.get("document", {})
             if isinstance(doc_info, dict):
+                if "name" in doc_info and doc_info["name"]:
+                    new_name = str(doc_info["name"]).strip()
+                    if new_name and new_name != self._active_output.name:
+                        self._active_output.name = new_name
+                        topology_altered = True
+
                 new_w = doc_info.get("width", self.width)
                 new_h = doc_info.get("height", self.height)
                 new_bg = doc_info.get("background", None)
@@ -473,7 +1243,7 @@ class LayerTree(QObject):
             # 5. In-place layer reconciliation
             reconciled_layers, topo_changed, prop_changed = self._reconcile_layer_list(layers_data, self.root_layers)
             self.root_layers = reconciled_layers
-            topology_altered = topo_changed
+            topology_altered = topology_altered or topo_changed
             property_altered = prop_changed
 
             # 6. Reconcile fake users from textures section
@@ -483,12 +1253,20 @@ class LayerTree(QObject):
                     if isinstance(item, dict) and item.get("fake_user", False):
                         p = item.get("path")
                         if p:
-                            new_fake.add(os.path.abspath(p))
+                            norm = os.path.abspath(p)
+                            new_fake.add(norm)
+                            grp = item.get("group", "Textures")
+                            self.ensure_variable_group(grp)
+                            self.texture_variable_groups[norm] = grp
                     elif isinstance(item, str):
-                        new_fake.add(os.path.abspath(item))
+                        norm = os.path.abspath(item)
+                        new_fake.add(norm)
+                        self.texture_variable_groups.setdefault(norm, "Textures")
                 if new_fake != self.fake_user_textures:
                     self.fake_user_textures = new_fake
                     topology_altered = True
+
+            self._auto_register_layer_textures(self.root_layers)
         except Exception as e:
             return False, [{
                 "type": "validation",
@@ -502,6 +1280,7 @@ class LayerTree(QObject):
         finally:
             self._is_updating = False
 
+        self.variables_changed.emit()
         if topology_altered:
             self.topology_changed.emit()
         elif property_altered:
@@ -527,7 +1306,150 @@ class LayerTree(QObject):
                     return idx + 1, pos + 1
             return 1, 1
 
-        # Check document section
+        from slip.layers import discover_layer_types
+        valid_layer_types = {
+            "solid", "base", "base_layer", "solid_layer",
+            "image", "import", "import_layer", "image_layer",
+            "transform", "transform_layer",
+            "group", "group_layer", "folder",
+            "exposure", "exposure_layer",
+            "colorize", "colorize_layer", "color_adjust",
+            "saturation", "saturation_layer", "hsl",
+            "remove_background", "remove_bg", "removebackgroundlayer",
+        }
+        for cls in discover_layer_types():
+            lt = getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_")
+            if lt:
+                valid_layer_types.add(lt)
+            valid_layer_types.add(cls.__name__.lower())
+
+        def validate_layers_list(layers_list: list):
+            for i, layer_item in enumerate(layers_list):
+                if not isinstance(layer_item, dict):
+                    errors.append({
+                        "type": "validation",
+                        "line": None,
+                        "column": None,
+                        "problem": f"Layer #{i + 1} must be a mapping of layer properties.",
+                        "context": "Layer specifications",
+                        "snippet": None,
+                        "message": f"Layer #{i + 1} is not a dictionary.",
+                    })
+                    continue
+
+                if "type" in layer_item:
+                    raw_type = str(layer_item["type"])
+                    norm_type = raw_type.lower().replace(" ", "_")
+                    if norm_type not in valid_layer_types:
+                        l, c = find_loc(raw_type)
+                        errors.append({
+                            "type": "validation",
+                            "line": l,
+                            "column": c,
+                            "problem": f"Unknown layer type '{raw_type}'.",
+                            "context": "Available: import, exposure, colorize, saturation, remove_background, color_grading, tint, brightness_contrast, invert, vignette, guides, group",
+                            "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                            "message": f"Unrecognized layer type: {raw_type}",
+                        })
+
+                if str(layer_item.get("type", "")).lower() in ("group", "group_layer", "folder"):
+                    if "layers" in layer_item:
+                        if not isinstance(layer_item["layers"], list):
+                            l, c = find_loc(layer_item.get("name", "group"))
+                            errors.append({
+                                "type": "validation",
+                                "line": l,
+                                "column": c,
+                                "problem": f"Group '{layer_item.get('name', 'group')}' 'layers' must be a list of child layers.",
+                                "context": "Nested group layers",
+                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                                "message": "Group layers property is not a list.",
+                            })
+                        else:
+                            validate_layers_list(layer_item["layers"])
+
+        if not self._is_legacy_format(data):
+            valid_var_types = {"output_texture", "output", "texture", "input_texture", "image"}
+            for gname, gval in data.items():
+                if not isinstance(gval, (list, dict)):
+                    l, c = find_loc(str(gname))
+                    errors.append({
+                        "type": "validation",
+                        "line": l,
+                        "column": c,
+                        "problem": f"Variable group '{gname}' must be a list of variables.",
+                        "context": "Variable group structure",
+                        "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                        "message": f"Invalid group '{gname}'.",
+                    })
+                    continue
+
+                items = gval if isinstance(gval, list) else gval.get("variables", gval.get("items", []))
+                if not isinstance(items, list):
+                    continue
+                for v_idx, item in enumerate(items):
+                    if not isinstance(item, dict):
+                        errors.append({
+                            "type": "validation",
+                            "line": None,
+                            "column": None,
+                            "problem": f"Variable #{v_idx + 1} in group '{gname}' must be a mapping.",
+                            "context": f"Group '{gname}'",
+                            "snippet": None,
+                            "message": "Variable item is not a dictionary.",
+                        })
+                        continue
+
+                    if "type" in item:
+                        raw_vtype = str(item["type"])
+                        norm_vtype = raw_vtype.lower().replace(" ", "_")
+                        if norm_vtype not in valid_var_types:
+                            l, c = find_loc(raw_vtype)
+                            errors.append({
+                                "type": "validation",
+                                "line": l,
+                                "column": c,
+                                "problem": f"Unknown variable type '{raw_vtype}'.",
+                                "context": "Available variable types: output_texture, texture",
+                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                                "message": f"Unrecognized variable type: {raw_vtype}",
+                            })
+
+                    for dim_key in ("width", "height"):
+                        if dim_key in item:
+                            try:
+                                val = int(item[dim_key])
+                                if val <= 0:
+                                    raise ValueError()
+                            except (ValueError, TypeError):
+                                l, c = find_loc(str(item[dim_key]))
+                                errors.append({
+                                    "type": "validation",
+                                    "line": l,
+                                    "column": c,
+                                    "problem": f"Output Texture '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
+                                    "context": "Output Texture dimensions",
+                                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                                    "message": f"Invalid {dim_key}.",
+                                })
+
+                    if "layers" in item:
+                        if not isinstance(item["layers"], (list, dict)):
+                            l, c = find_loc("layers")
+                            errors.append({
+                                "type": "validation",
+                                "line": l,
+                                "column": c,
+                                "problem": "'layers' in output_texture must be a list of layer configurations.",
+                                "context": "Output Texture layers",
+                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                                "message": "Invalid 'layers' format.",
+                            })
+                        elif isinstance(item["layers"], list):
+                            validate_layers_list(item["layers"])
+            return errors
+
+        # Check legacy document section
         if "document" in data:
             doc = data["document"]
             if not isinstance(doc, dict):
@@ -575,7 +1497,7 @@ class LayerTree(QObject):
                             "message": "Invalid document height.",
                         })
 
-        # Check textures section
+        # Check legacy textures section
         if "textures" in data:
             texs = data["textures"]
             if not isinstance(texs, list):
@@ -590,7 +1512,7 @@ class LayerTree(QObject):
                     "message": "Invalid 'textures' format.",
                 })
 
-        # Check layers section
+        # Check legacy layers section
         if "layers" in data:
             layers = data["layers"]
             if not isinstance(layers, (list, dict)):
@@ -605,58 +1527,7 @@ class LayerTree(QObject):
                     "message": "Invalid 'layers' format.",
                 })
             elif isinstance(layers, list):
-                valid_types = {
-                    "solid", "base", "base_layer", "solid_layer",
-                    "image", "import", "import_layer", "image_layer",
-                    "transform", "transform_layer",
-                    "group", "group_layer", "folder",
-                    "exposure", "exposure_layer",
-                    "colorize", "colorize_layer", "color_adjust",
-                    "saturation", "saturation_layer", "hsl",
-                    "remove_background", "remove_bg", "removebackgroundlayer",
-                }
-                for i, layer_item in enumerate(layers):
-                    if not isinstance(layer_item, dict):
-                        errors.append({
-                            "type": "validation",
-                            "line": None,
-                            "column": None,
-                            "problem": f"Layer #{i + 1} must be a mapping of layer properties.",
-                            "context": "Layer specifications",
-                            "snippet": None,
-                            "message": f"Layer #{i + 1} is not a dictionary.",
-                        })
-                        continue
-
-                    # Validate type if present
-                    if "type" in layer_item:
-                        raw_type = str(layer_item["type"])
-                        norm_type = raw_type.lower().replace(" ", "_")
-                        if norm_type not in valid_types:
-                            l, c = find_loc(raw_type)
-                            errors.append({
-                                "type": "validation",
-                                "line": l,
-                                "column": c,
-                                "problem": f"Unknown layer type '{raw_type}'.",
-                                "context": "Available: solid, image, exposure, colorize, saturation, remove_background, transform, group",
-                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                                "message": f"Unrecognized layer type: {raw_type}",
-                            })
-
-                    # If group layer, check children
-                    if str(layer_item.get("type", "")).lower() in ("group", "group_layer", "folder"):
-                        if "layers" in layer_item and not isinstance(layer_item["layers"], list):
-                            l, c = find_loc(layer_item.get("name", "group"))
-                            errors.append({
-                                "type": "validation",
-                                "line": l,
-                                "column": c,
-                                "problem": f"Group '{layer_item.get('name', 'group')}' 'layers' must be a list of child layers.",
-                                "context": "Nested group layers",
-                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                                "message": "Group layers property is not a list.",
-                            })
+                validate_layers_list(layers)
 
         return errors
 
@@ -677,19 +1548,16 @@ class LayerTree(QObject):
 
             matched_layer = existing_by_name.get(name)
             if matched_layer is not None:
-                # Check type compatibility
                 cand_type = getattr(matched_layer, "LAYER_TYPE", "").lower().replace(" ", "_")
                 if type_str and type_str not in (cand_type, matched_layer.__class__.__name__.lower()):
-                    matched_layer = None  # Type changed, need re-creation
+                    matched_layer = None
 
             if matched_layer is not None:
-                # Update properties in-place (preserves textures!)
                 if matched_layer.update_from_dict(d):
                     property_changed = True
 
-                # If it is a group, recursively reconcile children
-                if isinstance(matched_layer, GroupLayer) and "layers" in d:
-                    child_dicts = d.get("layers", [])
+                if isinstance(matched_layer, GroupLayer):
+                    child_dicts = d.get("layers", []) if isinstance(d.get("layers"), list) else []
                     reconciled_children, c_topo, c_prop = self._reconcile_layer_list(child_dicts, matched_layer.layers)
                     matched_layer.layers = reconciled_children
                     if c_topo:
@@ -701,7 +1569,6 @@ class LayerTree(QObject):
                 if i < len(existing_layers) and existing_layers[i] is not matched_layer:
                     topology_changed = True
             else:
-                # New layer created
                 from slip.layers import create_layer_from_dict
                 new_l = create_layer_from_dict(d)
                 if new_l:

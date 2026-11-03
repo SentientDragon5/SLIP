@@ -125,75 +125,118 @@ class BaseLayer(QObject):
                 setattr(new_l, prop, val)
         return new_l
 
+    @classmethod
+    def _get_default_instance(cls) -> "BaseLayer":
+        """Return a cached default instance of this layer class for Godot-style override comparison."""
+        cache = getattr(BaseLayer, "_DEFAULT_INSTANCES", None)
+        if cache is None:
+            cache = {}
+            BaseLayer._DEFAULT_INSTANCES = cache
+        if cls not in cache:
+            cache[cls] = cls()
+        return cache[cls]
+
+    @staticmethod
+    def _serialize_prop_value(val):
+        """Serialize a property value to its clean YAML-friendly representation."""
+        if isinstance(val, QColor):
+            if val.alpha() < 255:
+                return f"#{val.red():02X}{val.green():02X}{val.blue():02X}{val.alpha():02X}"
+            return val.name().upper()
+        elif hasattr(val, "copy_string"):
+            return val.copy_string()
+        elif isinstance(val, float):
+            return round(val, 4)
+        elif isinstance(val, (int, bool, str)):
+            return val
+        return val
+
     def to_dict(self) -> dict:
-        """Serialize layer attributes to a clean dictionary for YAML and undo snapshots."""
+        """Serialize layer attributes to a clean dictionary, storing only overridden parameters."""
+        default_inst = self._get_default_instance()
         d = {
             "name": self.name,
             "type": getattr(self, "LAYER_TYPE", "layer").lower().replace(" ", "_"),
-            "visible": bool(self.visible),
-            "opacity": round(float(self.opacity), 3),
-            "blend_mode": str(self.blend_mode),
         }
+        if bool(self.visible) != bool(default_inst.visible):
+            d["visible"] = bool(self.visible)
+        if abs(float(self.opacity) - float(default_inst.opacity)) > 1e-4:
+            d["opacity"] = round(float(self.opacity), 3)
+        if str(self.blend_mode) != str(default_inst.blend_mode):
+            d["blend_mode"] = str(self.blend_mode)
+
         for prop in self._get_all_properties():
             val = getattr(self, prop, None)
-            if isinstance(val, QColor):
-                if val.alpha() < 255:
-                    d[prop] = f"#{val.red():02X}{val.green():02X}{val.blue():02X}{val.alpha():02X}"
-                else:
-                    d[prop] = val.name().upper()
-            elif hasattr(val, "copy_string"):
-                d[prop] = val.copy_string()
-            elif isinstance(val, float):
-                d[prop] = round(val, 4)
-            elif isinstance(val, (int, bool, str)):
-                d[prop] = val
+            def_val = getattr(default_inst, prop, None)
+            ser_val = self._serialize_prop_value(val)
+            ser_def = self._serialize_prop_value(def_val)
+            if isinstance(ser_val, float) and isinstance(ser_def, (int, float)):
+                if abs(ser_val - float(ser_def)) <= 1e-4:
+                    continue
+            elif isinstance(ser_val, str) and isinstance(ser_def, str) and ser_val.startswith("#") and ser_def.startswith("#"):
+                if ser_val.upper() == ser_def.upper():
+                    continue
+            elif ser_val == ser_def:
+                continue
+            d[prop] = ser_val
         return d
 
     def update_from_dict(self, d: dict) -> bool:
-        """Update existing layer attributes in-place from dictionary. Returns True if modified."""
+        """Update existing layer attributes in-place from dictionary. Missing keys reset to class defaults."""
+        default_inst = self._get_default_instance()
         changed = False
         if "name" in d and d["name"] != self.name:
             self.name = str(d["name"])
             changed = True
-        if "visible" in d and bool(d["visible"]) != self.visible:
-            self.visible = bool(d["visible"])
+
+        new_vis = bool(d.get("visible", default_inst.visible))
+        if new_vis != self.visible:
+            self.visible = new_vis
             changed = True
-        if "opacity" in d and abs(float(d["opacity"]) - self.opacity) > 1e-4:
-            self.opacity = max(0.0, min(1.0, float(d["opacity"])))
+
+        new_op = max(0.0, min(1.0, float(d.get("opacity", default_inst.opacity))))
+        if abs(new_op - self.opacity) > 1e-4:
+            self.opacity = new_op
             changed = True
-        if "blend_mode" in d and d["blend_mode"] != self.blend_mode:
-            self.blend_mode = str(d["blend_mode"])
+
+        new_blend = str(d.get("blend_mode", default_inst.blend_mode))
+        if new_blend != self.blend_mode:
+            self.blend_mode = new_blend
             changed = True
 
         for prop in self._get_all_properties():
+            cur_val = getattr(self, prop, None)
             if prop in d:
-                cur_val = getattr(self, prop, None)
                 new_val = d[prop]
-                if isinstance(cur_val, QColor) or hasattr(cur_val, "to_qcolor"):
-                    from slip.ui.field_editors import Color
-                    parsed_col = Color.from_any(new_val)
-                    c = parsed_col.to_qcolor() if isinstance(cur_val, QColor) else parsed_col
-                    if c != cur_val:
-                        setattr(self, prop, c)
-                        changed = True
-                elif isinstance(cur_val, float):
-                    f = float(new_val)
-                    if abs(f - cur_val) > 1e-4:
-                        setattr(self, prop, f)
-                        changed = True
-                elif isinstance(cur_val, int) and not isinstance(cur_val, bool):
-                    i = int(new_val)
-                    if i != cur_val:
-                        setattr(self, prop, i)
-                        changed = True
-                elif isinstance(cur_val, bool):
-                    b = bool(new_val)
-                    if b != cur_val:
-                        setattr(self, prop, b)
-                        changed = True
-                elif cur_val != new_val:
-                    setattr(self, prop, new_val)
+            else:
+                def_val = getattr(default_inst, prop, None)
+                new_val = QColor(def_val) if isinstance(def_val, QColor) else (def_val.copy() if hasattr(def_val, "copy") and callable(def_val.copy) else def_val)
+
+            if isinstance(cur_val, QColor) or hasattr(cur_val, "to_qcolor"):
+                from slip.ui.field_editors import Color
+                parsed_col = Color.from_any(new_val)
+                c = parsed_col.to_qcolor() if isinstance(cur_val, QColor) else parsed_col
+                if c != cur_val:
+                    setattr(self, prop, c)
                     changed = True
+            elif isinstance(cur_val, float):
+                f = float(new_val)
+                if abs(f - cur_val) > 1e-4:
+                    setattr(self, prop, f)
+                    changed = True
+            elif isinstance(cur_val, int) and not isinstance(cur_val, bool):
+                i = int(new_val)
+                if i != cur_val:
+                    setattr(self, prop, i)
+                    changed = True
+            elif isinstance(cur_val, bool):
+                b = bool(new_val)
+                if b != cur_val:
+                    setattr(self, prop, b)
+                    changed = True
+            elif cur_val != new_val:
+                setattr(self, prop, new_val)
+                changed = True
 
         if changed:
             self.changed.emit()

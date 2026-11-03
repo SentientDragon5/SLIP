@@ -161,9 +161,12 @@ class TransformLayer(BaseLayer):
         d = super().to_dict()
         for k in ("x", "y", "scale_x", "scale_y"):
             d.pop(k, None)
-        d["position"] = [round(self.x, 2), round(self.y, 2)]
-        d["rotation"] = round(self.rotation, 2)
-        d["scale"] = [round(self.scale_x, 3), round(self.scale_y, 3)]
+        if abs(self.x) > 1e-4 or abs(self.y) > 1e-4:
+            d["position"] = [round(self.x, 2), round(self.y, 2)]
+        if abs(self.rotation) > 1e-4:
+            d["rotation"] = round(self.rotation, 2)
+        if abs(self.scale_x - 1.0) > 1e-4 or abs(self.scale_y - 1.0) > 1e-4:
+            d["scale"] = [round(self.scale_x, 3), round(self.scale_y, 3)]
         return d
 
     def update_from_dict(self, d: dict) -> bool:
@@ -172,18 +175,20 @@ class TransformLayer(BaseLayer):
             pos = d["position"]
             if isinstance(pos, (list, tuple)) and len(pos) >= 2:
                 nx, ny = float(pos[0]), float(pos[1])
-                if abs(nx - self.x) > 1e-4 or abs(ny - self.y) > 1e-4:
-                    self.x, self.y = nx, ny
-                    changed = True
+            else:
+                nx, ny = 0.0, 0.0
         elif "x" in d or "y" in d:
-            nx = float(d.get("x", self.x))
-            ny = float(d.get("y", self.y))
-            if abs(nx - self.x) > 1e-4 or abs(ny - self.y) > 1e-4:
-                self.x, self.y = nx, ny
-                changed = True
+            nx = float(d.get("x", 0.0))
+            ny = float(d.get("y", 0.0))
+        else:
+            nx, ny = 0.0, 0.0
+        if abs(nx - self.x) > 1e-4 or abs(ny - self.y) > 1e-4:
+            self.x, self.y = nx, ny
+            changed = True
 
-        if "rotation" in d and abs(float(d["rotation"]) - self.rotation) > 1e-4:
-            self.rotation = float(d["rotation"])
+        new_rot = float(d.get("rotation", 0.0))
+        if abs(new_rot - self.rotation) > 1e-4:
+            self.rotation = new_rot
             changed = True
 
         if "scale" in d:
@@ -193,10 +198,15 @@ class TransformLayer(BaseLayer):
             elif isinstance(sc, (list, tuple)) and len(sc) >= 2:
                 nsx, nsy = float(sc[0]), float(sc[1])
             else:
-                nsx, nsy = self.scale_x, self.scale_y
-            if abs(nsx - self.scale_x) > 1e-4 or abs(nsy - self.scale_y) > 1e-4:
-                self.scale_x, self.scale_y = nsx, nsy
-                changed = True
+                nsx, nsy = 1.0, 1.0
+        elif "scale_x" in d or "scale_y" in d:
+            nsx = float(d.get("scale_x", 1.0))
+            nsy = float(d.get("scale_y", 1.0))
+        else:
+            nsx, nsy = 1.0, 1.0
+        if abs(nsx - self.scale_x) > 1e-4 or abs(nsy - self.scale_y) > 1e-4:
+            self.scale_x, self.scale_y = nsx, nsy
+            changed = True
 
         if changed:
             self.changed.emit()

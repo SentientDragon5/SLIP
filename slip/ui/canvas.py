@@ -16,7 +16,7 @@ from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
 
 
 class CanvasEmptyOverlay(QWidget):
-    """VS Code-style welcome menu shown when no project, canvas, or layers are established."""
+    """VS Code-style welcome menu shown when there is no currently selected output texture."""
 
     def __init__(self, parent_canvas: "CanvasView"):
         super().__init__(parent_canvas.viewport())
@@ -58,6 +58,7 @@ class CanvasEmptyOverlay(QWidget):
 
         btn_open = QPushButton("Open a Project or Image  [Ctrl+O]")
         btn_open.setCursor(Qt.PointingHandCursor)
+        btn_new_open_ctx = btn_open
         btn_open.setStyleSheet(btn_style)
         btn_open.clicked.connect(self._on_open_project)
         box_layout.addWidget(btn_open)
@@ -143,9 +144,7 @@ class CanvasView(QGraphicsView):
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
-        # Decoupled Asynchronous Compositing Pipeline:
-        # User interactions (gizmos, sliders, viewport navigation) update instantly at 60+ FPS.
-        # Compositing runs entirely in background worker threads, coalesced at ~30 FPS during dragging.
+        # Decoupled Asynchronous Compositing Pipeline
         self._render_signals = RenderWorkerSignals()
         self._render_signals.finished.connect(self._on_async_render_finished)
         self._is_rendering_async = False
@@ -180,11 +179,24 @@ class CanvasView(QGraphicsView):
         layer_tree.document_resized.connect(self._on_doc_resized)
         layer_tree.document_bg_changed.connect(self._on_doc_bg_changed)
         layer_tree.selection_changed.connect(self._on_selection_changed)
+        layer_tree.active_output_changed.connect(self._on_active_output_changed)
         layer_tree.fake_user_changed.connect(lambda *_: self._update_empty_state())
         layer_tree.export_path_changed.connect(lambda *_: self._update_empty_state())
-        if layer_tree.width > 0 and layer_tree.height > 0:
+        if layer_tree.active_output is not None and layer_tree.width > 0 and layer_tree.height > 0:
             self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
         self.render_composite(immediate=True)
+
+    def _on_active_output_changed(self, active_output):
+        """Switch canvas view to the newly selected OutputTexture, or show Welcome Screen if None."""
+        if active_output is None:
+            self.gizmo.set_target_layer(None)
+            self.snap_indicator.clear()
+            self._update_empty_state()
+            return
+
+        self.bg_color = active_output.bg_color
+        self.set_canvas_size(active_output.width, active_output.height, recenter=True)
+        self._update_empty_state()
 
     def _on_selection_changed(self, selected: list):
         target = selected[0] if selected else None
@@ -194,7 +206,12 @@ class CanvasView(QGraphicsView):
 
     def _on_tree_changed(self):
         # Tree hierarchy changes (add, remove, reorder)
+        if self.layer_tree and self.layer_tree.active_output is not None:
+            if self.canvas_width != self.layer_tree.width or self.canvas_height != self.layer_tree.height:
+                self.set_canvas_size(self.layer_tree.width, self.layer_tree.height, recenter=not self._has_initial_centered)
         self.render_composite(immediate=True)
+        if self.isVisible():
+            self._update_empty_state()
         if self.gizmo.layer and self.layer_tree:
             if self.gizmo.layer not in self.layer_tree.all_layers():
                 self.gizmo.set_target_layer(None)
@@ -202,11 +219,9 @@ class CanvasView(QGraphicsView):
                 self.gizmo.update_geometry()
 
     def _on_node_changed(self, node=None):
-        # 1. Update the gizmo immediately so gizmo movement remains 100% fluid & instantaneous
         if self.gizmo.layer and (node is None or node == self.gizmo.layer):
             self.gizmo.update_geometry()
 
-        # 2. Schedule rendering of the composite image asynchronously (throttled at ~30 FPS)
         self.request_render(delay_ms=self._throttle_interval_ms)
 
     def _on_doc_resized(self, w: int, h: int):
@@ -244,7 +259,7 @@ class CanvasView(QGraphicsView):
     def set_canvas_bg(self, color: QColor | None):
         """Set the canvas background color (None for transparent checkerboard)."""
         self.bg_color = color
-        if self._bg_rect_item is not None:
+        if self._bg_rect_item is not None and self.canvas_width > 0 and self.canvas_height > 0:
             self._bg_rect_item.setBrush(SlipRenderer.get_bg_brush(self.canvas_width, self.canvas_height, color))
 
     def request_render(self, delay_ms: int | None = None):
@@ -267,6 +282,8 @@ class CanvasView(QGraphicsView):
     def _start_async_render(self):
         """Dispatch a background render task to QThreadPool."""
         if self.canvas_width <= 0 or self.canvas_height <= 0:
+            return
+        if self.layer_tree and self.layer_tree.active_output is None:
             return
 
         if self._is_rendering_async:
@@ -292,6 +309,9 @@ class CanvasView(QGraphicsView):
         """Handle completed background render from worker thread."""
         if req_id >= self._last_rendered_id and not comp.isNull():
             self._last_rendered_id = req_id
+            if self.layer_tree and self.layer_tree.active_output is not None:
+                self.layer_tree.active_output.preview_image = comp.copy()
+                self.layer_tree.output_preview_updated.emit(self.layer_tree.active_output)
             pixmap = QPixmap.fromImage(comp)
             if self._composite_item is None:
                 self._composite_item = self.scene().addPixmap(pixmap)
@@ -305,25 +325,23 @@ class CanvasView(QGraphicsView):
 
         self._is_rendering_async = False
 
-        # If more updates arrived while the worker was busy, immediately launch next frame
         if self._pending_render:
             self._pending_render = False
             self._start_async_render()
 
     def render_composite(self, immediate: bool = False):
-        """Re-composite all visible layers using the decoupled headless SlipRenderer.
-        
-        Args:
-            immediate: If True, performs an immediate synchronous render on the main thread
-                       (used for mouse release finalization, project load, and export).
-                       If False, dispatches asynchronously to background worker.
-        """
+        """Re-composite all visible layers using the decoupled headless SlipRenderer."""
         if self._throttle_timer.isActive():
             self._throttle_timer.stop()
+
+        if self.layer_tree and self.layer_tree.active_output is None:
+            self._update_empty_state()
+            return
 
         if immediate:
             self._pending_render = False
             if self.canvas_width <= 0 or self.canvas_height <= 0:
+                self._update_empty_state()
                 return
 
             if (not hasattr(self, "_cached_target_img") or self._cached_target_img is None or
@@ -334,6 +352,10 @@ class CanvasView(QGraphicsView):
 
             source_layers = self.layer_tree.root_layers if self.layer_tree else []
             comp = SlipRenderer.render(source_layers, self.canvas_width, self.canvas_height, target=self._cached_target_img)
+
+            if self.layer_tree and self.layer_tree.active_output is not None:
+                self.layer_tree.active_output.preview_image = comp.copy()
+                self.layer_tree.output_preview_updated.emit(self.layer_tree.active_output)
 
             self._render_request_id += 1
             self._last_rendered_id = self._render_request_id
@@ -352,11 +374,15 @@ class CanvasView(QGraphicsView):
             self.request_render()
 
     def _update_empty_state(self):
-        has_data = bool(self.layer_tree and getattr(self.layer_tree, "has_data", False))
+        has_output = bool(self.layer_tree and self.layer_tree.active_output is not None)
+        if self._bg_rect_item is not None:
+            self._bg_rect_item.setVisible(has_output)
+        if self._composite_item is not None:
+            self._composite_item.setVisible(has_output)
         if hasattr(self, "_empty_state"):
-            if has_data:
+            if has_output:
                 self._empty_state.hide()
-            else:
+            elif self.isVisible():
                 self._empty_state.show()
                 self._empty_state.setGeometry(self.viewport().rect())
 

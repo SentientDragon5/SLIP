@@ -9,7 +9,7 @@
 - [x] Snapping Engine:
   - [x] Implement bounding/center snapping for transform gizmos.
   - [x] Support snap targets: canvas bounds, layer bounds, and composition guides.
-- [ ] lets decouple the transform (and gizmos in general) from the actual rendered image. moving the gizmo should be instantaneous and fluid. the actual image (rendered as close to real time) can lag (because some operations will), but the gizmo (and the User interface as a whole should be decoupled.)
+- [x] lets decouple the transform (and gizmos in general) from the actual rendered image. moving the gizmo should be instantaneous and fluid. the actual image (rendered as close to real time) can lag (because some operations will), but the gizmo (and the User interface as a whole should be decoupled.)
 
 ## 2. Interactive Cropping & Composition Tools
 - [ ] Crop Tool & Procedural Crop Layer:

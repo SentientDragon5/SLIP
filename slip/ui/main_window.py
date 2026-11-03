@@ -7,16 +7,15 @@ from PySide6.QtWidgets import (
     QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
 from slip.layers import discover_layer_types, get_unique_layer_name
-from slip.core.layer_tree import LayerTree
+from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT, BUTTON_STYLE
 from slip.ui.canvas import CanvasView
 from slip.ui.layer_hierarchy import LayerHierarchy
 from slip.ui.inspector import Inspector
 from slip.ui.text_editor import LayerTextEditor
-from slip.ui.canvas_settings import CanvasSettings
 from slip.ui.status_bar import SlipStatusBar
-from slip.ui.texture_picker import TexturePicker
+from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
 
@@ -42,16 +41,14 @@ class DocumentSnapshotCommand(QUndoCommand):
 
 
 class SlipMainWindow(QMainWindow):
-    """Main application window connecting LayerTree backend with Canvas, Outliner, Inspector, and Text Editor."""
+    """Main application window connecting LayerTree backend with Canvas, Variables, Outliner, Inspector, and Text Editor."""
 
     def __init__(self):
         super().__init__()
         self.resize(1280, 800)
         self.setDockOptions(
-            QMainWindow.DockOption.AnimatedDocks |
             QMainWindow.DockOption.AllowNestedDocks |
-            QMainWindow.DockOption.AllowTabbedDocks |
-            QMainWindow.DockOption.GroupedDragging
+            QMainWindow.DockOption.AllowTabbedDocks
         )
         self.setDockNestingEnabled(True)
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
@@ -89,13 +86,13 @@ class SlipMainWindow(QMainWindow):
         self.text_editor.stateCommitted.connect(self.commit_undo)
         self.inspector.layerModified.connect(self._on_inspector_layer_modified)
         self.inspector.imageImportRequested.connect(self._on_image_import_requested)
-        self.texture_picker.textureSelected.connect(self._on_texture_selected)
+        self.variables_panel.textureSelected.connect(self._on_texture_selected)
+        self.variables_panel.outputTextureSelected.connect(self._on_output_texture_selected)
 
-        self.layer_tree.document_resized.connect(self.canvas_settings.set_canvas_size)
-        self.layer_tree.document_bg_changed.connect(self.canvas_settings.set_canvas_bg)
+        self.layer_tree.document_resized.connect(lambda *_: self.inspector.refresh())
+        self.layer_tree.document_bg_changed.connect(lambda *_: self.inspector.refresh())
+        self.layer_tree.output_preview_updated.connect(lambda *_: self.inspector.refresh())
         self.layer_tree.export_path_changed.connect(lambda p: self._update_export_button_text())
-        self.canvas_settings.sizeChanged.connect(self.layer_tree.set_canvas_size)
-        self.canvas_settings.bgChanged.connect(self.layer_tree.set_canvas_bg)
 
         # VS Code-Style Bottom Status Bar
         self.status_bar = SlipStatusBar(self)
@@ -169,28 +166,33 @@ class SlipMainWindow(QMainWindow):
         self._update_recent_menu()
 
     def new_project(self):
-        """Create a fresh empty document after prompting to save if dirty."""
+        """Create a fresh project starting with a default Output Texture as the active workspace."""
         if not self._maybe_save_changes():
             return
-        self.layer_tree.root_layers = []
-        self.layer_tree.width = 512
-        self.layer_tree.height = 512
-        self.layer_tree.bg_color = None
+        default_out = OutputTexture(
+            name="Output Texture",
+            width=512,
+            height=512,
+            bg_color=None,
+            export_path=None,
+            layers=[],
+            group="Textures",
+            is_canvas_established=True,
+        )
+        self.layer_tree.variable_groups = [{"name": "Textures", "expanded": True}]
+        self.layer_tree.texture_variable_groups = {}
         self.layer_tree.fake_user_textures = set()
-        self.layer_tree.is_canvas_established = True
-        self.layer_tree.selected_layers = []
-        self.layer_tree.set_export_path(None)
+        self.layer_tree.output_textures = [default_out]
+        self.layer_tree.set_active_output(default_out)
+        self.inspector.set_output_texture(default_out)
+
         self.current_project_path = None
         self.undo_stack.clear()
         self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
         self.undo_stack.setClean()
 
-        self.layer_tree.document_resized.emit(512, 512)
-        self.layer_tree.document_bg_changed.emit(None)
-        self.layer_tree.topology_changed.emit()
-        self.layer_tree.selection_changed.emit([])
         self._update_window_title()
-        self.canvas.render_composite()
+        self.canvas.render_composite(immediate=True)
         self.canvas.recenter()
         self.canvas._has_initial_centered = True
         self.status_bar.set_last_action("New Project Created", can_undo=False)
@@ -229,18 +231,25 @@ class SlipMainWindow(QMainWindow):
                 from slip.layers.import_layer import ImportLayer
                 layer = ImportLayer.from_file(path)
                 if layer:
-                    self.layer_tree._is_updating = True
-                    try:
-                        self.layer_tree.root_layers = [layer]
-                        self.layer_tree.fake_user_textures = set()
-                        self.layer_tree.is_canvas_established = True
-                        self.layer_tree.selected_layers = [layer]
-                        self.layer_tree.set_export_path(None)
-                        if layer.width > 0 and layer.height > 0:
-                            self.layer_tree.width = layer.width
-                            self.layer_tree.height = layer.height
-                    finally:
-                        self.layer_tree._is_updating = False
+                    norm_path = os.path.abspath(path)
+                    w = layer.width if layer.width > 0 else 512
+                    h = layer.height if layer.height > 0 else 512
+                    out_tex = OutputTexture(
+                        name="Output Texture",
+                        width=w,
+                        height=h,
+                        bg_color=None,
+                        export_path=None,
+                        layers=[layer],
+                        group="Textures",
+                        is_canvas_established=True,
+                    )
+                    layer.changed.connect(lambda l=layer: self.layer_tree._on_node_changed(l))
+                    self.layer_tree.variable_groups = [{"name": "Textures", "expanded": True}]
+                    self.layer_tree.texture_variable_groups = {norm_path: "Textures"}
+                    self.layer_tree.fake_user_textures = {norm_path}
+                    self.layer_tree.output_textures = [out_tex]
+                    self.layer_tree.set_active_output(out_tex)
 
                     self.current_project_path = None
                     self.undo_stack.clear()
@@ -249,12 +258,7 @@ class SlipMainWindow(QMainWindow):
                     self._add_recent_file(path)
                     self._update_window_title()
 
-                    self.layer_tree.document_resized.emit(self.layer_tree.width, self.layer_tree.height)
-                    self.layer_tree.document_bg_changed.emit(None)
-                    self.layer_tree.topology_changed.emit()
-                    self.layer_tree.selection_changed.emit([layer])
-
-                    self.canvas.render_composite()
+                    self.canvas.render_composite(immediate=True)
                     self.canvas.recenter()
                     self.canvas._has_initial_centered = True
                     self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
@@ -272,7 +276,7 @@ class SlipMainWindow(QMainWindow):
                 self.undo_stack.setClean()
                 self._add_recent_file(path)
                 self._update_window_title()
-                self.canvas.render_composite()
+                self.canvas.render_composite(immediate=True)
                 self.canvas.recenter()
                 self.canvas._has_initial_centered = True
                 self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
@@ -408,7 +412,7 @@ class SlipMainWindow(QMainWindow):
         fmt = "JPEG" if ext in ("jpg", "jpeg") else ("WEBP" if ext == "webp" else "PNG")
         act_name = f"Exporting {os.path.basename(path)}..."
         self.status_bar.start_activity(act_name, total_steps=100)
-        self.status_bar.update_activity(35, 100, f"Rendering composite...")
+        self.status_bar.update_activity(35, 100, "Rendering composite...")
         try:
             ok = ProjectIO.export_image(self.layer_tree, path, image_format=fmt, include_background=True)
             if ok:
@@ -478,10 +482,17 @@ class SlipMainWindow(QMainWindow):
         self.inspector.set_layers(selected, primary=primary)
 
     def _on_texture_selected(self, file_path: str):
-        textures = self.texture_picker.get_project_textures()
+        textures = self.variables_panel.get_project_textures()
         info = next((t for t in textures if t.get("path") == file_path), None)
         if info:
             self.inspector.set_image(info)
+            dock_insp = self.findChild(QDockWidget, "Dock_Inspector")
+            if dock_insp:
+                dock_insp.raise_()
+
+    def _on_output_texture_selected(self, output_tex: OutputTexture):
+        if output_tex:
+            self.inspector.set_output_texture(output_tex)
             dock_insp = self.findChild(QDockWidget, "Dock_Inspector")
             if dock_insp:
                 dock_insp.raise_()
@@ -496,7 +507,6 @@ class SlipMainWindow(QMainWindow):
                 self.inspector.set_layers([added], primary=added)
 
     def _on_inspector_layer_modified(self, layer):
-        # Skip heavy full-tree visual refreshes during real-time gizmo dragging
         if hasattr(self, "canvas") and hasattr(self.canvas, "gizmo") and getattr(self.canvas.gizmo, "_active_mode", 0) != 0:
             return
         self.layer_hierarchy.refresh()
@@ -635,7 +645,7 @@ class SlipMainWindow(QMainWindow):
             )
             added = self.layer_tree.add_layer(layer)
             self.commit_undo(f"Add {added.name}")
-            self.canvas.render_composite()
+            self.canvas.render_composite(immediate=True)
             if should_reset_cam:
                 self.canvas.recenter()
                 self.canvas._has_initial_centered = True
@@ -643,16 +653,17 @@ class SlipMainWindow(QMainWindow):
         return None
 
     def _init_docks(self):
-        # 0. Texture Picker (Left Tab Dock)
-        self.texture_picker = TexturePicker(self.layer_tree, self)
-        dock_textures = self._add_dock("Texture Picker", "Dock_TexturePicker", self.texture_picker, Qt.LeftDockWidgetArea, min_w=240)
+        # 0. Variables (Left Tab Dock)
+        self.variables_panel = VariablesPanel(self.layer_tree, self)
+        self.texture_picker = self.variables_panel
+        dock_variables = self._add_dock("Variables", "Dock_Variables", self.variables_panel, Qt.LeftDockWidgetArea, min_w=240)
 
         # 1. Layer Hierarchy (Outliner)
         self.layer_hierarchy = LayerHierarchy(self, layer_tree=self.layer_tree)
         self.layer_viewer = self.layer_hierarchy
         dock_hierarchy = self._add_dock("Layer Hierarchy", "Dock_LayerHierarchy", self.layer_hierarchy, Qt.RightDockWidgetArea, min_w=240)
 
-        # 2. Inspector (Layers & Images)
+        # 2. Inspector (Layers, Output Textures & Images)
         self.inspector = Inspector(self)
         self.layer_inspector = self.inspector
         dock_inspector = self._add_dock("Inspector", "Dock_Inspector", self.inspector, Qt.RightDockWidgetArea, min_w=260)
@@ -661,16 +672,11 @@ class SlipMainWindow(QMainWindow):
         self.text_editor = LayerTextEditor(self.layer_tree, self)
         dock_text_editor = self._add_dock("Text Editor", "Dock_TextEditor", self.text_editor, Qt.RightDockWidgetArea, min_w=260)
 
-        # 4. Canvas Settings
-        self.canvas_settings = CanvasSettings(self)
-        dock_canvas = self._add_dock("Canvas Settings", "Dock_CanvasSettings", self.canvas_settings, Qt.RightDockWidgetArea, min_w=260)
-
-        # Tabify Inspector, Text Editor, and Canvas Settings together
+        # Tabify Inspector and Text Editor together
         self.tabifyDockWidget(dock_inspector, dock_text_editor)
-        self.tabifyDockWidget(dock_text_editor, dock_canvas)
         dock_inspector.raise_()
 
-        self.resizeDocks([dock_textures, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
+        self.resizeDocks([dock_variables, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
 
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))

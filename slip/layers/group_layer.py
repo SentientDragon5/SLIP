@@ -87,17 +87,17 @@ class GroupLayer(BaseLayer):
     def to_dict(self) -> dict:
         d = super().to_dict()
         d["type"] = "group"
-        d["expanded"] = bool(self.is_expanded)
-        d["layers"] = [child.to_dict() for child in self.layers]
+        if not self.is_expanded:
+            d["expanded"] = False
+        if self.layers:
+            d["layers"] = [child.to_dict() for child in self.layers]
         return d
 
     def update_from_dict(self, d: dict) -> bool:
         changed = super().update_from_dict(d)
-        if "expanded" in d and bool(d["expanded"]) != self.is_expanded:
-            self.is_expanded = bool(d["expanded"])
-            changed = True
-        elif "is_expanded" in d and bool(d["is_expanded"]) != self.is_expanded:
-            self.is_expanded = bool(d["is_expanded"])
+        new_exp = bool(d.get("expanded", d.get("is_expanded", True)))
+        if new_exp != self.is_expanded:
+            self.is_expanded = new_exp
             changed = True
         if changed:
             self.changed.emit()

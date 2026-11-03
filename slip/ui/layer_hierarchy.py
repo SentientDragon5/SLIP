@@ -74,6 +74,8 @@ class LayerItemWidget(QWidget):
 
     def update_state(self):
         self.name_lbl.setText(self.layer.name)
+        if self.tree_item is not None:
+            self.tree_item.setData(0, Qt.UserRole, self.layer.name)
         col = COLOR_HIGHLIGHT if self.layer.visible else COLOR_TEXT_MUTED
         self.type_icon.setPixmap(get_layer_pixmap(self.layer, col, 14))
         self.eye_btn.setIcon(get_icon("eye_open" if self.layer.visible else "eye_closed", col, 14))
@@ -272,6 +274,7 @@ class LayerHierarchy(QWidget):
     def _create_tree_item(self, layer: BaseLayer, parent_item: QTreeWidgetItem | None = None) -> QTreeWidgetItem:
         item = QTreeWidgetItem()
         item.layer = layer
+        item.setData(0, Qt.UserRole, layer.name)
         is_group = isinstance(layer, GroupLayer)
         if is_group:
             item.setFlags(item.flags() | Qt.ItemIsDropEnabled | Qt.ItemIsDragEnabled)
@@ -279,7 +282,6 @@ class LayerHierarchy(QWidget):
         else:
             item.setFlags((item.flags() & ~Qt.ItemIsDropEnabled) | Qt.ItemIsDragEnabled)
 
-        # In Qt, item must be added to tree/parent BEFORE setItemWidget
         if parent_item is None:
             self.tree.addTopLevelItem(item)
         else:
@@ -510,15 +512,32 @@ class LayerHierarchy(QWidget):
         """Synchronize backend tree model order from visual tree items after drag & drop."""
         if not self.layer_tree:
             return
-        new_roots = []
-        for i in range(self.tree.topLevelItemCount()):
-            item = self.tree.topLevelItem(i)
-            layer = getattr(item, "layer", None)
-            if layer:
-                new_roots.append(layer)
-                if isinstance(layer, GroupLayer):
-                    layer.layers = [it.layer for it in [item.child(j) for j in range(item.childCount())] if hasattr(it, "layer")]
-        self.layer_tree.root_layers = new_roots
+        layers_by_name = {l.name: l for l in self.layer_tree.all_layers()}
+
+        def collect_children(parent_item) -> list[BaseLayer]:
+            result = []
+            count = parent_item.childCount() if parent_item is not None else self.tree.topLevelItemCount()
+            for i in range(count):
+                it = parent_item.child(i) if parent_item is not None else self.tree.topLevelItem(i)
+                layer = getattr(it, "layer", None)
+                if layer is None:
+                    lname = it.data(0, Qt.UserRole)
+                    layer = layers_by_name.get(lname)
+                if layer is not None and layer not in result:
+                    result.append(layer)
+                    if isinstance(layer, GroupLayer):
+                        layer.layers = collect_children(it)
+                    elif it.childCount() > 0:
+                        for child_layer in collect_children(it):
+                            if child_layer not in result:
+                                result.append(child_layer)
+            return result
+
+        self.layer_tree.root_layers = collect_children(None)
+        if self.layer_tree.active_output is not None:
+            self.layer_tree.active_output.preview_image = None
+        self.layer_tree.topology_changed.emit()
+        self.layer_tree.variables_changed.emit()
 
     def _get_all_tree_items(self) -> list[QTreeWidgetItem]:
         items = []

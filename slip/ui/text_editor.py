@@ -685,6 +685,8 @@ class LayerTextEditor(QWidget):
 
         # Connect backend events
         self.layer_tree.topology_changed.connect(self._sync_from_backend)
+        self.layer_tree.variables_changed.connect(self._sync_from_backend)
+        self.layer_tree.active_output_changed.connect(lambda *_: self._sync_from_backend())
         self.layer_tree.node_modified.connect(lambda *_: self._backend_sync_timer.start(250))
         self.layer_tree.document_resized.connect(lambda w, h: self._sync_from_backend())
         self.layer_tree.document_bg_changed.connect(lambda c: self._sync_from_backend())
