@@ -60,7 +60,7 @@ QPushButton {{
     border: 1px solid {COLOR_BORDER};
     border-radius: 3px;
     padding: 3px 10px;
-    font-size: 11px;
+    font-size: 8.5pt;
     font-weight: 500;
     color: {COLOR_TEXT_PRIMARY};
 }}
@@ -85,7 +85,7 @@ QPushButton {{
     border: 1px solid {COLOR_BORDER};
     border-radius: 3px;
     padding: 3px 12px;
-    font-size: 11px;
+    font-size: 8.5pt;
     font-weight: 600;
     color: {COLOR_TEXT_PRIMARY};
 }}

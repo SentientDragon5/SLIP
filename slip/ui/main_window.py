@@ -153,8 +153,7 @@ class SlipMainWindow(QMainWindow):
         existing = [p for p in recent if os.path.exists(p)]
         if existing:
             for p in existing:
-                bname = os.path.basename(p)
-                self.recent_menu.addAction(f"{bname}  ({p})", lambda path=p: self.open_project(path))
+                self.recent_menu.addAction(p, lambda path=p: self.open_project(path))
             self.recent_menu.addSeparator()
             self.recent_menu.addAction("Clear Recent Files", self._clear_recent_files)
         else:

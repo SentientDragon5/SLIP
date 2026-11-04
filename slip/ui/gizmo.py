@@ -442,6 +442,9 @@ class TransformGizmoItem(QGraphicsItem):
                 # Snap moving edge to targets if unrotated
                 if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
                     cx, cy = self.layer.x, self.layer.y
+                    snapped_w, snapped_h = new_w, new_h
+                    had_snap_x, had_snap_y = False, False
+
                     if sign_x != 0.0:
                         moving_x = cx + sign_x * (new_w / 2.0)
                         snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
@@ -449,8 +452,10 @@ class TransformGizmoItem(QGraphicsItem):
                             active_layer=self.layer, view_scale=view_scale
                         )
                         if gx:
-                            new_w = max(2.0, abs(snapped_x - cx) * 2.0)
+                            snapped_w = max(2.0, abs(snapped_x - cx) * 2.0)
                             scale_guides.append(gx)
+                            had_snap_x = True
+
                     if sign_y != 0.0:
                         moving_y = cy + sign_y * (new_h / 2.0)
                         snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
@@ -458,8 +463,25 @@ class TransformGizmoItem(QGraphicsItem):
                             active_layer=self.layer, view_scale=view_scale
                         )
                         if gy:
-                            new_h = max(2.0, abs(snapped_y - cy) * 2.0)
+                            snapped_h = max(2.0, abs(snapped_y - cy) * 2.0)
                             scale_guides.append(gy)
+                            had_snap_y = True
+
+                    if preserve_aspect and w0 > 0 and h0 > 0:
+                        if had_snap_x and not had_snap_y:
+                            new_w = snapped_w
+                            new_h = max(2.0, new_w * (h0 / w0))
+                        elif had_snap_y and not had_snap_x:
+                            new_h = snapped_h
+                            new_w = max(2.0, new_h * (w0 / h0))
+                        elif had_snap_x and had_snap_y:
+                            new_w = snapped_w
+                            new_h = max(2.0, new_w * (h0 / w0))
+                    else:
+                        if had_snap_x:
+                            new_w = snapped_w
+                        if had_snap_y:
+                            new_h = snapped_h
 
                 new_sx = new_w / base_w
                 new_sy = new_h / base_h
@@ -490,6 +512,9 @@ class TransformGizmoItem(QGraphicsItem):
                 if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
                     anchor_scene_x = self._initial_pos[0] + (p_anchor0[0] * cos_r - p_anchor0[1] * sin_r)
                     anchor_scene_y = self._initial_pos[1] + (p_anchor0[0] * sin_r + p_anchor0[1] * cos_r)
+                    snapped_w, snapped_h = new_w, new_h
+                    had_snap_x, had_snap_y = False, False
+
                     if sign_x != 0.0:
                         moving_x = anchor_scene_x + sign_x * new_w
                         snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
@@ -497,9 +522,10 @@ class TransformGizmoItem(QGraphicsItem):
                             active_layer=self.layer, view_scale=view_scale
                         )
                         if gx:
-                            new_w = max(2.0, abs(snapped_x - anchor_scene_x))
-                            new_scene_x = anchor_scene_x + sign_x * (new_w / 2.0)
+                            snapped_w = max(2.0, abs(snapped_x - anchor_scene_x))
                             scale_guides.append(gx)
+                            had_snap_x = True
+
                     if sign_y != 0.0:
                         moving_y = anchor_scene_y + sign_y * new_h
                         snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
@@ -507,9 +533,29 @@ class TransformGizmoItem(QGraphicsItem):
                             active_layer=self.layer, view_scale=view_scale
                         )
                         if gy:
-                            new_h = max(2.0, abs(snapped_y - anchor_scene_y))
-                            new_scene_y = anchor_scene_y + sign_y * (new_h / 2.0)
+                            snapped_h = max(2.0, abs(snapped_y - anchor_scene_y))
                             scale_guides.append(gy)
+                            had_snap_y = True
+
+                    if preserve_aspect and w0 > 0 and h0 > 0:
+                        if had_snap_x and not had_snap_y:
+                            new_w = snapped_w
+                            new_h = max(2.0, new_w * (h0 / w0))
+                        elif had_snap_y and not had_snap_x:
+                            new_h = snapped_h
+                            new_w = max(2.0, new_h * (w0 / h0))
+                        elif had_snap_x and had_snap_y:
+                            new_w = snapped_w
+                            new_h = max(2.0, new_w * (h0 / w0))
+                    else:
+                        if had_snap_x:
+                            new_w = snapped_w
+                        if had_snap_y:
+                            new_h = snapped_h
+
+                    if had_snap_x or had_snap_y:
+                        new_scene_x = anchor_scene_x + sign_x * (new_w / 2.0)
+                        new_scene_y = anchor_scene_y + sign_y * (new_h / 2.0)
 
                 new_sx = new_w / base_w
                 new_sy = new_h / base_h
@@ -521,6 +567,8 @@ class TransformGizmoItem(QGraphicsItem):
                 self.canvas_view.snap_indicator.set_guides(scale_guides)
 
         self.update_geometry()
+        if hasattr(self.canvas_view, "crop_overlay"):
+            self.canvas_view.crop_overlay.update_overlay()
         event.accept()
 
     def mouseReleaseEvent(self, event):

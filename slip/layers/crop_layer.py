@@ -1,0 +1,188 @@
+"""
+SLIP Crop Layer: Procedural Output Cropping Transform Layer.
+Defines the final spatial framing / crop window applied to the composite image.
+"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QLabel, QComboBox, QPushButton
+)
+from slip.layers.transform_layer import TransformLayer
+from slip.ui.inspector_widgets import (
+    inspector_header, inspector_row, make_reset_btn
+)
+from slip.ui.theme import COLOR_HIGHLIGHT
+
+
+ASPECT_RATIO_PRESETS = [
+    ("Freeform", None),
+    ("1:1 (Square)", 1.0),
+    ("16:9 (Widescreen)", 16.0 / 9.0),
+    ("4:3 (Standard)", 4.0 / 3.0),
+    ("3:2 (Classic 35mm)", 3.0 / 2.0),
+    ("9:16 (Vertical)", 9.0 / 16.0),
+]
+
+
+class CropLayer(TransformLayer):
+    """Output transform layer defining the final crop window of the composite image."""
+
+    LAYER_TYPE = "Crop"
+    ICON_NAME = "layer_crop"
+    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>'
+    CLI_FLAG = "--crop"
+    MENU_PARENT = ("&Layer",)
+    MENU_LABEL = "&Crop Layer"
+    MENU_SHORTCUT = None
+
+    LAYER_PROPERTIES = (
+        "x", "y", "scale_x", "scale_y", "rotation",
+        "aspect_preset", "dim_opacity"
+    )
+
+    def __init__(self, name: str = "Crop", width: int = 0, height: int = 0):
+        super().__init__(name=name)
+        self.width = max(0, int(width))
+        self.height = max(0, int(height))
+        self.aspect_preset: str = "Freeform"
+        self.dim_opacity: float = 0.4  # Viewport out-of-bounds darkening level
+
+    @classmethod
+    def create_layer(cls, parent_widget=None):
+        # Dynamically adopt active document bounds if available
+        w, h = 0, 0
+        if parent_widget is not None:
+            lt = getattr(parent_widget, "layer_tree", None)
+            if lt is not None and lt.width > 0 and lt.height > 0:
+                w, h = lt.width, lt.height
+            elif hasattr(parent_widget, "canvas") and getattr(parent_widget.canvas, "canvas_width", 0) > 0:
+                w = parent_widget.canvas.canvas_width
+                h = parent_widget.canvas.canvas_height
+        if w <= 0 or h <= 0:
+            w, h = 1920, 1080
+        return cls(name="Crop", width=w, height=h)
+
+    def set_aspect_preset(self, preset_name: str):
+        self.aspect_preset = preset_name
+        ratio = None
+        for name, r in ASPECT_RATIO_PRESETS:
+            if name == preset_name:
+                ratio = r
+                break
+        if ratio is not None and self.height > 0:
+            # Adjust width to match ratio with current height
+            new_w = max(1, int(round(self.height * ratio)))
+            self.width = new_w
+        self.changed.emit()
+
+    def get_crop_rect(self, source_w: int, source_h: int) -> tuple[float, float, float, float]:
+        """Return (left, top, crop_w, crop_h) in document coordinate space."""
+        cw = max(1.0, float(self.width) * float(self.scale_x))
+        ch = max(1.0, float(self.height) * float(self.scale_y))
+        cx = source_w / 2.0 + self.x
+        cy = source_h / 2.0 + self.y
+        left = cx - cw / 2.0
+        top = cy - ch / 2.0
+        return (left, top, cw, ch)
+
+    def apply_crop(self, source: QImage) -> QImage:
+        """Apply crop transform to source image, returning the cropped/framed QImage."""
+        if not self.visible or self.opacity <= 0.0:
+            return source
+
+        src_w, src_h = source.width(), source.height()
+        if src_w <= 0 or src_h <= 0:
+            return source
+
+        left, top, cw, ch = self.get_crop_rect(src_w, src_h)
+        out_w = max(1, int(round(cw)))
+        out_h = max(1, int(round(ch)))
+
+        result = QImage(out_w, out_h, QImage.Format_ARGB32_Premultiplied)
+        result.fill(Qt.transparent)
+
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        # Map source image into cropped coordinate frame
+        painter.translate(out_w / 2.0, out_h / 2.0)
+        if abs(self.rotation) > 1e-4:
+            painter.rotate(-self.rotation)
+        painter.translate(-src_w / 2.0 - self.x, -src_h / 2.0 - self.y)
+        painter.drawImage(0, 0, source)
+        painter.end()
+
+        return result
+
+    def render(self, target: QImage, render_child_fn=None):
+        """No-op direct paint onto target since CropLayer transforms the composite output."""
+        pass
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Crop Framing"))
+
+        # Aspect Ratio Presets
+        aspect_combo = QComboBox()
+        for name, _ in ASPECT_RATIO_PRESETS:
+            aspect_combo.addItem(name)
+        idx = aspect_combo.findText(self.aspect_preset)
+        if idx >= 0:
+            aspect_combo.setCurrentIndex(idx)
+
+        def on_aspect_changed(text):
+            self.set_aspect_preset(text)
+
+        aspect_combo.currentTextChanged.connect(on_aspect_changed)
+        layout.addWidget(inspector_row("Aspect Ratio", aspect_combo))
+
+        # Include standard Transform controls (Position, Rotation, Scale, Dimensions)
+        transform_widget = super().create_inspector_widget(parent=widget)
+        if transform_widget:
+            layout.addWidget(transform_widget)
+
+        return widget
+
+    def clone(self) -> "CropLayer":
+        new_l = super().clone()
+        new_l.aspect_preset = self.aspect_preset
+        new_l.dim_opacity = self.dim_opacity
+        return new_l
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "crop"
+        d["width"] = self.width
+        d["height"] = self.height
+        if self.aspect_preset != "Freeform":
+            d["aspect_preset"] = self.aspect_preset
+        if abs(self.dim_opacity - 0.6) > 1e-3:
+            d["dim_opacity"] = self.dim_opacity
+        return d
+
+    def update_from_dict(self, d: dict) -> bool:
+        changed = super().update_from_dict(d)
+        if "width" in d and d["width"] != self.width:
+            self.width = max(1, int(d["width"]))
+            changed = True
+        if "height" in d and d["height"] != self.height:
+            self.height = max(1, int(d["height"]))
+            changed = True
+        if "aspect_preset" in d and d["aspect_preset"] != self.aspect_preset:
+            self.aspect_preset = str(d["aspect_preset"])
+            changed = True
+        if "dim_opacity" in d and abs(d["dim_opacity"] - self.dim_opacity) > 1e-3:
+            self.dim_opacity = float(d["dim_opacity"])
+            changed = True
+        if changed:
+            self.changed.emit()
+        return changed
+
+    def __repr__(self) -> str:
+        return f"<CropLayer '{self.name}' ({self.width}x{self.height})>"
+

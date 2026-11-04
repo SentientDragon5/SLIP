@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QThreadPool
 from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
 from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem,
-    QWidget, QVBoxLayout, QLabel, QPushButton
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 )
 from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
@@ -12,6 +12,7 @@ from slip.core.layer_tree import LayerTree
 from slip.core.render_worker import RenderWorkerSignals, AsyncRenderTask
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
+from slip.ui.crop_overlay import CropOverlayItem
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
 
 
@@ -39,14 +40,16 @@ class CanvasEmptyOverlay(QWidget):
         layout.addWidget(subtitle)
 
         actions_box = QWidget()
+        actions_box.setMinimumWidth(540)
         actions_box.setStyleSheet(
-            "background-color: #1A1C23; border: 1px solid #282A36; border-radius: 8px; padding: 16px;"
+            "background-color: #1A1C23; border: 1px solid #282A36; border-radius: 8px;"
         )
         box_layout = QVBoxLayout(actions_box)
+        box_layout.setContentsMargins(22, 20, 22, 20)
         box_layout.setSpacing(10)
 
         btn_style = (
-            f"QPushButton {{ background: transparent; color: {COLOR_HIGHLIGHT}; text-align: left; font-size: 13px; border: none; font-weight: 500; }} "
+            f"QPushButton {{ background: transparent; color: {COLOR_HIGHLIGHT}; text-align: left; font-size: 13px; border: none; font-weight: 500; padding: 2px 0px; }} "
             f"QPushButton:hover {{ color: {COLOR_HIGHLIGHT_HOVER}; text-decoration: underline; }}"
         )
 
@@ -63,6 +66,14 @@ class CanvasEmptyOverlay(QWidget):
         btn_open.clicked.connect(self._on_open_project)
         box_layout.addWidget(btn_open)
 
+        # Recent Projects Container (VS Code Style)
+        self.recent_box = QWidget()
+        self.recent_box.setStyleSheet("background: transparent; border: none; margin-top: 4px; margin-bottom: 4px;")
+        self.recent_layout = QVBoxLayout(self.recent_box)
+        self.recent_layout.setContentsMargins(0, 0, 0, 0)
+        self.recent_layout.setSpacing(4)
+        box_layout.addWidget(self.recent_box)
+
         btn_example = QPushButton("Start with an Example  (cliff.slip)")
         btn_example.setCursor(Qt.PointingHandCursor)
         btn_example.setStyleSheet(btn_style)
@@ -75,6 +86,58 @@ class CanvasEmptyOverlay(QWidget):
         box_layout.addWidget(hint_drop)
 
         layout.addWidget(actions_box, alignment=Qt.AlignCenter)
+
+    def update_recent_projects(self):
+        """Populate recent projects list under Open Project, matching VS Code style."""
+        if not hasattr(self, "recent_box"):
+            return
+
+        # Clear existing items
+        while self.recent_layout.count():
+            child = self.recent_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        main_win = self.canvas.window()
+        recent_files = main_win._get_recent_files() if hasattr(main_win, "_get_recent_files") else []
+        existing = [p for p in recent_files if os.path.exists(p)][:5]
+
+        if not existing:
+            self.recent_box.hide()
+            return
+
+        self.recent_box.show()
+        header = QLabel("RECENT")
+        header.setStyleSheet("color: #656A7A; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; margin-top: 2px;")
+        self.recent_layout.addWidget(header)
+
+        for path in existing:
+            btn = QPushButton(path)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip(path)
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: transparent;
+                    color: {COLOR_HIGHLIGHT};
+                    font-size: 12px;
+                    font-weight: 500;
+                    border: none;
+                    text-align: left;
+                    padding: 2px 0px;
+                }}
+                QPushButton:hover {{
+                    color: {COLOR_HIGHLIGHT_HOVER};
+                    text-decoration: underline;
+                }}
+            """)
+            btn.clicked.connect(lambda checked=False, p=path: self._open_recent(p))
+            self.recent_layout.addWidget(btn)
+
+    def _open_recent(self, path: str):
+        self.hide()
+        main_win = self.canvas.window()
+        if hasattr(main_win, "open_project"):
+            main_win.open_project(path)
 
     def _on_new_project(self):
         self.hide()
@@ -141,6 +204,9 @@ class CanvasView(QGraphicsView):
         self.scene().addItem(self.snap_indicator)
 
         # On-Canvas Interactive Transform Gizmo (Godot-Style)
+        self.crop_overlay = CropOverlayItem(self)
+        self.scene().addItem(self.crop_overlay)
+
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
@@ -184,6 +250,8 @@ class CanvasView(QGraphicsView):
         layer_tree.export_path_changed.connect(lambda *_: self._update_empty_state())
         if layer_tree.active_output is not None and layer_tree.width > 0 and layer_tree.height > 0:
             self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
+        if hasattr(self, "crop_overlay"):
+            self.crop_overlay.update_overlay()
         self.render_composite(immediate=True)
 
     def _on_active_output_changed(self, active_output):
@@ -203,6 +271,8 @@ class CanvasView(QGraphicsView):
         if hasattr(self, "snap_indicator"):
             self.snap_indicator.clear()
         self.gizmo.set_target_layer(target)
+        if hasattr(self, "crop_overlay"):
+            self.crop_overlay.update_overlay()
 
     def _on_tree_changed(self):
         # Tree hierarchy changes (add, remove, reorder)
@@ -221,6 +291,8 @@ class CanvasView(QGraphicsView):
     def _on_node_changed(self, node=None):
         if self.gizmo.layer and (node is None or node == self.gizmo.layer):
             self.gizmo.update_geometry()
+        if hasattr(self, "crop_overlay"):
+            self.crop_overlay.update_overlay()
 
         self.request_render(delay_ms=self._throttle_interval_ms)
 
@@ -309,6 +381,9 @@ class CanvasView(QGraphicsView):
         """Handle completed background render from worker thread."""
         if req_id >= self._last_rendered_id and not comp.isNull():
             self._last_rendered_id = req_id
+            self._last_composite_img = comp.copy()
+            if hasattr(self, "crop_overlay"):
+                self.crop_overlay.update_overlay()
             if self.layer_tree and self.layer_tree.active_output is not None:
                 self.layer_tree.active_output.preview_image = comp.copy()
                 self.layer_tree.output_preview_updated.emit(self.layer_tree.active_output)
@@ -352,6 +427,9 @@ class CanvasView(QGraphicsView):
 
             source_layers = self.layer_tree.root_layers if self.layer_tree else []
             comp = SlipRenderer.render(source_layers, self.canvas_width, self.canvas_height, target=self._cached_target_img)
+            self._last_composite_img = comp.copy()
+            if hasattr(self, "crop_overlay"):
+                self.crop_overlay.update_overlay()
 
             if self.layer_tree and self.layer_tree.active_output is not None:
                 self.layer_tree.active_output.preview_image = comp.copy()
@@ -383,6 +461,7 @@ class CanvasView(QGraphicsView):
             if has_output:
                 self._empty_state.hide()
             elif self.isVisible():
+                self._empty_state.update_recent_projects()
                 self._empty_state.show()
                 self._empty_state.setGeometry(self.viewport().rect())
 

@@ -496,6 +496,44 @@ class LayerTree(QObject):
                 return l.layers, l.layers.index(layer)
         return None, -1
 
+    def compute_effective_canvas_dimensions(self) -> tuple[int, int] | None:
+        """Live calculate canvas dimensions adapting to the largest item in the layer stack."""
+        all_l = self.all_layers()
+        if not all_l:
+            return None
+
+        # Largest item with dimensions (e.g. image / vector layer)
+        max_w, max_h = 0, 0
+        max_area = 0
+        for l in all_l:
+            if getattr(l, "LAYER_TYPE", None) != "Crop" and getattr(l, "visible", True):
+                w = getattr(l, "width", 0)
+                h = getattr(l, "height", 0)
+                if w > 0 and h > 0:
+                    sx = getattr(l, "scale_x", 1.0)
+                    sy = getattr(l, "scale_y", 1.0)
+                    scaled_w = int(round(float(w) * float(sx)))
+                    scaled_h = int(round(float(h) * float(sy)))
+                    area = scaled_w * scaled_h
+                    if area > max_area:
+                        max_area = area
+                        max_w, max_h = scaled_w, scaled_h
+
+        if max_w > 0 and max_h > 0:
+            return max_w, max_h
+        return None
+
+    def update_live_canvas_dimensions(self):
+        """Update active output texture dimensions to live-calculated constraint dimensions."""
+        dims = self.compute_effective_canvas_dimensions()
+        if dims is not None:
+            new_w, new_h = dims
+            if self.width != new_w or self.height != new_h:
+                self.width = new_w
+                self.height = new_h
+                self.document_resized.emit(new_w, new_h)
+                self.variables_changed.emit()
+
     def set_canvas_size(self, width: int, height: int, is_user_set: bool = True):
         """Set active output texture canvas dimensions."""
         if width <= 0 or height <= 0:
@@ -540,13 +578,8 @@ class LayerTree(QObject):
         else:
             target_list.insert(index, layer)
 
-        # Auto-size canvas on first layer only if not already established
-        if not self.is_canvas_established or was_empty_project:
-            if hasattr(layer, "width") and hasattr(layer, "height") and layer.width > 0 and layer.height > 0:
-                self.set_canvas_size(layer.width, layer.height, is_user_set=True)
-            elif len(self.root_layers) == 1:
-                self.set_canvas_size(512, 512, is_user_set=False)
-                self.document_resized.emit(self.width, self.height)
+        # Live update canvas dimensions based on constraints
+        self.update_live_canvas_dimensions()
 
         self.selected_layers = [layer]
         self.primary_layer = layer
@@ -572,6 +605,7 @@ class LayerTree(QObject):
             self.selected_layers = [l for l in self.selected_layers if l not in layers]
             if self._active_output is not None:
                 self._active_output.preview_image = None
+            self.update_live_canvas_dimensions()
             self.topology_changed.emit()
             self.variables_changed.emit()
             self.selection_changed.emit(self.selected_layers)
@@ -693,9 +727,7 @@ class LayerTree(QObject):
         if not self._is_updating:
             if self._active_output is not None:
                 self._active_output.preview_image = None
-            if not self.is_canvas_established:
-                if node and hasattr(node, "width") and hasattr(node, "height") and node.width > 0 and node.height > 0:
-                    self.set_canvas_size(node.width, node.height, is_user_set=True)
+            self.update_live_canvas_dimensions()
             self.node_modified.emit(node)
 
     # -------------------------------------------------------------------------

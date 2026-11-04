@@ -54,7 +54,8 @@ class SlipRenderer:
         height: int,
         bg_color: QColor | None = None,
         target: QImage | None = None,
-        include_background: bool = False
+        include_background: bool = False,
+        apply_output_crop: bool = False
     ) -> QImage:
         """Composite all visible layers from bottom to top.
         
@@ -89,5 +90,18 @@ class SlipRenderer:
 
         for layer in reversed(top_layers):
             cls.render_layer(layer, target)
+
+        # Apply output CropLayer if requested (e.g. during export)
+        if apply_output_crop:
+            crop_layers = [
+                l for l in layers
+                if getattr(l, 'LAYER_TYPE', None) == 'Crop'
+                and getattr(l, 'visible', True)
+                and getattr(l, 'opacity', 1.0) > 0.0
+            ]
+            if crop_layers:
+                active_crop = crop_layers[0]
+                if hasattr(active_crop, 'apply_crop'):
+                    target = active_crop.apply_crop(target)
 
         return target

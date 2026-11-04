@@ -19,10 +19,12 @@ from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
 from slip.layers.invert_layer import InvertLayer
 from slip.layers.vignette_layer import VignetteLayer
 from slip.layers.guides_layer import GuidesLayer
+from slip.layers.crop_layer import CropLayer
 
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
     GroupLayer,
+    CropLayer,
     ExposureLayer,
     SaturationLayer,
     ColorizeLayer,

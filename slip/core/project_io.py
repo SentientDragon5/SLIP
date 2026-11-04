@@ -255,7 +255,8 @@ class ProjectIO:
                 width=w,
                 height=h,
                 bg_color=bg_color,
-                include_background=include_background and (bg_color is not None)
+                include_background=include_background and (bg_color is not None),
+                apply_output_crop=True
             )
 
             if composite.isNull():

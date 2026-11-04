@@ -9,7 +9,7 @@ from PySide6.QtGui import QKeyEvent, QKeySequence, QCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QTreeWidget, QTreeWidgetItem,
-    QAbstractItemView, QMenu
+    QAbstractItemView, QMenu, QLineEdit
 )
 from slip.layers.base_layer import BaseLayer
 from slip.layers.group_layer import GroupLayer
@@ -17,7 +17,8 @@ from slip.core.layer_tree import LayerTree
 from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     TREE_VIEW_STYLE, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
-    COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_BG_HOVER
+    COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_BG_HOVER,
+    BUTTON_STYLE, COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_FOCUS
 )
 
 
@@ -217,6 +218,51 @@ class LayerHierarchy(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
+
+        # 1. Top Action Bar: Add Layer & Group Buttons
+        top_bar = QWidget()
+        tl = QHBoxLayout(top_bar)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(6)
+
+        self.add_layer_btn = QPushButton("Add Layer")
+        self.add_layer_btn.setIcon(get_icon("plus", COLOR_HIGHLIGHT, 13))
+        self.add_layer_btn.setToolTip("Add a new layer to the project [Ctrl+Shift+A]")
+        self.add_layer_btn.setCursor(Qt.PointingHandCursor)
+        self.add_layer_btn.setStyleSheet(BUTTON_STYLE)
+        self.add_layer_btn.clicked.connect(self._on_add_layer_clicked)
+        tl.addWidget(self.add_layer_btn)
+
+        self.add_group_btn = QPushButton("Group")
+        self.add_group_btn.setIcon(get_icon("folder_plus", COLOR_TEXT_PRIMARY, 13))
+        self.add_group_btn.setToolTip("Group selected layers or create an empty group [Ctrl+G]")
+        self.add_group_btn.setCursor(Qt.PointingHandCursor)
+        self.add_group_btn.setStyleSheet(BUTTON_STYLE)
+        self.add_group_btn.clicked.connect(self._on_group_btn_clicked)
+        tl.addWidget(self.add_group_btn)
+
+        layout.addWidget(top_bar)
+
+        # 2. Filter / Search Input Row
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Filter layers...")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._on_search_changed)
+        self.search_edit.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: {COLOR_BG_INPUT};
+                border: 1px solid {COLOR_BORDER};
+                border-radius: 3px;
+                padding: 4px 8px;
+                color: {COLOR_TEXT_PRIMARY};
+                font-size: 11px;
+            }}
+            QLineEdit:focus {{
+                border-color: {COLOR_BORDER_FOCUS};
+            }}
+        """)
+        layout.addWidget(self.search_edit)
 
         self.tree = LayerTreeWidget(self, self)
         self.tree.setHeaderHidden(True)
@@ -346,6 +392,9 @@ class LayerHierarchy(QWidget):
             self._syncing_selection = False
 
         self._update_selection_visuals()
+
+        if hasattr(self, "search_edit") and self.search_edit.text():
+            self._filter_tree(self.search_edit.text().strip().lower())
 
         if hasattr(self, "empty_hint"):
             is_empty = (self.tree.topLevelItemCount() == 0)
@@ -624,6 +673,53 @@ class LayerHierarchy(QWidget):
             if self.layer_tree:
                 self.layer_tree.set_selection([layer] if layer else [])
         self._update_selection_visuals()
+
+    def _on_add_layer_clicked(self):
+        win = self.window()
+        if hasattr(win, "_popup_add_layer_menu"):
+            win._popup_add_layer_menu()
+        elif hasattr(win, "quick_add_palette"):
+            win.quick_add_palette.show_palette()
+
+    def _on_group_btn_clicked(self):
+        if not self.layer_tree:
+            return
+        selected = self._get_selected_layers()
+        if selected:
+            self.group_selected_layers()
+        else:
+            # Create a new empty group at the top
+            grp = GroupLayer(name="Group")
+            self.layer_tree.add_layer(grp, index=0)
+            self.stateCommitted.emit("Add Group")
+
+    def _on_search_changed(self, text: str):
+        self._filter_tree(text.strip().lower())
+
+    def _filter_tree(self, query: str):
+        """Recursively show or hide tree items matching search query."""
+        def filter_item(item: QTreeWidgetItem) -> bool:
+            lname = ""
+            if hasattr(item, "layer") and item.layer:
+                lname = item.layer.name.lower()
+            elif item.data(0, Qt.UserRole):
+                lname = str(item.data(0, Qt.UserRole)).lower()
+
+            matches = bool(query in lname) if query else True
+            any_child_matches = False
+            for i in range(item.childCount()):
+                child = item.child(i)
+                if filter_item(child):
+                    any_child_matches = True
+
+            should_show = matches or any_child_matches
+            item.setHidden(not should_show)
+            if any_child_matches and query:
+                item.setExpanded(True)
+            return should_show
+
+        for i in range(self.tree.topLevelItemCount()):
+            filter_item(self.tree.topLevelItem(i))
 
     def _on_selection_changed(self):
         if self._syncing_selection:

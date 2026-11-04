@@ -12,11 +12,11 @@
 - [x] lets decouple the transform (and gizmos in general) from the actual rendered image. moving the gizmo should be instantaneous and fluid. the actual image (rendered as close to real time) can lag (because some operations will), but the gizmo (and the User interface as a whole should be decoupled.)
 
 ## 2. Interactive Cropping & Composition Tools
-- [ ] Crop Tool & Procedural Crop Layer:
-  - [ ] Freeform bounding box crop and aspect ratio presets (1:1, 4:3, 16:9, 3:2, custom `w:h`), and resolution presets (HD, QHD).
-  - [ ] Layer-based cropping: Place as a layer in hierarchy to redefine final output canvas dimensions.
-  - [ ] Canvas rendering: Crop leveled as new active canvas bounds.
-  - [ ] Out-of-bounds canvas indicator: When selecting layers below the crop, display full uncropped source with a darkened overlay outside a crisp white canvas boundary rectangle.
+- [x] Crop Tool & Procedural Crop Layer:
+  - [x] Freeform bounding box crop and aspect ratio presets (1:1, 4:3, 16:9, 3:2, custom `w:h`), and resolution presets (HD, QHD).
+  - [x] Layer-based cropping: Place as a layer in hierarchy to redefine final output canvas dimensions.
+  - [x] Canvas rendering: Crop leveled as new active canvas bounds.
+  - [x] Out-of-bounds canvas indicator: When selecting layers below the crop, display full uncropped source with a darkened overlay outside a crisp white canvas boundary rectangle.
 - [ ] Composition Guides as Non-Rendering Layers:
   - [ ] Convert composition guides into top-level, non-rendering guide layers.
   - [ ] Remove legacy hardcoded guide menu actions.

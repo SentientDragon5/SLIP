@@ -26,7 +26,8 @@ class GuidesLayer(BaseLayer):
     LAYER_TYPE = "guides"
     MENU_PARENT = ("&Layer",)
     MENU_LABEL = "&Composition Guides"
-    always_on_top = True
+    # Normal layer rendering in stack order so composition guides apply at that point in the stack
+    always_on_top = False
 
     LAYER_PROPERTIES = (
         "show_rule_of_thirds",
