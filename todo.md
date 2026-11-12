@@ -6,6 +6,11 @@
 - [ ] Gizmo Anchor Transformation:
   - [ ] Scale from opposite corner by default; hold `Alt`/`Option` to scale from center.
   - [ ] Commit transformed gizmo coordinates to Inspector and YAML editor on drag release.
+- [x] Tab Detaching Bug: Fix dock widget undocking logic so tabs drag reliably out of tab groups.
+- [x] Layer Visibility Toggle: Fix outliner eye-icon toggling bug in `LayerHierarchy`.
+- [x] Gizmo Anchor Transformation:
+  - [x] Scale from opposite corner by default; hold `Alt`/`Option` to scale from center.
+  - [x] Commit transformed gizmo coordinates to Inspector and YAML editor on drag release.
 - [x] Snapping Engine:
   - [x] Implement bounding/center snapping for transform gizmos.
   - [x] Support snap targets: canvas bounds, layer bounds, and composition guides.
@@ -21,6 +26,10 @@
   - [ ] Convert composition guides into top-level, non-rendering guide layers.
   - [ ] Remove legacy hardcoded guide menu actions.
   - [ ] Rule-of-thirds visual guideline overlay and alignment markers.
+- [x] Composition Guides as Non-Rendering Layers:
+  - [x] Convert composition guides into top-level, non-rendering guide layers.
+  - [x] Remove legacy hardcoded guide menu actions.
+  - [x] Rule-of-thirds visual guideline overlay and alignment markers.
 - [ ] Automated Spatial Utilities:
   - [ ] Auto horizon leveling algorithm.
   - [ ] Auto crop recommendation engine.
@@ -29,6 +38,8 @@
 - [ ] Skin Tone & Color Range Warmth Layer: Targeted hue/saturation band adjustment for warm skin tones.
 - [ ] Black Point Adjustment: Independent black-point calibration separate from exposure/contrast.
 - [ ] Vignette Layer Preset Controls: Fine-grained feather, radius, and roundness falloff controls.
+- [x] Black Point Adjustment: Independent black-point calibration separate from exposure/contrast.
+- [x] Vignette Layer Preset Controls: Fine-grained feather, radius, and roundness falloff controls.
 - [ ] Before / After Comparison System:
   - [ ] Master bypass toggle / hotkey to compare against raw source image.
   - [ ] Active layer A/B bypass toggle to preview edits without current active layer.
@@ -40,6 +51,10 @@
   - [ ] Spatial repositioning and sizing gizmo directly on canvas.
   - [ ] Output dimension override for downstream composite pass.
   - [ ] Viewport darkened margin preview when lower layers are selected.
+- [x] Crop Layer (`CropLayer`):
+  - [x] Spatial repositioning and sizing gizmo directly on canvas.
+  - [x] Output dimension override for downstream composite pass.
+  - [x] Viewport darkened margin preview when lower layers are selected.
 - [ ] Upscale Layer (`UpscaleLayer`):
   - [ ] Traditional algorithmic image resampling and canvas resolution modification.
   - [ ] Dropdown for scaling algorithms (Nearest Neighbor, Bilinear, Bicubic, Lanczos, Mitchell-Netravali).
@@ -60,6 +75,9 @@
   - [x] Distinguish primary selected layer vs. secondary multiselected layers (solid primary border, dashed secondary border, unified row container without text badges).
   - [x] Multi-layer batch property editing in inspector for shared parameters (opacity, blend mode, visibility).
   - [x] Immediate selection synchronization upon adding new layers.
+- [ ] Multi-Selection Inspector:
+  - [ ] Distinguish primary selected layer vs. secondary multiselected layers.
+  - [ ] Multi-layer batch property editing in inspector for shared parameters.
 - [ ] YAML Code Editor Polish:
   - [ ] Concrete Syntax Tree (CST) updates to preserve cursor position and indentation formatting during live sync.
   - [ ] Active layer bounding highlight box in code gutter.
@@ -103,3 +121,8 @@ An output texture is a collection of layers with inputs (the current layer tree)
 - [ ] Topological Node Graph Modality:
   - [ ] Full node-and-wire visual graph editor as an equal representation of compositing topology.
   - [ ] Real-time two-way synchronization with Hierarchy and Code modalities.
+- [ ] Multi-Step & Instantiable Pipelines:
+  - [ ] Sub-scene output textures instantiable within other output compositions with parameter overrides.
+- [ ] Codebase Cleanup & Packaging:
+  - [ ] Eliminate dead code and redundant math pathways across adjustment layers.
+  - [ ] Build production executable (`slip.exe`) via PyInstaller/Nuitka into `/builds/`.

@@ -20,6 +20,7 @@ from slip.layers.invert_layer import InvertLayer
 from slip.layers.vignette_layer import VignetteLayer
 from slip.layers.guides_layer import GuidesLayer
 from slip.layers.crop_layer import CropLayer
+from slip.layers.black_point_layer import BlackPointLayer
 
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
@@ -35,6 +36,7 @@ BUILTIN_LAYER_CLASSES = [
     InvertLayer,
     VignetteLayer,
     GuidesLayer,
+    BlackPointLayer,
 ]
 
 
