@@ -21,6 +21,8 @@ from slip.layers.vignette_layer import VignetteLayer
 from slip.layers.guides_layer import GuidesLayer
 from slip.layers.crop_layer import CropLayer
 from slip.layers.black_point_layer import BlackPointLayer
+from slip.layers.normal_map_layer import NormalMapLayer
+from slip.layers.heightmap_layer import HeightmapLayer
 
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
@@ -37,6 +39,8 @@ BUILTIN_LAYER_CLASSES = [
     VignetteLayer,
     GuidesLayer,
     BlackPointLayer,
+    NormalMapLayer,
+    HeightmapLayer,
 ]
 
 

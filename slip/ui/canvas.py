@@ -14,6 +14,7 @@ from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
 from slip.ui.crop_overlay import CropOverlayItem
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
+from slip.ui.status_bar import SlipStatusBar
 
 
 class CanvasEmptyOverlay(QWidget):
@@ -213,6 +214,7 @@ class CanvasView(QGraphicsView):
         # Decoupled Asynchronous Compositing Pipeline
         self._render_signals = RenderWorkerSignals()
         self._render_signals.finished.connect(self._on_async_render_finished)
+        self._render_signals.error.connect(self._on_async_render_error)
         self._is_rendering_async = False
         self._pending_render = False
         self._render_request_id = 0
@@ -377,6 +379,28 @@ class CanvasView(QGraphicsView):
         )
         QThreadPool.globalInstance().start(task)
 
+    def _debug_composite_stats(self, comp: QImage, tag: str):
+        """TEMPORARY diagnostic: log layer stack and composite gray-check to slip_debug.log. Remove after heightmap investigation."""
+        from slip.core.debug_log import debug_log
+        try:
+            stack = [
+                f"{getattr(l, 'LAYER_TYPE', '?')}:{l.name!r}(vis={getattr(l, 'visible', '?')},op={getattr(l, 'opacity', -1):.2f})"
+                for l in (self.layer_tree.root_layers if self.layer_tree else [])
+            ]
+            small = comp.scaled(48, 48, Qt.IgnoreAspectRatio, Qt.FastTransformation).convertToFormat(QImage.Format.Format_ARGB32)
+            import numpy as np
+            arr = np.frombuffer(small.bits(), dtype=np.uint8, count=small.sizeInBytes()).reshape(48, 48, 4)
+            mask = arr[:, :, 3] == 255
+            if mask.any():
+                chans = arr[mask, :3].astype(int)
+                spread = int(np.abs(chans[:, 0] - chans[:, 1]).max() + np.abs(chans[:, 1] - chans[:, 2]).max())
+                gray = "GRAY" if spread == 0 else "COLOR"
+            else:
+                gray = "EMPTY"
+            debug_log(f"Composite[{tag}] {comp.width()}x{comp.height()} result={gray} stack=[{'; '.join(stack)}]")
+        except Exception as e:
+            debug_log(f"Composite[{tag}] stats error: {e}")
+
     def _on_async_render_finished(self, comp: QImage, req_id: int):
         """Handle completed background render from worker thread."""
         if req_id >= self._last_rendered_id and not comp.isNull():
@@ -397,12 +421,24 @@ class CanvasView(QGraphicsView):
 
             self._composite_item.setPos(-self.canvas_width / 2.0, -self.canvas_height / 2.0)
             self._update_empty_state()
-
+            self._debug_composite_stats(comp, "async")
         self._is_rendering_async = False
 
         if self._pending_render:
             self._pending_render = False
             self._start_async_render()
+
+    def _on_async_render_error(self, message: str, req_id: int):
+        """Fail fast: surface background render failures instead of silently freezing the pipeline."""
+        # Reset the in-flight flag so future render requests are not dropped forever
+        self._is_rendering_async = False
+
+        first_line = message.splitlines()[0] if message else "unknown error"
+        print(f"[SLIP] Async render failed: {message}", file=sys.stderr)
+
+        task = f"Render failed: {first_line}"
+        SlipStatusBar.start_activity(task)
+        QTimer.singleShot(6000, lambda: SlipStatusBar.finish_activity(task))
 
     def render_composite(self, immediate: bool = False):
         """Re-composite all visible layers using the decoupled headless SlipRenderer."""
@@ -448,6 +484,7 @@ class CanvasView(QGraphicsView):
 
             self._composite_item.setPos(-self.canvas_width / 2.0, -self.canvas_height / 2.0)
             self._update_empty_state()
+            self._debug_composite_stats(comp, "immediate")
         else:
             self.request_render()
 

@@ -3,6 +3,8 @@ SLIP Background Render Worker: Asynchronous Headless Compositor.
 Decoupled from GUI viewports, rendering multi-layer compositions in a background thread.
 """
 
+import traceback
+
 from PySide6.QtCore import QRunnable, QObject, Signal
 from PySide6.QtGui import QColor, QImage
 from slip.core.renderer import SlipRenderer
@@ -51,6 +53,6 @@ class AsyncRenderTask(QRunnable):
             self.signals.finished.emit(comp, self.request_id)
         except Exception as e:
             try:
-                self.signals.error.emit(str(e), self.request_id)
+                self.signals.error.emit(f"{e}\n{traceback.format_exc()}", self.request_id)
             except RuntimeError:
                 pass
