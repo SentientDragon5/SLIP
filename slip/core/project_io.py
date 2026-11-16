@@ -12,6 +12,7 @@ import yaml
 from PySide6.QtGui import QImage, QColor
 from slip.core.layer_tree import LayerTree, IndentedYamlDumper
 from slip.core.renderer import SlipRenderer
+from slip.core.render_spec import RenderSpec
 
 
 def _relativize_path(path: str, base_dir: str) -> str:
@@ -250,11 +251,9 @@ class ProjectIO:
                 w, h = 512, 512
 
             bg_color = layer_tree.bg_color if include_background else None
+            spec = RenderSpec.from_layers(layer_tree.root_layers, w, h, bg_color)
             composite: QImage = SlipRenderer.render(
-                layers=layer_tree.root_layers,
-                width=w,
-                height=h,
-                bg_color=bg_color,
+                spec,
                 include_background=include_background and (bg_color is not None),
                 apply_output_crop=True
             )

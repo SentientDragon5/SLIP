@@ -40,7 +40,7 @@ class TransformLayer(BaseLayer):
         self.rotation = float(deg)
         self.changed.emit()
 
-    def create_inspector_widget(self, parent=None) -> QWidget:
+    def create_inspector_widget(self, parent=None, show_size: bool = True) -> QWidget:
         widget = QWidget(parent)
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -97,9 +97,10 @@ class TransformLayer(BaseLayer):
         layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
 
         # Size
-        size_lbl = QLabel(f"{self.width} x {self.height} px")
-        size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
-        layout.addWidget(inspector_row("Size", size_lbl))
+        if show_size:
+            size_lbl = QLabel(f"{self.width} x {self.height} px")
+            size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
+            layout.addWidget(inspector_row("Size", size_lbl))
 
         # Real-time synchronization when gizmo or undo changes the layer properties
         def sync_ui():

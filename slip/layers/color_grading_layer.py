@@ -15,6 +15,7 @@ class ColorGradingLayer(BaseLayer):
     """3-Way Color Grading adjustment layer with lift, gamma, gain, temperature, and tonal tints."""
 
     LAYER_TYPE = "Color Grading"
+    SHADER_FILE = "color_grading.frag"
     ICON_NAME = "layer_color_grading"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="7.5" r="4.5"/><circle cx="7.5" cy="15.5" r="4.5"/><circle cx="16.5" cy="15.5" r="4.5"/></svg>'
     CLI_FLAG = "--add_color_grading"

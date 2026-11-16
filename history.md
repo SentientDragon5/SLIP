@@ -194,7 +194,7 @@ During interactive testing with multi-megapixel images and rapid slider tweaks, 
 | **Color Grading Layer** | 32-bit float matrix transformations and channel-by-channel exponent math on CPU every frame. | Implemented 256-entry 1D lookup table (LUT) fast-paths for Lift, Gamma, Gain, and Temp. | **\~25x acceleration**; math operations run in $O(1)$ through LUT indexing. | 
 | **Invert Layer** | Allocated 32-bit float buffers per channel. | Implemented direct uint8 bitwise inversion (`255 - arr`). | Zero float allocations; instantaneous bitwise execution. | 
 | **Color Math (Saturation/Tint)** | Extracted separate 2D float channels creating 6+ full-size float allocations per frame. | Vectorized 3D channel slicing and broadcasted luminance math. | Reduced frame allocations from 7 to 2. | 
-| **Vignette Layer** | Recomputed 2D meshgrids (`np.linspace`) and radial distance maps (`np.sqrt`) every frame. | Cached normalized radial distance grid in `_DIST_CACHE[(w, h)]`. | Distance math executed once per resolution change; subsequent renders are instant. | 
+| **Vignette Layer** | Recomputed 2D meshgrids (`np.linspace`) and radial distance maps (`np.sqrt`) every frame. | `_DIST_CACHE[(w, h)]` was added but a roundness-aware recompute unconditionally overwrote it, so it never hit; the dead cache was removed in Phase 3 and the vignette now runs as a GLSL shader on the GPU path. | CPU path unchanged in practice; GPU path computes the distance field per-fragment with zero allocations. | 
 | **Background Notifications** | Modal popup dialogs interrupted user workflows during operations. | Migrated all task tracking to bottom-right status bar progress bar with descriptive activity labels. | **Non-intrusive, fluid UX** without modal interruptions. | 
 
 ## 5. Multi-Selection, Modular Field Editors & Build System
@@ -229,4 +229,92 @@ During interactive testing with multi-megapixel images and rapid slider tweaks, 
 * **Cross-Platform Makefile**: Added root [`Makefile`](file:///c:/Users/Logan/Logan/Github/SLIP/Makefile) supporting `make install`, `make run`, `make build`, `make clean`, and `make clean-all`.
 * **PyInstaller Executable Configuration**: Configured [`slip.spec`](file:///c:/Users/Logan/Logan/Github/SLIP/slip.spec) bundling assets (`images/`), hidden imports (`PySide6`, `yaml`, `PIL`, `numpy`), and windowed application flags into `/builds/slip.exe`.
 * **Streamlined Documentation**: Updated [`README.md`](file:///c:/Users/Logan/Logan/Github/SLIP/README.md) with concise quick-start instructions and shortcut reference.
+
+## 6. Race-Free Rendering Foundation (Phase 0 — GPU Shader Preparation)
+
+Research and groundwork for GPU shader rendering (see [`shader_plan.md`](file:///c:/Users/Logan/Logan/Github/SLIP/shader_plan.md)). This phase contains no GPU code; it makes rendering race-free and refresh-guaranteed before any shader work.
+
+### Problems Fixed
+* **Live-reference race (latent)**: `AsyncRenderTask` held live layer references and read them on a `QThreadPool` thread while the GUI thread mutated the same objects during inspector edits and gizmo drags. With future GPU texture caches this would cause permanently stale results.
+* **Pending render dropped on error (latent)**: `canvas._on_async_render_error` reset the in-flight flag but never processed `_pending_render`, so renders queued during a failing render were silently lost, leaving a stale preview until the next user action.
+* **Duplicated presentation paths**: the synchronous (`render_composite(immediate=True)`) and asynchronous paths each had their own frame-application logic and request-id bookkeeping.
+
+### Implementation
+* **Immutable RenderSpec** ([`slip/core/render_spec.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/core/render_spec.py)): `RenderSpec.from_layers()` builds deep immutable snapshots of the layer hierarchy on the GUI thread via plain attribute reads only (`LayerSnapshot`: layer class + attribute state + nested children). No layer methods are invoked during snapshotting.
+* **Snapshot materialization**: render threads rebuild lightweight instances of the original layer classes (`LayerSnapshot.materialize()`), so rendering behavior is by construction identical to live-layer rendering — zero per-layer logic duplication.
+* **Single renderer contract**: `SlipRenderer.render(spec, ...)` is the only entry point; `slip/core/render_worker.py`, `slip/core/project_io.py` (export), and `slip/ui/variables_panel.py` all consume specs.
+* **Unified presentation**: `canvas._present_composite()` applies frames for both sync and async renders, guarded by request-id ordering so a stale frame can never overwrite a newer one.
+* **Liveness guarantee**: after *every* terminal render event (finished or error), any request coalesced during the render is re-issued. The canvas never blanks on error; the last good frame persists.
+
+### Tests (`tests/test_render_pipeline.py`, no QApplication required)
+* Snapshot isolation from live mutations; `QColor` copy-on-spec.
+* Materialized-view parity with live layers for adjustment (Exposure), raster transform (Import), and Group compositing — pixel-identical output.
+* Preview freshness regression: rendering reflects the state frozen at snapshot time; a rebuilt spec picks up later mutations.
+* Always-on-top ordering, output-crop parity, invalid-dimension rejection, and visible/opacity gating.
+
+### Phase 1 — Persistent Render Thread
+
+* **Single render pipeline**: replaced the per-request `QThreadPool` task pool with a persistent `RenderThread` ([`slip/core/render_thread.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/core/render_thread.py)) that owns all composite rendering for the session. This is where the GPU context will live in Phase 2.
+* **Coalescing without staleness**: submissions replace any request queued but not yet started, so bursts of updates collapse — but the newest request is never dropped, and requests arriving *during* a render are processed afterward (liveness guarantee).
+* **Failure survival**: a render exception is reported via `render_failed` and the thread keeps running; the last good frame stays on screen until a newer result arrives.
+* **Simplified canvas**: removed the in-flight/pending flag juggling, the duplicated synchronous presentation path, and `slip/core/render_worker.py`. `render_composite(immediate=True)` now bypasses the drag throttle and posts to the thread; all frames flow through `_present_composite` with request-id ordering.
+* **Clean shutdown**: the thread stops on `aboutToQuit` so application exit never hangs or orphans the worker.
+* **Tests** (`tests/test_render_thread.py`, offscreen Qt event loop): direct-render parity, queued-coalescing keeps only newest, request-during-render liveness, injected-failure survival, and clean stop. Shared image helpers extracted to `tests/helpers.py`.
+
+### Phase 2 — GPU Engine Skeleton + Exposure Pilot
+
+* **`GpuRenderer`** ([`slip/core/gpu_engine.py`](file:///c:/Users/Logan/Logan/Github/SLIP/slip/core/gpu_engine.py)): experimental ModernGL standalone-context compositor with the same `render(spec) -> QImage` contract as the CPU renderer. Two ping-pong FBOs sized to the document; raster layers drawn as textured quads (Normal blend via fixed-function `ONE / ONE_MINUS_SRC_ALPHA` on premultiplied fragments), adjustment layers as full-screen fragment passes, single readback at the end into `ARGB32_Premultiplied`.
+* **Shader convention**: `slip/layers/shaders/common.glsl` preamble (`process(vec4 color, vec2 uv)` contract, BGRA↔RGBA swizzle helpers) + one `.frag` per ported layer. Pilot: `exposure.frag`, whose 256-entry LUT texture is computed by `ExposureLayer.compute_lut_u8()` — the exact classmethod the CPU path uses — so parity is bit-exact by construction.
+* **All-or-nothing fallback**: any layer type without a shader port raises `UnsupportedLayerError` and the *whole frame* renders on CPU (silent, per frame). Any other GPU failure (context creation, shader, GL error) permanently disables the GPU path for the session, emits a user-visible status notice, and re-renders the frame on CPU — the canvas never blanks or goes stale.
+* **Opt-in flag, off by default**: View → "GPU Shader Renderer (Experimental)", persisted to QSettings `renderer/use_gpu`; `RenderThread.set_use_gpu()` toggles the path and lazily creates the GL context on the render thread only.
+* **Texture caching**: layer images upload once and key on `(file_path, mtime, size)` (object-identity fallback for path-less images); single-entry LUT cache; bounded texture cache.
+* **Debugging lore (all fixed in this phase)**: `moderngl` `dtype='u1'` is an unnormalized integer format that scrambles float renders (use `'f1'`); `QTransform` applies its left factor first, so the FBO y-flip goes leftmost in the fragcoord→image-local mat3; GL mat3 is column-major with tuple `(m11, m12, m13, m21, m22, m23, m31, m32, m33)`; LUT texel centers are addressed as `(v * 255 + 0.5) / 256`.
+* **Tests** (`tests/test_gpu_parity.py`, skipped automatically without a GL context): exposure GPU==CPU bit-exact across four parameter sets; identity-quad composite exact; transformed quad and straight-alpha sources within ±2/channel of Qt's integer pipeline; readback y-orientation and alpha ≤ 255; unsupported-layer raise + silent per-frame CPU fallback through `RenderThread`; injected context-creation failure → permanent GPU disable with exactly one notice.
+* Full suite: 31 tests passing; app boots smoke-clean offscreen with the GPU path enabled.
+
+* **Crop rect redundancy removed (fail-fast consolidation)**: the crop border / portal mismatch is now structurally impossible instead of merely unlikely. `CropLayer.get_window_size()` is the single source of truth for the scaled crop window; `get_crop_rect()` builds the document-space rect from it, `apply_crop()` consumes `get_crop_rect()`, and the overlay's new `CropOverlayItem.framed_rect()` maps `get_crop_rect()` into scene coordinates — `paint()` no longer carries its own duplicated `width * scale` / center math. `get_active_crop()` is pinned to `canvas_view.gizmo.layer` (the one shared reference for "which layer is being edited") when it is a visible crop, falling back to the topmost visible crop for the indicator mode, so the portal and the dashed gizmo rect cannot reference different crop layers. Guarded by an invariant test with a real `CanvasView`: scale, size, and position are mutated through the same setters the gizmo/inspector use and `framed_rect()` must equal the gizmo's scene rect at every step (9 tests in `tests/test_crop_overlay.py`; 41 total passing).
+
+### Canvas Pan Performance + Crop Overlay Stale-Repaint Fix
+
+* **Pan lag on large documents fixed**: `CropOverlayItem.paint()` now clips every pass (grayscale bleed, color portal, crop border) to `option.exposedRect` (enabled via `QGraphicsItem.ItemUsesExtendedStyleOption`), so repaint cost is proportional to the visible viewport instead of re-rasterizing the full document twice per pan step (~3x 98 MB of software blits per frame on a 5712x4284 image at fit-zoom). Portal clips use `Qt.IntersectClip` so the exposed clip survives the crop-window clip.
+* **Grayscale cache now actually caches**: the old key included `QImage.cacheKey()`, which is bumped by every `bits()` access — meaning the cache could never hit and a 98 MB NumPy grayscale rebuild ran nearly every frame. The key is now the composite's identity (with the cached source retained so the id stays valid); rebuilds happen only when a new composite frame arrives. Also fixed a latent use-after-free: the cached QImage wrapped a NumPy buffer it did not own (`_cached_gray_arr` is now retained).
+* **Stale-strip artifact fixed**: `CanvasView` switched from Qt's default `MinimalViewportUpdate` to `BoundingRectViewportUpdate`, eliminating the scroll bit-blit stale repaints that made the gray-out vanish when panning past the crop border; added `DontSavePainterState` and `DontAdjustForAntialiasing` optimization flags.
+* **Tests** (`tests/test_crop_overlay.py`): exposed-rect clipping (sentinel pixels survive outside the exposed strip), full-color portal correctness inside the crop window, darkened-luminance gray bleed, and grayscale cache reuse/invalidation (5 tests; 37 total passing).
+
+### Crop Layer Pixel Dimensions
+
+* **Editable crop size**: the Crop inspector's static `W x H px` label was replaced with an editable W/H pair (`Vector2Edit`) in pixels, with the Godot-style aspect-lock chain button. Aspect presets drive the lock state (Freeform unlocks, ratio presets lock); external changes (gizmo, undo, presets) live-sync into the fields.
+* **`CropLayer.set_size(w, h)`**: clamps to >= 1 px and emits `changed`.
+* **`TransformLayer.create_inspector_widget(show_size=True)`**: static size label is now optional; Group/Import keep it read-only, Crop opts out in favor of the editable fields.
+* **Tests** (`tests/test_crop_layer.py`): pixel dimension setting with rounding, minimum clamping, crop-rect consistency, preset ratio behavior, Freeform independence, and serialization roundtrip.
+
+### Phase 3 — Full Layer Coverage + Shader-Based Blending
+
+* **All 12 adjustment layers ported to GLSL**: `lut.frag` shared by Exposure, Brightness Contrast, and BlackPoint (their 256-entry CPU LUTs extracted to `compute_lut_u8()` classmethods and uploaded as 256x1 R8 textures, so GPU parity is bit-exact by construction); pure-math shaders for Saturation, Colorize, Tint, Color Grading, Invert, Vignette, Remove Background, Heightmap, and Normal Map (9-tap Sobel with texel-center clamping reproducing `np.pad(mode="edge")`). Each shader mirrors its layer's exact CPU formula including opacity folding, and every CPU no-op early return is mirrored as a binder `None` (pass skipped).
+* **Shader-based blending**: raster quads now blend in a fragment shader using the W3C compositing spec formulas on straight-alpha colors, empirically calibrated against QPainter across all 6 modes (worst diff 1 LSB, 2 LSB with painter opacity). The accumulation buffer stays premultiplied; the blend pass ping-pongs FBOs because it samples the destination it writes.
+* **Fail-fast uniform binding**: each layer type has an explicit uniform binder in a `_UNIFORM_BINDERS` registry; `ShaderBindingError` is raised if a declared shader uniform is not set, so wiring bugs surface on first render instead of silently rendering with stale defaults.
+* **Undo/redo refresh regression guard** (`tests/test_undo_refresh.py`): undo/redo of a property change, a transform, and a reorder all restore document state and re-trigger the canvas preview refresh (both `from_dict` restore paths emit `topology_changed` unconditionally, so the refresh contract holds structurally; the tests pin it).
+* **Tests** (`tests/test_gpu_parity.py`): 24 new golden parity tests — per-layer CPU==GPU within ±1 LSB across parameter sweeps and edge cases, all 6 blend modes at opaque and partial alpha (±2), and a full mixed stack using every ported layer type. 65 GPU-path tests total.
+* **Cleanup**: `pillow` removed from `requirements.txt` (zero PIL imports); `_debug_composite_stats` and the heightmap debug logging removed; dead vignette `_DIST_CACHE` and duplicated vignette inspector lines removed.
+
+### Phase 4 — Benchmarks, Hybrid-GPU Routing, Default Enablement
+
+* **Benchmark results** (RTX 3050 Laptop 6GB, median of 8 repeats, CPU `SlipRenderer` vs GPU `GpuRenderer` end-to-end including upload and readback):
+
+  | Stack | 1080p CPU/GPU (speedup) | 4K CPU/GPU (speedup) | 8K CPU/GPU (speedup) |
+  | ----- | ----- | ----- | ----- |
+  | Single Exposure (LUT) | 45 / 25 ms (1.8x) | 165 / 94 ms (1.8x) | 691 / 320 ms (2.2x) |
+  | 6-layer point-op stack | 435 / 36 ms (12.2x) | 1,605 / 109 ms (14.8x) | 6,798 / 324 ms (21.0x) |
+  | Normal Map (Sobel) | 240 / 31 ms (7.7x) | 601 / 105 ms (5.7x) | 2,381 / 359 ms (6.6x) |
+  | Full mixed stack (12 adjustment layers) | 900 / 45 ms (20.2x) | 3,647 / 128 ms (28.4x) | 14,347 / 325 ms (44.1x) |
+
+  Net win at every resolution and stack complexity. The fixed per-frame readback cost (~25 ms at 1080p) is what keeps the single-pass case at ~2x; multi-layer stacks amortize it and win by an order of magnitude. The 8K full-mixed case composites in 325 ms on the GPU against 14.3 s on CPU.
+
+* **Hybrid-GPU routing fixed**: ModernGL's standalone context binds to the OS default adapter, which on this hybrid laptop was the AMD Radeon 780M (integrated) while the RTX 3050 sat idle. Large documents then exhausted the iGPU's shared system memory and the AMD driver force-closed the process with an unrecoverable OOM dialog. `GpuRenderer` now ensures the Windows per-executable graphics preference (`Settings > Graphics > High performance`, stored at `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` as `GpuPreference=2`) exists for `sys.executable`, covering both development runs and the frozen build; routing applies from the next process launch onward. A one-time status notice names the adapter the context actually bound to ("GPU renderer active: NVIDIA GeForce RTX 3050...") so the routing is always visible, with a restart hint when the preference was newly written.
+* **Cross-vendor parity hardening**: the concatenated adjustment fragment shaders carried no `#version` directive; the AMD driver silently defaulted to GLSL 3.30 while the NVIDIA driver strictly applied the GLSL 1.10 default and rejected `texture()` / `textureSize()` / `out` varyings, failing every shader on first compile. The engine now assembles the directive explicitly. The golden parity suite (33 GPU tests) is green on both AMD and NVIDIA adapters.
+* **Default enablement**: `renderer/use_gpu` flipped to on-by-default (menu item renamed from "GPU Shader Renderer (Experimental)" to "GPU Shader Renderer"); the CPU renderer remains the correctness oracle and the automatic fallback, and the View-menu toggle persists an off choice.
+* **Undo/redo refresh regression tests** (`tests/test_undo_refresh.py`): property change, transform, and reorder undo/redo all restore document state and re-trigger the canvas preview refresh; both `from_dict` restore paths emit `topology_changed` unconditionally and the tests pin that contract (4 tests).
+* **Cleanup**: `pillow` removed from `slip.spec` hidden imports and `moderngl` plus the newer layer modules added; temp canvas/heightmap debug scaffolding and `slip/core/debug_log.py` deleted; dead vignette cache removed.
+
+
 

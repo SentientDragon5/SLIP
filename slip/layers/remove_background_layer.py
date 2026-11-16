@@ -13,6 +13,7 @@ class RemoveBackgroundLayer(BaseLayer):
     """Filter layer keying out a specified background color with feathering."""
 
     LAYER_TYPE = "Remove Background"
+    SHADER_FILE = "remove_background.frag"
     ICON_NAME = "layer_remove_bg"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/><rect x="2" y="2" width="20" height="20" rx="3" stroke-dasharray="3 3"/></svg>'
     CLI_FLAG = "--add_remove_bg"

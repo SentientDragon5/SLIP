@@ -617,6 +617,18 @@ class SlipMainWindow(QMainWindow):
         self.act_snap.setShortcut(QKeySequence("Ctrl+Shift+;"))
         self.act_snap.toggled.connect(self._toggle_snapping)
 
+        # GPU compositing is on by default (Phase 4 benchmarks: 1.8x-44x vs CPU
+        # at 1080p-8K, parity green on AMD and NVIDIA); CPU stays the oracle and
+        # the automatic fallback.
+        self.act_gpu = self.view_menu.addAction("&GPU Shader Renderer")
+        self.act_gpu.setCheckable(True)
+        self.act_gpu.setChecked(
+            str(self.settings.value("renderer/use_gpu", "true")).lower() != "false"
+        )
+        self.act_gpu.toggled.connect(self._toggle_gpu_renderer)
+        if self.act_gpu.isChecked():
+            self.canvas._render_thread.set_use_gpu(True)
+
         self.win_menu = mb.addMenu("&Window")
 
     def _toggle_snapping(self, checked: bool):
@@ -624,6 +636,10 @@ class SlipMainWindow(QMainWindow):
             self.canvas.snapping_engine.enabled = checked
             if not checked and hasattr(self.canvas, "snap_indicator"):
                 self.canvas.snap_indicator.clear()
+
+    def _toggle_gpu_renderer(self, checked: bool):
+        self.settings.setValue("renderer/use_gpu", bool(checked))
+        self.canvas._render_thread.set_use_gpu(checked)
 
     def _popup_add_layer_menu(self):
         self.quick_add_palette.show_palette()

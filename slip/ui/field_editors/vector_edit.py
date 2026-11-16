@@ -20,7 +20,7 @@ class Vector2Edit(QWidget):
     """Godot-style Vector2 editor with X (red) stacked over Y (green), plus aspect lock."""
     valueChanged = Signal(float, float)
 
-    def __init__(self, suffix="", single_step=1.0, has_link=False, min_val=-10000.0, max_val=10000.0, parent=None):
+    def __init__(self, suffix="", single_step=1.0, has_link=False, min_val=-10000.0, max_val=10000.0, x_label="X", y_label="Y", parent=None):
         super().__init__(parent)
         self.has_link = has_link
         self.is_locked = bool(has_link)
@@ -35,8 +35,8 @@ class Vector2Edit(QWidget):
         boxes.setContentsMargins(0, 0, 0, 0)
         boxes.setSpacing(3)
 
-        self._wrap_x, self.spin_x = self._sub_box("X", "#E06C75", suffix, single_step, min_val, max_val, self._on_x)
-        self._wrap_y, self.spin_y = self._sub_box("Y", "#98C379", suffix, single_step, min_val, max_val, self._on_y)
+        self._wrap_x, self.spin_x = self._sub_box(x_label, "#E06C75", suffix, single_step, min_val, max_val, self._on_x)
+        self._wrap_y, self.spin_y = self._sub_box(y_label, "#98C379", suffix, single_step, min_val, max_val, self._on_y)
         boxes.addWidget(self._wrap_x)
         boxes.addWidget(self._wrap_y)
         layout.addLayout(boxes, 1)
@@ -71,6 +71,14 @@ class Vector2Edit(QWidget):
         wl.addWidget(lbl)
         wl.addWidget(spin, 1)
         return w, spin
+
+    def set_locked(self, locked: bool):
+        """Set the aspect-ratio lock state explicitly (e.g. driven by a preset)."""
+        self.is_locked = bool(locked) if self.has_link else False
+        if self.is_locked:
+            vx, vy = self.spin_x.value(), self.spin_y.value()
+            self._ratio = (vy / vx) if abs(vx) > 1e-6 else 1.0
+        self._update_link()
 
     def _toggle_lock(self):
         self.is_locked = not self.is_locked

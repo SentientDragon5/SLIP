@@ -9,6 +9,7 @@ class ExposureLayer(BaseLayer):
     """Adjustment layer controlling Exposure (EV), Offset, and Gamma."""
 
     LAYER_TYPE = "Exposure"
+    SHADER_FILE = "lut.frag"
     ICON_NAME = "layer_exposure"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>'
     CLI_FLAG = "--add_exposure"
@@ -55,21 +56,24 @@ class ExposureLayer(BaseLayer):
 
         return widget
 
+    @classmethod
+    def compute_lut_u8(cls, exposure: float, offset: float, gamma: float, opacity: float) -> np.ndarray:
+        """256-entry uint8 LUT with opacity pre-blended (shared by CPU and GPU paths)."""
+        x = np.arange(256, dtype=np.float32)
+        scale = float(2.0 ** exposure)
+        gam = max(0.001, float(gamma))
+        lut = np.clip(((x / 255.0) * scale + offset), 0.0, 1.0) ** (1.0 / gam)
+
+        if opacity >= 0.999:
+            return (lut * 255.0 + 0.5).astype(np.uint8)
+        return np.clip(x * (1.0 - opacity) + (lut * 255.0) * opacity + 0.5, 0, 255).astype(np.uint8)
+
     def apply(self, img: QImage) -> QImage:
         """Apply exposure, offset, and gamma adjustment to a QImage with high-speed LUT."""
         if not self.visible or self.opacity <= 0.0:
             return img
 
-        # Compute 256-entry lookup table (LUT) with O(1) opacity pre-blending
-        x = np.arange(256, dtype=np.float32)
-        scale = float(2.0 ** self.exposure)
-        gam = max(0.001, float(self.gamma))
-        lut = np.clip(((x / 255.0) * scale + self.offset), 0.0, 1.0) ** (1.0 / gam)
-
-        if self.opacity >= 0.999:
-            lut_u8 = (lut * 255.0 + 0.5).astype(np.uint8)
-        else:
-            lut_u8 = np.clip(x * (1.0 - self.opacity) + (lut * 255.0) * self.opacity + 0.5, 0, 255).astype(np.uint8)
+        lut_u8 = self.compute_lut_u8(self.exposure, self.offset, self.gamma, self.opacity)
 
         w, h = img.width(), img.height()
         if w <= 0 or h <= 0:

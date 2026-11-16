@@ -15,6 +15,7 @@ class TintLayer(BaseLayer):
     """Adjustment layer for tinting image tones with optional luminance preservation."""
 
     LAYER_TYPE = "Tint"
+    SHADER_FILE = "tint.frag"
     ICON_NAME = "layer_tint"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/><circle cx="12" cy="14" r="2" fill="{color}"/></svg>'
     CLI_FLAG = "--add_tint"

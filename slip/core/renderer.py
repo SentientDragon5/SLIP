@@ -5,7 +5,7 @@ Decoupled from GUI viewports, capable of running headlessly in tests, CLI, and r
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter, QColor, QPixmap, QBrush
-from slip.layers.base_layer import BaseLayer
+from slip.core.render_spec import RenderSpec
 
 
 class SlipRenderer:
@@ -40,8 +40,8 @@ class SlipRenderer:
         return cls.create_checker_brush(tile_size)
 
     @classmethod
-    def render_layer(cls, layer: BaseLayer, target: QImage):
-        """Recursively render a single layer into the target buffer."""
+    def render_layer(cls, layer, target: QImage):
+        """Recursively render a single materialized layer view into the target buffer."""
         if not getattr(layer, "visible", True) or getattr(layer, "opacity", 1.0) <= 0.0:
             return
         layer.render(target, render_child_fn=cls.render_layer)
@@ -49,24 +49,19 @@ class SlipRenderer:
     @classmethod
     def render(
         cls,
-        layers: list[BaseLayer],
-        width: int,
-        height: int,
-        bg_color: QColor | None = None,
+        spec: RenderSpec,
         target: QImage | None = None,
         include_background: bool = False,
         apply_output_crop: bool = False
     ) -> QImage:
-        """Composite all visible layers from bottom to top.
-        
+        """Composite a RenderSpec snapshot from bottom to top.
+
         Args:
-            layers: List of root layers (index 0 is foremost).
-            width: Document width in pixels.
-            height: Document height in pixels.
-            bg_color: Document background color (None for transparent).
+            spec: Immutable snapshot of the layer hierarchy (built on the GUI thread).
             target: Optional preallocated QImage buffer for zero-allocation rendering.
             include_background: Whether to paint the checkerboard/solid bg directly into buffer.
         """
+        width, height = spec.width, spec.height
         if width <= 0 or height <= 0:
             return QImage()
 
@@ -75,15 +70,19 @@ class SlipRenderer:
 
         if include_background:
             p = QPainter(target)
-            p.fillRect(0, 0, width, height, cls.get_bg_brush(width, height, bg_color))
+            p.fillRect(0, 0, width, height, cls.get_bg_brush(width, height, spec.bg_color))
             p.end()
         else:
             target.fill(Qt.transparent)
 
+        # Materialize renderable views from snapshots (render thread never
+        # touches live layer objects).
+        views = [snapshot.materialize() for snapshot in spec.layers]
+
         # Composite bottom-to-top (index 0 in layers is visually on top)
         # Always-on-top layers (such as GuidesLayer) render after normal layers so they are never occluded
-        normal_layers = [l for l in layers if not getattr(l, "always_on_top", False)]
-        top_layers = [l for l in layers if getattr(l, "always_on_top", False)]
+        normal_layers = [v for v in views if not getattr(v, "always_on_top", False)]
+        top_layers = [v for v in views if getattr(v, "always_on_top", False)]
 
         for layer in reversed(normal_layers):
             cls.render_layer(layer, target)
@@ -93,14 +92,14 @@ class SlipRenderer:
 
         # Apply output CropLayer if requested (e.g. during export)
         if apply_output_crop:
-            crop_layers = [
-                l for l in layers
-                if getattr(l, 'LAYER_TYPE', None) == 'Crop'
-                and getattr(l, 'visible', True)
-                and getattr(l, 'opacity', 1.0) > 0.0
+            crop_views = [
+                v for v in views
+                if getattr(v, 'LAYER_TYPE', None) == 'Crop'
+                and getattr(v, 'visible', True)
+                and getattr(v, 'opacity', 1.0) > 0.0
             ]
-            if crop_layers:
-                active_crop = crop_layers[0]
+            if crop_views:
+                active_crop = crop_views[0]
                 if hasattr(active_crop, 'apply_crop'):
                     target = active_crop.apply_crop(target)
 

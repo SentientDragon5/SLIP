@@ -13,6 +13,7 @@ class BrightnessContrastLayer(BaseLayer):
     """Adjustment layer for Brightness and Contrast with 256-entry lookup table."""
 
     LAYER_TYPE = "Brightness Contrast"
+    SHADER_FILE = "lut.frag"
     ICON_NAME = "layer_brightness"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="{color}"/></svg>'
     CLI_FLAG = "--add_brightness_contrast"
@@ -62,20 +63,7 @@ class BrightnessContrastLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        # Precompute 256-level LUT
-        # Contrast factor formula: factor = (1.01 * (contrast + 1.0)) / (1.01 * (1.0 - contrast))
-        c = max(-0.99, min(0.99, self.contrast))
-        factor = (1.01 * (c + 1.0)) / (1.01 * (1.0 - c))
-        b_offset = self.brightness * 255.0
-
-        x = np.arange(256, dtype=np.float32)
-        lut_vals = np.clip((x - 128.0) * factor + 128.0 + b_offset, 0.0, 255.0)
-
-        op = float(self.opacity)
-        if op < 1.0:
-            lut = np.clip(x * (1.0 - op) + lut_vals * op + 0.5, 0, 255).astype(np.uint8)
-        else:
-            lut = np.clip(lut_vals + 0.5, 0, 255).astype(np.uint8)
+        lut = self.compute_lut_u8(self.brightness, self.contrast, self.opacity)
 
         ptr = img.bits()
         arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
@@ -83,6 +71,22 @@ class BrightnessContrastLayer(BaseLayer):
         arr[:, :, :3] = lut[arr[:, :, :3]]
 
         return img
+
+    @classmethod
+    def compute_lut_u8(cls, brightness: float, contrast: float, opacity: float) -> np.ndarray:
+        """256-entry uint8 lookup table shared by the CPU renderer and GPU LUT texture."""
+        # Contrast factor formula: factor = (1.01 * (contrast + 1.0)) / (1.01 * (1.0 - contrast))
+        c = max(-0.99, min(0.99, contrast))
+        factor = (1.01 * (c + 1.0)) / (1.01 * (1.0 - c))
+        b_offset = brightness * 255.0
+
+        x = np.arange(256, dtype=np.float32)
+        lut_vals = np.clip((x - 128.0) * factor + 128.0 + b_offset, 0.0, 255.0)
+
+        op = float(opacity)
+        if op < 1.0:
+            return np.clip(x * (1.0 - op) + lut_vals * op + 0.5, 0, 255).astype(np.uint8)
+        return np.clip(lut_vals + 0.5, 0, 255).astype(np.uint8)
 
     def __repr__(self) -> str:
         return f"<BrightnessContrastLayer '{self.name}' brightness={self.brightness:.2f} contrast={self.contrast:.2f}>"

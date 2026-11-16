@@ -12,6 +12,7 @@ from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_row, make_reset_btn
 )
+from slip.ui.field_editors import Vector2Edit
 from slip.ui.theme import COLOR_HIGHLIGHT
 
 
@@ -63,6 +64,12 @@ class CropLayer(TransformLayer):
             w, h = 1920, 1080
         return cls(name="Crop", width=w, height=h)
 
+    def set_size(self, width: float, height: float):
+        """Set the crop window dimensions in pixels."""
+        self.width = max(1, int(round(width)))
+        self.height = max(1, int(round(height)))
+        self.changed.emit()
+
     def set_aspect_preset(self, preset_name: str):
         self.aspect_preset = preset_name
         ratio = None
@@ -76,10 +83,20 @@ class CropLayer(TransformLayer):
             self.width = new_w
         self.changed.emit()
 
+    def get_window_size(self) -> tuple[float, float]:
+        """On-screen crop window size in document pixels (dimension x scale, clamped >= 1).
+
+        Single source of truth shared by the renderer, the crop overlay, and any
+        rect framing the crop, so the framed rectangles can never drift apart.
+        """
+        return (
+            max(1.0, float(self.width) * float(self.scale_x)),
+            max(1.0, float(self.height) * float(self.scale_y)),
+        )
+
     def get_crop_rect(self, source_w: int, source_h: int) -> tuple[float, float, float, float]:
         """Return (left, top, crop_w, crop_h) in document coordinate space."""
-        cw = max(1.0, float(self.width) * float(self.scale_x))
-        ch = max(1.0, float(self.height) * float(self.scale_y))
+        cw, ch = self.get_window_size()
         cx = source_w / 2.0 + self.x
         cy = source_h / 2.0 + self.y
         left = cx - cw / 2.0
@@ -137,12 +154,49 @@ class CropLayer(TransformLayer):
 
         def on_aspect_changed(text):
             self.set_aspect_preset(text)
+            # Preset drives the size link state: Freeform unlocks, ratios lock
+            size_edit.set_locked(text != "Freeform")
 
         aspect_combo.currentTextChanged.connect(on_aspect_changed)
         layout.addWidget(inspector_row("Aspect Ratio", aspect_combo))
 
-        # Include standard Transform controls (Position, Rotation, Scale, Dimensions)
-        transform_widget = super().create_inspector_widget(parent=widget)
+        # Crop Size: editable pixel dimensions with aspect-ratio lock
+        size_edit = Vector2Edit(
+            suffix=" px", single_step=1.0, has_link=True,
+            min_val=1.0, max_val=10000.0, x_label="W", y_label="H"
+        )
+        size_edit.set_values(float(self.width), float(self.height))
+        size_edit.set_locked(self.aspect_preset != "Freeform")
+
+        def on_size_changed(w, h):
+            if getattr(widget, "_internal_updating", False):
+                return
+            self.set_size(w, h)
+
+        size_edit.valueChanged.connect(on_size_changed)
+        layout.addWidget(inspector_row("Size", size_edit))
+
+        # Real-time synchronization when gizmo, presets, or undo change the crop size
+        def sync_size():
+            if getattr(widget, "_internal_updating", False):
+                return
+            widget._internal_updating = True
+            try:
+                size_edit.set_values(float(self.width), float(self.height))
+            finally:
+                widget._internal_updating = False
+
+        def _safe_disconnect():
+            try:
+                self.changed.disconnect(sync_size)
+            except (RuntimeError, TypeError):
+                pass
+
+        self.changed.connect(sync_size)
+        widget.destroyed.connect(_safe_disconnect)
+
+        # Include standard Transform controls (Position, Rotation, Scale)
+        transform_widget = super().create_inspector_widget(parent=widget, show_size=False)
         if transform_widget:
             layout.addWidget(transform_widget)
 

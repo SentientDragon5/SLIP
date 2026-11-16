@@ -13,6 +13,7 @@ class ColorizeLayer(BaseLayer):
     """Adjustment layer tinting luminance with a single target color."""
 
     LAYER_TYPE = "Colorize"
+    SHADER_FILE = "colorize.frag"
     ICON_NAME = "layer_colorize"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M19 11l-8-8-8.5 8.5a2.12 2.12 0 0 0 0 3l5 5a2.12 2.12 0 0 0 3 0L19 11z"/><path d="M5 2c5 5 4 9 4 9"/><path d="M22 22l-3-3"/></svg>'
     CLI_FLAG = "--add_colorize"

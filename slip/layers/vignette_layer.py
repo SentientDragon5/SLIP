@@ -15,13 +15,13 @@ class VignetteLayer(BaseLayer):
     """Filter layer applying optical vignette shading towards image corners."""
 
     LAYER_TYPE = "Vignette"
+    SHADER_FILE = "vignette.frag"
     ICON_NAME = "layer_vignette"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="6" stroke-dasharray="2 2"/></svg>'
     CLI_FLAG = "--add_vignette"
     MENU_PARENT = ("&Filter",)
     MENU_LABEL = "&Vignette"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("amount", "radius", "softness", "color")
     LAYER_PROPERTIES = ("amount", "radius", "softness", "roundness", "feather", "color")
 
     def __init__(
@@ -36,7 +36,6 @@ class VignetteLayer(BaseLayer):
     ):
         super().__init__(name=name)
         self.amount = float(amount)      # -1.0 (lightening) to 1.0 (darkening)
-        self.radius = max(0.1, float(radius))    # 0.1 to 2.0
         self.radius = max(0.05, float(radius))    # 0.05 to 2.5
         self.softness = max(0.01, float(softness))  # 0.01 to 1.0
         self.roundness = float(roundness)  # -1.0 (stretched/rectangular) to +1.0 (perfectly circular)
@@ -61,11 +60,9 @@ class VignetteLayer(BaseLayer):
         layout.addWidget(inspector_spin_row("Amount", -1.0, 1.0, 0.05, 0.6, "", lambda: self.amount, set_amt, 2))
 
         def set_rad(v):
-            self.radius = max(0.1, v)
             self.radius = max(0.05, v)
             self.changed.emit()
 
-        layout.addWidget(inspector_spin_row("Radius", 0.1, 2.0, 0.05, 0.8, "", lambda: self.radius, set_rad, 2))
         layout.addWidget(inspector_spin_row("Radius", 0.05, 2.5, 0.05, 0.8, "", lambda: self.radius, set_rad, 2))
 
         def set_soft(v):
@@ -103,19 +100,7 @@ class VignetteLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        # Cached normalized radial distance from center
-        if not hasattr(VignetteLayer, "_DIST_CACHE"):
-            VignetteLayer._DIST_CACHE = {}
         aspect = w / float(h) if h > 0 else 1.0
-
-        if (w, h) in VignetteLayer._DIST_CACHE:
-            dist = VignetteLayer._DIST_CACHE[(w, h)]
-        else:
-            y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-            aspect = w / float(h) if h > 0 else 1.0
-            x_coords = np.linspace(-aspect, aspect, w, dtype=np.float32)[None, :]
-            dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
-            VignetteLayer._DIST_CACHE[(w, h)] = dist
         # Normalized coordinates from center [-1, 1]
         y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
         # When roundness == 0: conform to canvas aspect ratio (elliptical)
@@ -124,14 +109,11 @@ class VignetteLayer(BaseLayer):
         x_aspect = (1.0 - self.roundness) * aspect + self.roundness * 1.0
         x_coords = np.linspace(-x_aspect, x_aspect, w, dtype=np.float32)[None, :]
 
-        # Smooth falloff mask
-        # inner = radius * (1.0 - softness), outer = radius
         # Distance metric
         dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
 
         # Smooth falloff mask calculated with softness and feather
         inner = self.radius * (1.0 - self.softness * 0.5)
-        outer = self.radius + self.softness * 0.5
         outer = self.radius + self.softness * (0.2 + self.feather * 0.8)
         if outer <= inner:
             outer = inner + 0.01

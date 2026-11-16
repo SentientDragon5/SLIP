@@ -15,6 +15,7 @@ class HeightmapLayer(BaseLayer):
     """Adjustment layer converting input imagery to grayscale heightmap."""
 
     LAYER_TYPE = "Heightmap"
+    SHADER_FILE = "heightmap.frag"
     ICON_NAME = "layer_heightmap"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"/><path d="M4 16l4-8 4 4 4-8 4 12"/></svg>'
     CLI_FLAG = "--add_heightmap"
@@ -69,12 +70,6 @@ class HeightmapLayer(BaseLayer):
 
     def apply(self, img: QImage) -> QImage:
         """Convert input buffer to grayscale heightmap."""
-        from slip.core.debug_log import debug_log
-        debug_log(
-            f"Heightmap.apply layer={self.name!r} visible={self.visible} "
-            f"opacity={self.opacity:.2f} strength={self.strength:.2f} invert={self.invert} "
-            f"target={img.width()}x{img.height()}"
-        )
         if not self.visible or self.opacity <= 0.0:
             return img
 

@@ -19,6 +19,7 @@ from slip.layers.import_layer import ImportLayer
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.image_loader import ImageLoader
 from slip.core.renderer import SlipRenderer
+from slip.core.render_spec import RenderSpec
 from slip.ui.icons import get_icon, get_pixmap
 from slip.ui.theme import (
     COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_ELEVATED, COLOR_BG_INPUT,
@@ -212,11 +213,14 @@ class OutputTextureCardWidget(QFrame):
         preview = output_tex.preview_image
         if (preview is None or preview.isNull()) and output_tex.layers and output_tex.width > 0 and output_tex.height > 0:
             try:
-                preview = SlipRenderer.render(
+                spec = RenderSpec.from_layers(
                     output_tex.layers,
                     output_tex.width,
                     output_tex.height,
-                    bg_color=output_tex.bg_color,
+                    output_tex.bg_color,
+                )
+                preview = SlipRenderer.render(
+                    spec,
                     include_background=(output_tex.bg_color is not None),
                 )
                 output_tex.preview_image = preview

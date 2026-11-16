@@ -1,15 +1,16 @@
 import os
 import sys
-from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QThreadPool
+from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
 from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
 from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem,
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 )
 from slip.layers.base_layer import BaseLayer
 from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
-from slip.core.render_worker import RenderWorkerSignals, AsyncRenderTask
+from slip.core.render_thread import RenderThread
+from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
 from slip.ui.crop_overlay import CropOverlayItem
@@ -186,6 +187,13 @@ class CanvasView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setAcceptDrops(True)
+        # Large-document repaint hygiene: BoundingRectViewportUpdate avoids the
+        # scroll bit-blit stale-strip artifacts of MinimalViewportUpdate; the
+        # optimization flags skip pointless painter state churn and AA setup
+        # during scroll-driven repaints.
+        self.setViewportUpdateMode(QGraphicsView.BoundingRectViewportUpdate)
+        self.setOptimizationFlag(QGraphicsView.DontSavePainterState, True)
+        self.setOptimizationFlag(QGraphicsView.DontAdjustForAntialiasing, True)
 
         self.layer_tree = layer_tree
         self._composite_item = None
@@ -211,19 +219,23 @@ class CanvasView(QGraphicsView):
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
-        # Decoupled Asynchronous Compositing Pipeline
-        self._render_signals = RenderWorkerSignals()
-        self._render_signals.finished.connect(self._on_async_render_finished)
-        self._render_signals.error.connect(self._on_async_render_error)
-        self._is_rendering_async = False
-        self._pending_render = False
+        # Decoupled Asynchronous Compositing Pipeline (persistent render thread)
+        self._render_thread = RenderThread()
+        self._render_thread.render_done.connect(self._on_thread_render_done)
+        self._render_thread.render_failed.connect(self._on_thread_render_failed)
+        self._render_thread.gpu_fallback.connect(self._on_gpu_fallback)
+        self._render_thread.gpu_notice.connect(self._on_gpu_notice)
+        self._render_thread.start()
+        app_instance = QApplication.instance()
+        if app_instance is not None:
+            app_instance.aboutToQuit.connect(self._shutdown_render_thread)
         self._render_request_id = 0
         self._last_rendered_id = 0
-
+        # ~30 FPS throttling during drag
         self._throttle_timer = QTimer(self)
         self._throttle_timer.setSingleShot(True)
-        self._throttle_timer.timeout.connect(self._start_async_render)
-        self._throttle_interval_ms = 33  # ~30 FPS throttling during drag
+        self._throttle_timer.timeout.connect(self._post_render_request)
+        self._throttle_interval_ms = 33
 
         # Welcome Menu / VS Code-Style Start Overlay
         self._empty_state = CanvasEmptyOverlay(self)
@@ -337,72 +349,41 @@ class CanvasView(QGraphicsView):
             self._bg_rect_item.setBrush(SlipRenderer.get_bg_brush(self.canvas_width, self.canvas_height, color))
 
     def request_render(self, delay_ms: int | None = None):
-        """Schedule an asynchronous background composite render decoupled from UI/Gizmo interactions."""
+        """Schedule an asynchronous composite render decoupled from UI/Gizmo interactions."""
         if delay_ms is None:
             delay_ms = self._throttle_interval_ms
-
-        if self._is_rendering_async:
-            self._pending_render = True
-            return
 
         if delay_ms <= 0:
             if self._throttle_timer.isActive():
                 self._throttle_timer.stop()
-            self._start_async_render()
+            self._post_render_request()
         else:
             if not self._throttle_timer.isActive():
                 self._throttle_timer.start(delay_ms)
 
-    def _start_async_render(self):
-        """Dispatch a background render task to QThreadPool."""
+    def _post_render_request(self):
+        """Build an immutable snapshot of the document and submit it to the render thread."""
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             return
         if self.layer_tree and self.layer_tree.active_output is None:
             return
 
-        if self._is_rendering_async:
-            self._pending_render = True
-            return
-
-        self._is_rendering_async = True
         self._render_request_id += 1
-        req_id = self._render_request_id
-
-        source_layers = list(self.layer_tree.root_layers) if self.layer_tree else []
-        task = AsyncRenderTask(
-            signals=self._render_signals,
-            layers=source_layers,
-            width=self.canvas_width,
-            height=self.canvas_height,
-            bg_color=self.bg_color,
-            request_id=req_id
+        spec = RenderSpec.from_layers(
+            self.layer_tree.root_layers if self.layer_tree else [],
+            self.canvas_width,
+            self.canvas_height,
+            self.bg_color
         )
-        QThreadPool.globalInstance().start(task)
+        self._render_thread.submit(spec, self._render_request_id)
 
-    def _debug_composite_stats(self, comp: QImage, tag: str):
-        """TEMPORARY diagnostic: log layer stack and composite gray-check to slip_debug.log. Remove after heightmap investigation."""
-        from slip.core.debug_log import debug_log
-        try:
-            stack = [
-                f"{getattr(l, 'LAYER_TYPE', '?')}:{l.name!r}(vis={getattr(l, 'visible', '?')},op={getattr(l, 'opacity', -1):.2f})"
-                for l in (self.layer_tree.root_layers if self.layer_tree else [])
-            ]
-            small = comp.scaled(48, 48, Qt.IgnoreAspectRatio, Qt.FastTransformation).convertToFormat(QImage.Format.Format_ARGB32)
-            import numpy as np
-            arr = np.frombuffer(small.bits(), dtype=np.uint8, count=small.sizeInBytes()).reshape(48, 48, 4)
-            mask = arr[:, :, 3] == 255
-            if mask.any():
-                chans = arr[mask, :3].astype(int)
-                spread = int(np.abs(chans[:, 0] - chans[:, 1]).max() + np.abs(chans[:, 1] - chans[:, 2]).max())
-                gray = "GRAY" if spread == 0 else "COLOR"
-            else:
-                gray = "EMPTY"
-            debug_log(f"Composite[{tag}] {comp.width()}x{comp.height()} result={gray} stack=[{'; '.join(stack)}]")
-        except Exception as e:
-            debug_log(f"Composite[{tag}] stats error: {e}")
+    def _present_composite(self, comp: QImage, req_id: int, tag: str):
+        """Apply a completed composite to the canvas.
 
-    def _on_async_render_finished(self, comp: QImage, req_id: int):
-        """Handle completed background render from worker thread."""
+        Single presentation path shared by synchronous and asynchronous renders,
+        guarded by request-id ordering so a stale frame can never overwrite a
+        newer one.
+        """
         if req_id >= self._last_rendered_id and not comp.isNull():
             self._last_rendered_id = req_id
             self._last_composite_img = comp.copy()
@@ -421,18 +402,18 @@ class CanvasView(QGraphicsView):
 
             self._composite_item.setPos(-self.canvas_width / 2.0, -self.canvas_height / 2.0)
             self._update_empty_state()
-            self._debug_composite_stats(comp, "async")
-        self._is_rendering_async = False
 
-        if self._pending_render:
-            self._pending_render = False
-            self._start_async_render()
+    def _on_thread_render_done(self, comp: QImage, seq: int):
+        """Handle completed render from the render thread."""
+        self._present_composite(comp, seq, "async")
 
-    def _on_async_render_error(self, message: str, req_id: int):
-        """Fail fast: surface background render failures instead of silently freezing the pipeline."""
-        # Reset the in-flight flag so future render requests are not dropped forever
-        self._is_rendering_async = False
+    def _on_thread_render_failed(self, message: str, seq: int):
+        """Fail fast: surface render failures instead of silently freezing the pipeline.
 
+        The render thread keeps running after a failure and newer requests still
+        render, so the preview can never be left stale by an error. The stale
+        last-good frame remains on screen until a newer result arrives.
+        """
         first_line = message.splitlines()[0] if message else "unknown error"
         print(f"[SLIP] Async render failed: {message}", file=sys.stderr)
 
@@ -440,8 +421,33 @@ class CanvasView(QGraphicsView):
         SlipStatusBar.start_activity(task)
         QTimer.singleShot(6000, lambda: SlipStatusBar.finish_activity(task))
 
+    def _on_gpu_fallback(self, message: str):
+        """Surface GPU renderer fallback notices without interrupting the workflow."""
+        self._show_gpu_status(message)
+
+    def _on_gpu_notice(self, message: str):
+        """Surface informational GPU status (activation adapter, routing hints)."""
+        self._show_gpu_status(message)
+
+    def _show_gpu_status(self, message: str):
+        print(f"[SLIP] {message}", file=sys.stderr)
+        SlipStatusBar.start_activity(message)
+        QTimer.singleShot(6000, lambda: SlipStatusBar.finish_activity(message))
+
+    def _shutdown_render_thread(self):
+        """Stop the render thread cleanly at application shutdown."""
+        if getattr(self, "_render_thread", None) is not None:
+            self._render_thread.stop()
+            self._render_thread.wait(2000)
+            self._render_thread = None
+
     def render_composite(self, immediate: bool = False):
-        """Re-composite all visible layers using the decoupled headless SlipRenderer."""
+        """Re-composite all visible layers via the persistent render thread.
+
+        immediate=True bypasses the drag throttle and posts straight away; the
+        result still arrives through _on_thread_render_done, so there is exactly
+        one presentation path.
+        """
         if self._throttle_timer.isActive():
             self._throttle_timer.stop()
 
@@ -450,41 +456,7 @@ class CanvasView(QGraphicsView):
             return
 
         if immediate:
-            self._pending_render = False
-            if self.canvas_width <= 0 or self.canvas_height <= 0:
-                self._update_empty_state()
-                return
-
-            if (not hasattr(self, "_cached_target_img") or self._cached_target_img is None or
-                self._cached_target_img.width() != self.canvas_width or
-                self._cached_target_img.height() != self.canvas_height or
-                self._cached_target_img.format() != QImage.Format_ARGB32_Premultiplied):
-                self._cached_target_img = QImage(self.canvas_width, self.canvas_height, QImage.Format_ARGB32_Premultiplied)
-
-            source_layers = self.layer_tree.root_layers if self.layer_tree else []
-            comp = SlipRenderer.render(source_layers, self.canvas_width, self.canvas_height, target=self._cached_target_img)
-            self._last_composite_img = comp.copy()
-            if hasattr(self, "crop_overlay"):
-                self.crop_overlay.update_overlay()
-
-            if self.layer_tree and self.layer_tree.active_output is not None:
-                self.layer_tree.active_output.preview_image = comp.copy()
-                self.layer_tree.output_preview_updated.emit(self.layer_tree.active_output)
-
-            self._render_request_id += 1
-            self._last_rendered_id = self._render_request_id
-
-            pixmap = QPixmap.fromImage(comp)
-            if self._composite_item is None:
-                self._composite_item = self.scene().addPixmap(pixmap)
-                self._composite_item.setTransformationMode(Qt.FastTransformation)
-                self._composite_item.setZValue(0)
-            else:
-                self._composite_item.setPixmap(pixmap)
-
-            self._composite_item.setPos(-self.canvas_width / 2.0, -self.canvas_height / 2.0)
-            self._update_empty_state()
-            self._debug_composite_stats(comp, "immediate")
+            self._post_render_request()
         else:
             self.request_render()
 

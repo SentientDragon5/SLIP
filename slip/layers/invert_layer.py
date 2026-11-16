@@ -13,6 +13,7 @@ class InvertLayer(BaseLayer):
     """Adjustment layer for inverting color channels (negative effect)."""
 
     LAYER_TYPE = "Invert"
+    SHADER_FILE = "invert.frag"
     ICON_NAME = "layer_invert"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><polygon points="3,3 21,3 21,21" fill="{color}"/></svg>'
     CLI_FLAG = "--add_invert"

@@ -17,6 +17,7 @@ class NormalMapLayer(BaseLayer):
     """Filter layer converting heightmap luminance into a tangent-space normal map."""
 
     LAYER_TYPE = "Normal Map"
+    SHADER_FILE = "normal_map.frag"
     ICON_NAME = "layer_normal_map"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/><circle cx="12" cy="12" r="2" fill="{color}"/></svg>'
     CLI_FLAG = "--add_normal_map"

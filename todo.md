@@ -126,3 +126,37 @@ An output texture is a collection of layers with inputs (the current layer tree)
 - [ ] Codebase Cleanup & Packaging:
   - [ ] Eliminate dead code and redundant math pathways across adjustment layers.
   - [ ] Build production executable (`slip.exe`) via PyInstaller/Nuitka into `/builds/`.
+
+## 7. Canvas Performance & Overlay Rendering (large documents)
+
+- [x] Extreme pan/zoom lag on large documents (5712x4284 test image):
+  - Reason: panning does not re-composite (correct), but every pan step repaints the
+    viewport and `CropOverlayItem.paint()` (`slip/ui/crop_overlay.py`) unconditionally
+    draws TWO full-resolution document images per repaint (grayscale bleed + full-color
+    portal pass) while ignoring `option.exposedRect` — at fit-zoom that is ~3x 98 MB of
+    software-raster work per pan step. Additionally `_get_grayscale_bleed_image()` never
+    got a cache hit (its key included the QImage `cacheKey()`, which `bits()` access
+    bumps every call — see note below), so a 98 MB NumPy grayscale rebuild ran on
+    nearly every frame.
+  - Fix (shipped): `paint()` now clips all passes to `option.exposedRect` via
+    `ItemUsesExtendedStyleOption` (portal passes use `Qt.IntersectClip` so the exposed
+    clip survives the crop-window clip); grayscale cache keys on the composite's
+    identity (with the source retained so `id()` stays valid). Grayscale rebuild now
+    happens only when a new composite frame arrives, and repaint cost is proportional
+    to the visible viewport, not the document.
+- [x] Crop gray-out overlay disappears when panning past the crop window's right border:
+  - Reason: `CropOverlayItem` spans the whole document bounding rect and called
+    `update()` (full-item invalidation) on every composite present, while the view ran
+    Qt's default `MinimalViewportUpdate`. Full-item dirty regions coalesced across
+    scroll bit-blits left stale un-repainted strips (pixels from before the overlay
+    painted), which the scroll blit then propagated.
+  - Fix (shipped): `CanvasView` now uses `BoundingRectViewportUpdate` (no scroll
+    bit-blit; dirty regions are always repainted) plus `DontSavePainterState` and
+    `DontAdjustForAntialiasing` optimization flags. Verified by new
+    `tests/test_crop_overlay.py` (exposed-rect clipping, portal correctness, gray
+    luminance, cache reuse/invalidation — 5 tests).
+  - Note for future canvas work: QImage `cacheKey()` is NOT stable across `bits()`
+    access; never use it as a cache key for buffers we read via `bits()`.
+
+
+
