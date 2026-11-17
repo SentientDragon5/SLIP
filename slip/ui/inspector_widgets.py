@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QCheckBox
+    QPushButton, QCheckBox, QMenu, QApplication
 )
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
@@ -43,8 +43,90 @@ def inspector_header(text: str) -> QLabel:
     return lbl
 
 
+def _property_current_text(field: QWidget) -> str | None:
+    """Serialize a field editor's current value to clipboard text ("x, y" for vector fields)."""
+    if hasattr(field, "spin_x") and hasattr(field, "spin_y"):
+        return f"{field.spin_x.value():g}, {field.spin_y.value():g}"
+    if hasattr(field, "value") and callable(field.value):
+        try:
+            return f"{field.value():g}"
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _property_apply_text(field: QWidget, text: str):
+    """Apply pasted numeric text to a field editor (single value or "x, y" vector)."""
+    import re
+
+    numbers = [float(m) for m in re.findall(r"-?\d+(?:\.\d+)?(?:e-?\d+)?", text.replace(",", " "))[:2]]
+    if not numbers:
+        return
+    if hasattr(field, "spin_x") and hasattr(field, "spin_y"):
+        if len(numbers) >= 2:
+            field.set_values(numbers[0], numbers[1])
+        else:
+            field.set_values(numbers[0], numbers[0])
+        # set_values suppresses valueChanged by design; emit manually so the
+        # layer property actually updates on paste.
+        field.valueChanged.emit(field.spin_x.value(), field.spin_y.value())
+    elif hasattr(field, "setValue"):
+        field.setValue(numbers[0])
+
+
+def _property_reset(field: QWidget, reset_btn: QPushButton | None):
+    """Revert a field editor to its default (reset button click, or attached default)."""
+    if reset_btn is not None:
+        reset_btn.click()
+        return
+    if hasattr(field, "spin_x") and hasattr(field, "spin_y"):
+        defaults = getattr(field, "_property_defaults", None)
+        if defaults:
+            field.set_values(defaults[0], defaults[1])
+    elif hasattr(field, "setValue"):
+        default = getattr(field, "_property_default", None)
+        if default is not None:
+            field.setValue(default)
+
+
+def _show_property_menu(label: QLabel, field: QWidget, reset_btn: QPushButton | None):
+    """Godot-style property context menu: Copy / Cut / Paste / Reset."""
+    current = _property_current_text(field)
+    has_default = (
+        reset_btn is not None
+        or getattr(field, "_property_default", None) is not None
+        or getattr(field, "_property_defaults", None) is not None
+    )
+
+    menu = QMenu(label)
+    act_copy = menu.addAction("Copy")
+    act_cut = menu.addAction("Cut")
+    act_paste = menu.addAction("Paste")
+    menu.addSeparator()
+    act_reset = menu.addAction("Reset")
+    act_copy.setEnabled(current is not None)
+    act_cut.setEnabled(current is not None and has_default)
+    act_reset.setEnabled(has_default)
+
+    chosen = menu.exec(label.mapToGlobal(label.rect().bottomLeft()))
+    if chosen is None:
+        return
+    if chosen is act_copy and current is not None:
+        QApplication.clipboard().setText(current)
+    elif chosen is act_cut and current is not None and has_default:
+        QApplication.clipboard().setText(current)
+        _property_reset(field, reset_btn)
+    elif chosen is act_paste:
+        _property_apply_text(field, QApplication.clipboard().text())
+    elif chosen is act_reset:
+        _property_reset(field, reset_btn)
+
+
 def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> QWidget:
-    """Standard inspector row with fixed label, field widget, and optional reset button."""
+    """Standard inspector row with fixed label, field widget, and optional reset button.
+
+    The label hosts a Godot-style property context menu (Copy/Cut/Paste/Reset).
+    """
     row = QWidget()
     rl = QHBoxLayout(row)
     rl.setContentsMargins(0, 2, 0, 2)
@@ -54,6 +136,8 @@ def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> 
     lbl.setFixedWidth(68)
     lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
     lbl.setStyleSheet("color: #8E95A5; font-size: 11px; padding-top: 3px;")
+    lbl.setContextMenuPolicy(Qt.CustomContextMenu)
+    lbl.customContextMenuRequested.connect(lambda pos, l=lbl, f=field, r=reset_btn: _show_property_menu(l, f, r))
     rl.addWidget(lbl)
     rl.addWidget(field, 1)
 
@@ -72,6 +156,7 @@ def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: 
                               suffix: str, get_val: callable, set_val: callable, decimals: int = 2) -> QWidget:
     """Create a synchronized slider + draggable spinbox inspector row with reset button."""
     widget = FloatSliderSpinBox(min_val, max_val, step, default_val, decimals, suffix)
+    widget._property_default = default_val
     current = get_val()
     widget.setValue(current)
 
@@ -94,6 +179,7 @@ def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, 
         return inspector_slider_spin_row(label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals)
 
     spin = DraggableDoubleSpinBox()
+    spin._property_default = default_val
     spin.setRange(min_val, max_val)
     spin.setSingleStep(step)
     spin.setDecimals(decimals)

@@ -98,6 +98,25 @@ class RemoveBackgroundLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): color-distance keying masks alpha only (straight stage needs no premultiply)."""
+        rgb = arr[:, :, :3]
+        kr = self.key_color.red() / 255.0
+        kg = self.key_color.green() / 255.0
+        kb = self.key_color.blue() / 255.0
+
+        # Same normalized distance as the u8 path (441.673 == 255 * sqrt(3))
+        dist = np.sqrt((rgb[:, :, 0] - kr) ** 2 + (rgb[:, :, 1] - kg) ** 2 + (rgb[:, :, 2] - kb) ** 2) / np.sqrt(3.0)
+
+        # Mask: 0 = transparent (matching key color), 1 = opaque
+        feather = max(0.001, self.feather)
+        mask = np.clip((dist - self.tolerance) / feather, 0.0, 1.0)
+
+        # Modulate alpha channel with layer opacity
+        current_alpha = arr[:, :, 3]
+        target_alpha = current_alpha * mask
+        arr[:, :, 3] = current_alpha * (1.0 - self.opacity) + target_alpha * self.opacity
+
     def __repr__(self) -> str:
         return f"<RemoveBackgroundLayer '{self.name}' key={self.key_color.name()} tol={self.tolerance:.2f}>"
 

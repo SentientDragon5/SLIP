@@ -151,5 +151,37 @@ class VignetteLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): radial smoothstep mask pulling toward the vignette color."""
+        h, w = arr.shape[0], arr.shape[1]
+        aspect = w / float(h) if h > 0 else 1.0
+        y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        x_aspect = (1.0 - self.roundness) * aspect + self.roundness * 1.0
+        x_coords = np.linspace(-x_aspect, x_aspect, w, dtype=np.float32)[None, :]
+
+        dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
+
+        inner = self.radius * (1.0 - self.softness * 0.5)
+        outer = self.radius + self.softness * (0.2 + self.feather * 0.8)
+        if outer <= inner:
+            outer = inner + 0.01
+
+        mask = np.clip((dist - inner) / (outer - inner), 0.0, 1.0)
+        mask = mask * mask * (3.0 - 2.0 * mask)
+        if abs(self.feather - 0.5) > 0.01:
+            power = np.exp((0.5 - self.feather) * 2.0)
+            mask = np.power(mask, power)
+
+        falloff = mask * abs(self.amount) * self.opacity
+        tr, tg, tb = self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0
+
+        rgb = arr[:, :, :3]
+        if self.amount > 0:
+            # Darkening / tinting towards vignette color
+            arr[:, :, :3] = rgb * (1.0 - falloff[..., None]) + np.array([tr, tg, tb], dtype=np.float32) * falloff[..., None]
+        else:
+            # Lightening / tinting outwards
+            arr[:, :, :3] = rgb + (1.0 - rgb) * falloff[..., None]
+
     def __repr__(self) -> str:
         return f"<VignetteLayer '{self.name}' amount={self.amount:.2f} radius={self.radius:.2f}>"

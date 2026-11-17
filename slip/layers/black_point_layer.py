@@ -92,6 +92,19 @@ class BlackPointLayer(BaseLayer):
         orig_u8 = np.arange(256, dtype=np.float32)
         return np.clip(orig_u8 * (1.0 - opacity) + (lut * 255.0) * opacity + 0.5, 0, 255).astype(np.uint8)
 
+    def apply_float(self, arr):
+        """Float mirror of compute_lut_u8: remap [bp, 1] -> [0, 1], pedestal lift, opacity blend."""
+        bp = float(self.black_point)
+        lift = float(self.lift)
+        denom = max(0.001, 1.0 - bp)
+        x = np.clip((arr[:, :, :3] - bp) / denom, 0.0, 1.0) * (1.0 - lift) + lift
+        x = np.clip(x, 0.0, 1.0)
+        op = float(self.opacity)
+        if op < 1.0:
+            arr[:, :, :3] = arr[:, :, :3] * (1.0 - op) + x * op
+        else:
+            arr[:, :, :3] = x
+
     def __repr__(self) -> str:
         return f"<BlackPointLayer '{self.name}' bp={self.black_point:+.3f} lift={self.lift:+.3f}>"
 

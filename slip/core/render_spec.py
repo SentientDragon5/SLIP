@@ -8,10 +8,12 @@ layer classes, so snapshot rendering is behavior-identical to live rendering
 without duplicating any layer logic.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QColor
+
+from slip.core.texture_format import TextureFormat
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ class RenderSpec:
     width: int
     height: int
     bg_color: QColor | None = None
+    format: TextureFormat = TextureFormat()  # declared storage format of the output
 
     @classmethod
     def from_layers(
@@ -74,11 +77,53 @@ class RenderSpec:
         width: int,
         height: int,
         bg_color: QColor | None = None,
+        format: TextureFormat | None = None,
+        outputs=None,
+        owner_output: str | None = None,
     ) -> "RenderSpec":
-        """Build a spec from live root layers (GUI thread only)."""
+        """Build a spec from live root layers (GUI thread only).
+
+        outputs: the document's OutputTexture objects, enabling Render Texture
+        layers to embed the live spec of their referenced output. owner_output
+        seeds the cycle-detection set with the output these root layers belong
+        to. When outputs is None, Render Texture layers snapshot without a
+        nested spec and render transparent.
+        """
+        resolver = {out.name: out for out in (outputs or ())}
+        resolving = {owner_output} if owner_output else set()
+        layers = tuple(cls._snapshot_with_resolution(l, resolver, resolving) for l in (root_layers or ()))
         return cls(
-            layers=tuple(LayerSnapshot.from_layer(l) for l in (root_layers or ())),
+            layers=layers,
             width=int(width),
             height=int(height),
             bg_color=QColor(bg_color) if bg_color is not None else None,
+            format=format if format is not None else TextureFormat(),
+        )
+
+    @classmethod
+    def _snapshot_with_resolution(cls, layer, resolver: dict, resolving: set[str]) -> LayerSnapshot:
+        """Snapshot a layer, resolving Render Texture references against the document."""
+        snap = LayerSnapshot.from_layer(layer)
+        if getattr(layer, "LAYER_TYPE", None) == "Render Texture":
+            target_name = getattr(layer, "output_name", "")
+            nested = cls._build_spec_for_output(resolver.get(target_name), resolver, resolving)
+            snap = replace(snap, state={**snap.state, "nested_spec": nested})
+        return snap
+
+    @classmethod
+    def _build_spec_for_output(cls, output_tex, resolver: dict, resolving: set[str]) -> "RenderSpec | None":
+        """Build the live spec of a referenced output; None when missing or cyclic."""
+        if output_tex is None or output_tex.name in resolving:
+            return None
+        nested_resolving = resolving | {output_tex.name}
+        layers = tuple(
+            cls._snapshot_with_resolution(l, resolver, nested_resolving)
+            for l in output_tex.layers
+        )
+        return cls(
+            layers=layers,
+            width=int(output_tex.width),
+            height=int(output_tex.height),
+            bg_color=QColor(output_tex.bg_color) if output_tex.bg_color is not None else None,
+            format=output_tex.get_effective_format(),
         )

@@ -160,3 +160,15 @@ An output texture is a collection of layers with inputs (the current layer tree)
 
 
 
+- [x] Add a console where i can view the live python output inside the application (similar to how blender works):
+  - `slip/ui/console_panel.py`: `ConsolePanel` dock (bottom area) with a read-only monospace log capturing `sys.stdout` / `sys.stderr` in-process via `_StreamRedirector`.
+  - Every line is timestamped (`[HH:MM:SS]`); stderr lines render in the theme error red; buffered partial writes (print fragments) emit only complete lines; worker-thread prints are marshaled to the GUI thread (QueuedConnection); log is capped at 5000 blocks; Clear button in the header; terminal output still passes through for external debugging.
+  - Tests in `tests/test_console.py` (6).
+Lets remove the fallbacks. We want to cut down the project size. maintain modularity as much as possible. first plan the dependency tree, then review the project code for concision.
+
+lets add a chat window, where an api can be used to chat with an LLM.
+- lets use Gemini API. lets make it so that if this is the first time opening then there is a textbox for pasting api key.
+- then once the user has inputtted api key, use import keyring to save natively
+- once that is in, the chat window should be its own separate module that i could easily remove or change later.
+- use from google import genai. research what model is best for this project. the goal is to be editng the YAML
+- we need to pay special care to formatting and validation.

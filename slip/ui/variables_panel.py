@@ -116,7 +116,7 @@ class OutputTextureCardWidget(QFrame):
         self.is_selected = is_active
         self._drag_start_pos = None
 
-        self.setFixedHeight(72)
+        self.setFixedHeight(86)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_StyledBackground, True)
 
@@ -159,6 +159,12 @@ class OutputTextureCardWidget(QFrame):
         self.meta_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 10px; border: none; background: transparent;")
         info_col.addWidget(self.meta_lbl)
 
+        # Export destination line (hidden when this output does not export)
+        self.path_lbl = QLabel(self)
+        self.path_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 9px; border: none; background: transparent;")
+        self.path_lbl.hide()
+        info_col.addWidget(self.path_lbl)
+
         # Bottom row: Output Type Badge & Active View Indicator
         badge_row = QHBoxLayout()
         badge_row.setContentsMargins(0, 0, 0, 0)
@@ -192,7 +198,21 @@ class OutputTextureCardWidget(QFrame):
 
         layer_count = len(output_tex.all_layers())
         layer_word = "layer" if layer_count == 1 else "layers"
-        self.meta_lbl.setText(f"{output_tex.width} × {output_tex.height}  •  {layer_count} {layer_word}")
+        crop_layer = output_tex.get_visible_crop()
+        eff_w, eff_h = output_tex.get_effective_dimensions()
+        if crop_layer is not None:
+            self.meta_lbl.setText(f"{eff_w} × {eff_h}  •  {layer_count} {layer_word}  •  cropped")
+        else:
+            self.meta_lbl.setText(f"{output_tex.width} × {output_tex.height}  •  {layer_count} {layer_word}")
+
+        export_path = self._export_destination(output_tex)
+        if export_path:
+            metrics = self.path_lbl.fontMetrics()
+            self.path_lbl.setText(metrics.elidedText(export_path, Qt.ElideMiddle, 148))
+            self.path_lbl.setToolTip(export_path)
+            self.path_lbl.show()
+        else:
+            self.path_lbl.hide()
 
         if is_active:
             self.view_badge.setText("IN VIEW")
@@ -212,23 +232,44 @@ class OutputTextureCardWidget(QFrame):
         # Render composite preview if needed
         preview = output_tex.preview_image
         if (preview is None or preview.isNull()) and output_tex.layers and output_tex.width > 0 and output_tex.height > 0:
-            try:
-                spec = RenderSpec.from_layers(
-                    output_tex.layers,
-                    output_tex.width,
-                    output_tex.height,
-                    output_tex.bg_color,
-                )
-                preview = SlipRenderer.render(
-                    spec,
-                    include_background=(output_tex.bg_color is not None),
-                )
-                output_tex.preview_image = preview
-            except Exception:
-                preview = None
+            spec = RenderSpec.from_layers(
+                output_tex.layers,
+                output_tex.width,
+                output_tex.height,
+                output_tex.bg_color,
+                format=output_tex.get_effective_format(),
+                outputs=self.layer_tree.output_textures if self.layer_tree else None,
+                owner_output=output_tex.name,
+            )
+            preview = SlipRenderer.render(
+                spec,
+                include_background=(output_tex.bg_color is not None),
+            )
+            output_tex.preview_image = preview
+
+        # Card previews reflect what an export produces: crop the full-frame
+        # composite when a visible Crop layer overrides the output window.
+        if crop_layer is not None and preview is not None and not preview.isNull():
+            preview = crop_layer.apply_crop(preview)
 
         self.thumb_lbl.setPixmap(render_thumbnail(preview, 54, fallback_icon="output_texture"))
         self._update_style()
+
+    def _export_destination(self, output_tex: OutputTexture) -> str | None:
+        """Resolved export file path for this card's output, or None when not exporting."""
+        for out, path in self.layer_tree.get_export_targets(self._find_project_path()):
+            if out is output_tex:
+                return path
+        return None
+
+    def _find_project_path(self) -> str | None:
+        """Walk up to the main window for the current project path (None while unparented)."""
+        widget = self.parentWidget()
+        while widget is not None:
+            if hasattr(widget, "current_project_path"):
+                return widget.current_project_path
+            widget = widget.parentWidget()
+        return getattr(self.window(), "current_project_path", None)
 
     def set_selected(self, selected: bool):
         if self.is_selected != selected:
@@ -937,6 +978,9 @@ class VariablesPanel(QWidget):
                     out_card.exportRequested.connect(self._on_output_export_requested)
                     self._output_cards.append(out_card)
                     grp_widget.add_card(out_card)
+                    # Re-resolve now that the card is parented: the path label
+                    # needs the project path, unavailable during construction.
+                    out_card.update_content(out_tex, is_active)
                     card_count += 1
 
                 # 2. Imported 2D Texture Variables in this group
@@ -999,12 +1043,12 @@ class VariablesPanel(QWidget):
     # Output Texture Handlers
     # -------------------------------------------------------------------------
 
-    def _add_output_texture(self, group_name: str = "Textures"):
+    def _add_output_texture(self, group_name: str = "Outputs"):
         out = self.layer_tree.add_output_texture(
             name="Output Texture",
             width=512,
             height=512,
-            group=group_name or "Textures",
+            group=group_name or "Outputs",
             select=True,
         )
         self._selected_output = out
@@ -1046,9 +1090,8 @@ class VariablesPanel(QWidget):
         self.outputTextureSelected.emit(dup)
 
     def _on_output_rename_requested(self, output_tex: OutputTexture, new_name: str):
-        from slip.layers.base_layer import get_unique_layer_name
-        existing = [o.name for o in self.layer_tree.output_textures if o is not output_tex]
-        output_tex.name = get_unique_layer_name(new_name, existing)
+        # Routes through rename_output to re-wire Render Texture layer references
+        self.layer_tree.rename_output(output_tex, new_name)
         self.layer_tree.variables_changed.emit()
         self.layer_tree.topology_changed.emit()
         self._commit_undo(f"Rename Output Texture ({output_tex.name})")

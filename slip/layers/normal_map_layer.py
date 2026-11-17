@@ -153,6 +153,56 @@ class NormalMapLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): Sobel gradient on Rec.601 luma, normalized, mapped to [0,1]."""
+        h, w = arr.shape[0], arr.shape[1]
+        if w <= 1 or h <= 1:
+            return
+
+        rgb = arr[:, :, :3]
+        height = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+
+        # Pad heightmap by 1 pixel at edges with border clamping
+        hp = np.pad(height, 1, mode="edge")
+
+        # Vectorized 3x3 Sobel spatial gradient filters (same kernels as apply())
+        gx = (
+            (hp[:-2, 2:] + 2.0 * hp[1:-1, 2:] + hp[2:, 2:])
+            - (hp[:-2, :-2] + 2.0 * hp[1:-1, :-2] + hp[2:, :-2])
+        ) * (1.0 / 8.0)
+
+        gy = (
+            (hp[2:, :-2] + 2.0 * hp[2:, 1:-1] + hp[2:, 2:])
+            - (hp[:-2, :-2] + 2.0 * hp[:-2, 1:-1] + hp[:-2, 2:])
+        ) * (1.0 / 8.0)
+
+        factor = float(self.strength)
+        nx = -gx * factor
+        ny = gy * factor if not self.invert_y else -gy * factor
+        if self.invert_x:
+            nx = -nx
+
+        nz = np.ones_like(gx, dtype=np.float32)
+        inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+        nx *= inv_len
+        ny *= inv_len
+        nz *= inv_len
+
+        # Map tangent-space normal vector [-1, 1] to [0, 1]: nx -> R, ny -> G, nz -> B
+        norm_r = np.clip(nx * 0.5 + 0.5, 0.0, 1.0)
+        norm_g = np.clip(ny * 0.5 + 0.5, 0.0, 1.0)
+        norm_b = np.clip(nz * 0.5 + 0.5, 0.0, 1.0)
+
+        op = float(self.opacity)
+        if op >= 0.999:
+            arr[:, :, 0] = norm_r
+            arr[:, :, 1] = norm_g
+            arr[:, :, 2] = norm_b
+        else:
+            arr[:, :, 0] = rgb[:, :, 0] * (1.0 - op) + norm_r * op
+            arr[:, :, 1] = rgb[:, :, 1] * (1.0 - op) + norm_g * op
+            arr[:, :, 2] = rgb[:, :, 2] * (1.0 - op) + norm_b * op
+
     def __repr__(self) -> str:
         return f"<NormalMapLayer '{self.name}' strength={self.strength:.2f} inv_x={self.invert_x} inv_y={self.invert_y}>"
 

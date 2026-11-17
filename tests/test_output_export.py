@@ -1,0 +1,132 @@
+"""Tests for the batch output-texture export model: export flags, target resolution, and per-output export."""
+
+import os
+
+import pytest
+from PySide6.QtGui import QImage
+
+from helpers import BLUE, RED, image_array, make_solid_image
+from slip.core.layer_tree import LayerTree
+from slip.core.project_io import ProjectIO
+from slip.layers.crop_layer import CropLayer
+from slip.layers.import_layer import ImportLayer
+
+
+def make_tree_with_outputs() -> LayerTree:
+    """Two 32x32 outputs, A (red, active) and B (blue), each with one image layer."""
+    tree = LayerTree()
+    out_a = tree.add_output_texture(name="A", width=32, height=32, group="Outputs")
+    out_a.layers = [ImportLayer(image=make_solid_image(32, 32, RED))]
+    out_b = tree.add_output_texture(name="B", width=32, height=32, group="Outputs")
+    out_b.layers = [ImportLayer(image=make_solid_image(32, 32, BLUE))]
+    return tree
+
+
+def test_output_export_flags_default_and_roundtrip():
+    tree = LayerTree()
+    out = tree.add_output_texture(name="A", group="Outputs")
+    assert out.exports is True
+    assert out.dims_manual is False
+
+    data = out.to_dict()
+    assert "exports" not in data and "dims_manual" not in data  # defaults are not serialized
+
+    out.exports = False
+    out.dims_manual = True
+    restored = LayerTree()
+    restored.from_dict(tree.to_dict())
+    roundtripped = next(o for o in restored.output_textures if o.name == "A")
+    assert roundtripped.exports is False
+    assert roundtripped.dims_manual is True
+
+
+def test_export_targets_single_output_is_project_sibling():
+    tree = LayerTree()
+    tree.add_output_texture(name="A", group="Outputs")
+    project_path = os.path.abspath(os.path.join("proj", "my_project.slip"))
+    targets = tree.get_export_targets(project_path)
+    assert len(targets) == 1
+    out, path = targets[0]
+    assert out.name == "A"
+    assert path == os.path.abspath(os.path.join("proj", "my_project.png"))
+
+
+def test_export_targets_multiple_outputs_use_export_folder():
+    tree = make_tree_with_outputs()
+    project_path = os.path.abspath(os.path.join("proj", "my_project.slip"))
+    targets = tree.get_export_targets(project_path)
+    assert len(targets) == 2
+    folder = os.path.abspath(os.path.join("proj", "my_project_export"))
+    assert targets[0] == (tree.output_textures[0], os.path.join(folder, "A.png"))
+    assert targets[1] == (tree.output_textures[1], os.path.join(folder, "B.png"))
+
+
+def test_export_targets_explicit_path_wins_and_resolves_relative():
+    tree = make_tree_with_outputs()
+    explicit = os.path.abspath(os.path.join("proj", "custom.png"))
+    tree.output_textures[0].export_path = explicit
+    tree.output_textures[1].export_path = "rel/out.png"
+
+    project_path = os.path.abspath(os.path.join("proj", "my_project.slip"))
+    targets = dict(tree.get_export_targets(project_path))
+    by_name = {out.name: path for out, path in targets.items()}
+    assert by_name["A"] == explicit
+    assert by_name["B"] == os.path.abspath(os.path.join("proj", "rel", "out.png"))
+
+
+def test_export_targets_exclude_non_exporting_outputs():
+    tree = make_tree_with_outputs()
+    tree.output_textures[1].exports = False
+    targets = tree.get_export_targets(None)
+    assert [out.name for out, _ in targets] == ["A"]
+
+
+def test_export_targets_unsaved_project_defaults():
+    tree = LayerTree()
+    tree.add_output_texture(name="A", group="Outputs")
+    targets = tree.get_export_targets(None)
+    out, path = targets[0]
+    assert out.name == "A"
+    assert os.path.basename(path) == "output.png"
+
+
+def test_export_image_specific_output(tmp_path):
+    tree = make_tree_with_outputs()
+    out_a = tree.output_textures[0]
+
+    path = str(tmp_path / "a.png")
+    assert ProjectIO.export_image(tree, path, output_tex=out_a)
+
+    img = QImage(path)
+    assert not img.isNull()
+    assert (img.width(), img.height()) == (32, 32)
+    # Center pixel is red (stored BGRA), proving the non-active output was rendered.
+    assert tuple(image_array(img)[16, 16]) == RED
+
+
+def test_dims_manual_blocks_live_canvas_update():
+    tree = LayerTree()
+    out = tree.add_output_texture(name="A", width=32, height=32, group="Outputs")
+    layer = ImportLayer(image=make_solid_image(64, 48, RED))
+    tree.add_layer(layer)
+    assert (tree.width, tree.height) == (64, 48)  # auto-sized to largest layer
+
+    out.dims_manual = True
+    out.width, out.height = 10, 10
+    tree.update_live_canvas_dimensions()
+    assert (tree.width, tree.height) == (10, 10)
+
+
+def test_effective_dimensions_with_visible_crop():
+    tree = LayerTree()
+    out = tree.add_output_texture(name="A", width=64, height=64, group="Outputs")
+    out.layers = [ImportLayer(image=make_solid_image(64, 64, RED))]
+
+    crop = CropLayer(width=32, height=16)
+    out.layers.insert(0, crop)
+    assert out.get_effective_dimensions() == (32, 16)
+    assert out.get_visible_crop() is crop
+
+    crop.visible = False
+    assert out.get_visible_crop() is None
+    assert out.get_effective_dimensions() == (64, 64)

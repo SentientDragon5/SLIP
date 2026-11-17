@@ -64,6 +64,13 @@ class SaturationLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): Rec.601 luma interpolation with opacity-scaled amount."""
+        rgb = arr[:, :, :3]
+        lum = (0.299 * rgb[:, :, 0:1] + 0.587 * rgb[:, :, 1:2] + 0.114 * rgb[:, :, 2:3])
+        s = 1.0 + (self.saturation - 1.0) * self.opacity
+        arr[:, :, :3] = lum + s * (rgb - lum)
+
     def __repr__(self) -> str:
         return f"<SaturationLayer '{self.name}' sat={self.saturation:.2f}>"
 

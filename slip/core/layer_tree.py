@@ -12,6 +12,10 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QImage
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
+from slip.core.texture_format import TextureFormat
+
+# Layer types whose full-strength effect renders single-channel (grayscale) output.
+GRAYSCALE_LAYER_TYPES = frozenset({"Heightmap"})
 
 
 class IndentedYamlDumper(yaml.SafeDumper):
@@ -47,6 +51,8 @@ class OutputTexture:
         layers: list[BaseLayer] | None = None,
         group: str = "Textures",
         is_canvas_established: bool = True,
+        exports: bool = True,
+        dims_manual: bool = False,
     ):
         self.name: str = name
         self.width: int = int(width) if width > 0 else 512
@@ -56,6 +62,9 @@ class OutputTexture:
         self.layers: list[BaseLayer] = list(layers) if layers is not None else []
         self.group: str = group or "Textures"
         self.is_canvas_established: bool = bool(is_canvas_established)
+        self.exports: bool = bool(exports)
+        self.dims_manual: bool = bool(dims_manual)
+        self.texture_format: TextureFormat = TextureFormat()
         self.preview_image: QImage | None = None
 
     def all_layers(self) -> list[BaseLayer]:
@@ -83,9 +92,74 @@ class OutputTexture:
             d["background"] = self.bg_color.name().upper()
         if self.export_path:
             d["export_path"] = self.export_path
+        if not self.exports:
+            d["exports"] = False
+        if self.dims_manual:
+            d["dims_manual"] = True
+        fmt_dict = self.texture_format.to_dict()
+        if fmt_dict:
+            d["format"] = fmt_dict
         if self.layers:
             d["layers"] = [l.to_dict() for l in self.layers]
         return d
+
+    def apply_export_flags(self, data: dict) -> bool:
+        """Restore exports/dims_manual flags from a serialized dict; True when a value changed."""
+        changed = False
+        if "exports" in data:
+            val = bool(data["exports"])
+            if self.exports != val:
+                self.exports = val
+                changed = True
+        if "dims_manual" in data:
+            val = bool(data["dims_manual"])
+            if self.dims_manual != val:
+                self.dims_manual = val
+                changed = True
+        if "format" in data:
+            new_fmt = TextureFormat.from_dict(data["format"])
+            if new_fmt != self.texture_format:
+                self.texture_format = new_fmt
+                changed = True
+        return changed
+
+    def get_visible_crop(self) -> BaseLayer | None:
+        """First visible, fully-effective Crop layer in this output, or None."""
+        for l in self.all_layers():
+            if (
+                getattr(l, "LAYER_TYPE", None) == "Crop"
+                and getattr(l, "visible", True)
+                and getattr(l, "opacity", 1.0) > 0
+            ):
+                return l
+        return None
+
+    def get_effective_dimensions(self) -> tuple[int, int]:
+        """Dimensions of this output's rendered result: crop window size when a visible crop exists, else canvas size."""
+        crop = self.get_visible_crop()
+        if crop is not None:
+            crop_w, crop_h = crop.get_window_size()
+            return max(1, int(round(crop_w))), max(1, int(round(crop_h)))
+        return int(self.width), int(self.height)
+
+    def is_grayscale_stack(self) -> bool:
+        """True when the visible layer stack produces grayscale (single-channel) output."""
+        for l in self.all_layers():
+            if not getattr(l, "visible", True) or getattr(l, "opacity", 1.0) <= 0:
+                continue
+            layer_type = getattr(l, "LAYER_TYPE", None)
+            if layer_type in GRAYSCALE_LAYER_TYPES:
+                return True
+            # A full-strength desaturation also renders single-channel output
+            if layer_type == "Saturation" and getattr(l, "saturation", 1.0) <= 1e-4:
+                return True
+        return False
+
+    def get_effective_format(self) -> TextureFormat:
+        """Declared format with stack-driven overrides applied (layers win over manual)."""
+        manual = self.texture_format
+        channels = "R" if self.is_grayscale_stack() else manual.channels
+        return TextureFormat(channels=channels, bit_depth=manual.bit_depth, color_space=manual.color_space)
 
 
 class LayerTree(QObject):
@@ -130,10 +204,12 @@ class LayerTree(QObject):
                 width=width,
                 height=height,
                 bg_color=bg_color,
+                group="Outputs",
                 is_canvas_established=True,
             )
             self.output_textures.append(initial_out)
             self._active_output = initial_out
+            self.ensure_variable_group("Outputs")
 
     # -------------------------------------------------------------------------
     # Active Output Texture Delegation Properties
@@ -252,14 +328,14 @@ class LayerTree(QObject):
                 bg_color=self._bg_color,
                 export_path=self._export_path,
                 layers=list(self._fallback_layers),
-                group="Textures",
+                group="Outputs",
                 is_canvas_established=is_canvas_established or self._is_canvas_established,
             )
             self._fallback_layers = []
             self.output_textures.append(out)
             self._active_output = out
 
-        self.ensure_variable_group("Textures")
+        self.ensure_variable_group("Outputs")
         if not self._is_updating:
             self.active_output_changed.emit(self._active_output)
             self.variables_changed.emit()
@@ -271,13 +347,13 @@ class LayerTree(QObject):
         width: int = 512,
         height: int = 512,
         bg_color: QColor | None = None,
-        group: str = "Textures",
+        group: str = "Outputs",
         select: bool = True,
     ) -> OutputTexture:
         """Create a new OutputTexture, add it to the project, and optionally set it as active."""
         existing_names = [o.name for o in self.output_textures]
         unique_name = get_unique_layer_name(name, existing_names)
-        self.ensure_variable_group(group or "Textures")
+        self.ensure_variable_group(group or "Outputs")
         out = OutputTexture(
             name=unique_name,
             width=width,
@@ -293,6 +369,25 @@ class LayerTree(QObject):
             self.variables_changed.emit()
             self.topology_changed.emit()
         return out
+
+    def rename_output(self, output_tex: OutputTexture, new_name: str) -> str:
+        """Rename an OutputTexture uniquely and update all render-texture layer references.
+
+        Returns the unique name actually applied (unchanged if rename was rejected).
+        """
+        new_clean = (new_name or "").strip()
+        if not new_clean or new_clean == output_tex.name:
+            return output_tex.name
+        existing = [o.name for o in self.output_textures if o is not output_tex]
+        unique = get_unique_layer_name(new_clean, existing)
+        old_name = output_tex.name
+        output_tex.name = unique
+        for out in self.output_textures:
+            for layer in out.all_layers():
+                if getattr(layer, "LAYER_TYPE", None) == "Render Texture" and layer.output_name == old_name:
+                    layer.output_name = unique
+                    layer.changed.emit()
+        return unique
 
     def remove_output_texture(self, output_tex: OutputTexture):
         """Remove an OutputTexture. Selects another if available, or sets active_output to None (Welcome Screen)."""
@@ -446,6 +541,42 @@ class LayerTree(QObject):
             self.export_path_changed.emit(norm)
             self.topology_changed.emit()
 
+    def get_output_by_name(self, name: str) -> OutputTexture | None:
+        """Look up an OutputTexture by name (render-texture target resolution)."""
+        return next((o for o in self.output_textures if o.name == name), None)
+
+    def get_export_targets(self, project_path: str | None = None) -> list[tuple[OutputTexture, str]]:
+        """Resolve (output_texture, absolute_path) for every output texture with exports enabled.
+
+        An explicit per-output export path wins (relative paths resolve against
+        the project file's directory). Otherwise a single exporting output saves
+        as a sibling of the project (<project_stem>.png) and multiple exporting
+        outputs save into a <project_stem>_export folder, one file per output
+        name. Unsaved projects resolve relative to the working directory with
+        the stem "output".
+        """
+        if project_path:
+            project_dir = os.path.dirname(os.path.abspath(project_path))
+            project_stem = os.path.splitext(os.path.basename(project_path))[0]
+        else:
+            project_dir = os.getcwd()
+            project_stem = "output"
+
+        exporting = [o for o in self.output_textures if o.exports]
+        targets: list[tuple[OutputTexture, str]] = []
+        for out in exporting:
+            if out.export_path:
+                path = out.export_path
+                if not os.path.isabs(path):
+                    path = os.path.join(project_dir, path)
+                targets.append((out, os.path.abspath(path)))
+            elif len(exporting) == 1:
+                targets.append((out, os.path.join(project_dir, f"{project_stem}.png")))
+            else:
+                export_dir = os.path.join(project_dir, f"{project_stem}_export")
+                targets.append((out, os.path.join(export_dir, f"{out.name}.png")))
+        return targets
+
     def has_fake_user(self, file_path: str) -> bool:
         """Check if a texture file has a fake user enabled."""
         if not file_path:
@@ -507,8 +638,11 @@ class LayerTree(QObject):
         max_area = 0
         for l in all_l:
             if getattr(l, "LAYER_TYPE", None) != "Crop" and getattr(l, "visible", True):
-                w = getattr(l, "width", 0)
-                h = getattr(l, "height", 0)
+                if hasattr(l, "render_dimensions"):
+                    w, h = l.render_dimensions()
+                else:
+                    w = getattr(l, "width", 0)
+                    h = getattr(l, "height", 0)
                 if w > 0 and h > 0:
                     sx = getattr(l, "scale_x", 1.0)
                     sy = getattr(l, "scale_y", 1.0)
@@ -525,6 +659,8 @@ class LayerTree(QObject):
 
     def update_live_canvas_dimensions(self):
         """Update active output texture dimensions to live-calculated constraint dimensions."""
+        if self._active_output is not None and self._active_output.dims_manual:
+            return  # manually pinned dimensions in the inspector win over auto-sizing
         dims = self.compute_effective_canvas_dimensions()
         if dims is not None:
             new_w, new_h = dims
@@ -568,6 +704,10 @@ class LayerTree(QObject):
 
         # Connect property change hook
         layer.changed.connect(lambda l=layer: self._on_node_changed(l))
+
+        # Render Texture layers resolve their target through this tree
+        if getattr(layer, "LAYER_TYPE", None) == "Render Texture":
+            layer._layer_tree_ref = self
 
         # Auto-register any texture file into the 'Textures' variable group
         self._auto_register_layer_textures([layer])
@@ -899,6 +1039,7 @@ class LayerTree(QObject):
                         matched_out.layers = reconciled_layers
                         matched_out.group = ogrp
                         matched_out.is_canvas_established = True
+                    matched_out.apply_export_flags(od)
 
                     self._auto_register_layer_textures(reconciled_layers)
                     new_outputs.append(matched_out)
@@ -943,6 +1084,7 @@ class LayerTree(QObject):
                     target_out.export_path = os.path.abspath(new_export) if new_export else None
                     target_out.layers = reconciled
                     target_out.is_canvas_established = True
+                target_out.apply_export_flags(doc_info)
 
                 self._auto_register_layer_textures(reconciled)
                 self.output_textures = [target_out]
@@ -1083,6 +1225,8 @@ class LayerTree(QObject):
                             matched_out.is_canvas_established = True
                             if l_topo or l_prop:
                                 matched_out.preview_image = None
+                        if matched_out.apply_export_flags(item):
+                            property_altered = True
 
                         if item.get("active", False):
                             explicit_active = matched_out

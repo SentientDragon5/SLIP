@@ -3,8 +3,6 @@ SLIP Layers Package: Dynamic Layer Registry and Discovery.
 """
 
 import os
-import importlib
-import inspect
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
@@ -23,11 +21,15 @@ from slip.layers.crop_layer import CropLayer
 from slip.layers.black_point_layer import BlackPointLayer
 from slip.layers.normal_map_layer import NormalMapLayer
 from slip.layers.heightmap_layer import HeightmapLayer
+from slip.layers.upscale_layer import UpscaleLayer
+from slip.layers.output_texture_layer import OutputTextureLayer
 
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
     GroupLayer,
     CropLayer,
+    UpscaleLayer,
+    OutputTextureLayer,
     ExposureLayer,
     SaturationLayer,
     ColorizeLayer,
@@ -45,30 +47,22 @@ BUILTIN_LAYER_CLASSES = [
 
 
 def discover_layer_types() -> list[type[BaseLayer]]:
-    """Scan the layers directory and discover all concrete BaseLayer subclasses with menu metadata."""
-    layer_classes = list(BUILTIN_LAYER_CLASSES)
-    layers_dir = os.path.dirname(__file__)
+    """All registered concrete layer classes (the authoritative registry).
 
-    if os.path.isdir(layers_dir):
-        for fname in os.listdir(layers_dir):
-            if fname.endswith(".py") and fname not in ("__init__.py", "base_layer.py", "transform_layer.py"):
-                mod_name = f"slip.layers.{fname[:-3]}"
-                try:
-                    mod = importlib.import_module(mod_name)
-                    for attr_name in dir(mod):
-                        attr = getattr(mod, attr_name)
-                        if (
-                            inspect.isclass(attr)
-                            and issubclass(attr, BaseLayer)
-                            and attr not in (BaseLayer, TransformLayer)
-                            and getattr(attr, "MENU_PARENT", None) is not None
-                        ):
-                            if attr not in layer_classes:
-                                layer_classes.append(attr)
-                except Exception as e:
-                    print(f"[SLIP] Error loading layer module {mod_name}: {e}")
+    Kept as a function for API stability with menu/CLI discovery callers;
+    the redundant filesystem re-scan was removed - every layer class is
+    already imported and listed in BUILTIN_LAYER_CLASSES.
+    """
+    return list(BUILTIN_LAYER_CLASSES)
 
-    return layer_classes
+
+def is_menu_creatable(layer_class: type[BaseLayer]) -> bool:
+    """True when a layer can be created from the menus / quick-add palette.
+
+    Layers without menu metadata (Render Texture, BaseLayer) are added via
+    drag-drop or YAML only and must not surface in creation UI.
+    """
+    return bool(getattr(layer_class, "MENU_LABEL", None)) and bool(getattr(layer_class, "MENU_PARENT", None))
 
 
 def get_layer_class_for_file(file_path: str, layer_classes: list[type[BaseLayer]] = None) -> type[BaseLayer] | None:
@@ -114,8 +108,10 @@ def create_layer_from_dict(d: dict, layer_classes: list[type[BaseLayer]] = None)
                 break
 
     if target_cls is None:
-        # Default fallback
-        target_cls = BaseLayer
+        raise ValueError(
+            f"Unknown layer type '{type_str}' in serialized layer data "
+            f"(name: {d.get('name', '<unnamed>')!r})"
+        )
 
     layer = target_cls.from_dict(d)
 

@@ -11,9 +11,10 @@ from PySide6.QtWidgets import (
     QPushButton, QTreeWidget, QTreeWidgetItem,
     QAbstractItemView, QMenu, QLineEdit
 )
-from slip.layers.base_layer import BaseLayer
+from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
 from slip.core.layer_tree import LayerTree
+from slip.ui.variables_panel import MIME_VARIABLE_ITEM
 from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     TREE_VIEW_STYLE, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
@@ -72,6 +73,64 @@ class LayerItemWidget(QWidget):
         layout.addWidget(self.eye_btn)
 
         self.update_state()
+
+    def mouseDoubleClickEvent(self, event):
+        """Double-click on the name label enters inline rename (Blender-style)."""
+        if self.name_lbl.geometry().contains(event.position().toPoint()):
+            self.start_rename()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def start_rename(self):
+        """Swap the name label for an inline QLineEdit; Enter/focus-out commits, Esc cancels."""
+        if getattr(self, "_rename_editor", None) is not None:
+            return
+        self._rename_cancelled = False
+        editor = QLineEdit(self.layer.name, self)
+        editor.setStyleSheet(
+            "QLineEdit { background: #121316; border: 1px solid #4C8BF5; border-radius: 3px;"
+            " color: #FFFFFF; font-size: 11px; padding: 0 4px; selection-background-color: #4C8BF5; }"
+        )
+        editor.setFixedHeight(20)
+        editor.setGeometry(self.name_lbl.geometry())
+        editor.selectAll()
+        editor.editingFinished.connect(self._commit_rename)
+        editor.installEventFilter(self)
+        self.name_lbl.hide()
+        self._rename_editor = editor
+        editor.show()
+        editor.setFocus()
+
+    def eventFilter(self, obj, event):
+        """Esc cancels the inline rename before editingFinished can commit it."""
+        if obj is getattr(self, "_rename_editor", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+            self._rename_cancelled = True
+            self._commit_rename()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _commit_rename(self):
+        editor = getattr(self, "_rename_editor", None)
+        if editor is None:
+            return
+        cancelled = getattr(self, "_rename_cancelled", False)
+        new_name = "" if cancelled else editor.text().strip()
+        self._rename_editor = None
+        editor.deleteLater()
+        self.name_lbl.show()
+        if cancelled or not new_name or new_name == self.layer.name:
+            return
+
+        layer_tree = getattr(self.viewer, "layer_tree", None) if self.viewer else None
+        if layer_tree is not None:
+            others = [l.name for l in layer_tree.all_layers() if l is not self.layer]
+            self.layer.name = get_unique_layer_name(new_name, others)
+        else:
+            self.layer.name = new_name
+        self.update_state()
+        if self.viewer:
+            self.viewer.stateCommitted.emit(f"Rename Layer ({self.layer.name})")
 
     def update_state(self):
         self.name_lbl.setText(self.layer.name)
@@ -146,7 +205,25 @@ class LayerTreeWidget(QTreeWidget):
         super().__init__(parent)
         self.viewer = viewer
 
+    def dragEnterEvent(self, event):
+        """Accept texture/output variable drops from the Variables panel."""
+        if event.mimeData().hasFormat(MIME_VARIABLE_ITEM):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat(MIME_VARIABLE_ITEM):
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
     def dropEvent(self, event):
+        if event.mimeData().hasFormat(MIME_VARIABLE_ITEM):
+            payload = bytes(event.mimeData().data(MIME_VARIABLE_ITEM)).decode("utf-8")
+            event.acceptProposedAction()
+            self.viewer._drop_variable_payload(payload)
+            return
         super().dropEvent(event)
         self.viewer._on_tree_dropped()
         self.viewer.stateCommitted.emit("Reorder Layers")
@@ -556,6 +633,24 @@ class LayerHierarchy(QWidget):
             if isinstance(w, LayerItemWidget):
                 w.update_state()
         self._update_selection_visuals()
+
+    def _drop_variable_payload(self, payload: str):
+        """Add a texture variable or output texture as a layer (Variables panel drop)."""
+        win = self.window()
+        if not hasattr(win, "add_layer"):
+            return
+        if payload.startswith("texture:"):
+            from slip.layers.import_layer import ImportLayer
+
+            file_path = payload[len("texture:"):]
+            layer = ImportLayer.from_file(file_path)
+            if layer is not None:
+                win.add_layer(layer)
+        elif payload.startswith("output:"):
+            from slip.layers.output_texture_layer import OutputTextureLayer
+
+            output_name = payload[len("output:"):]
+            win.add_layer(OutputTextureLayer(output_name=output_name))
 
     def _on_tree_dropped(self):
         """Synchronize backend tree model order from visual tree items after drag & drop."""

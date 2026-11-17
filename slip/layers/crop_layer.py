@@ -3,7 +3,7 @@ SLIP Crop Layer: Procedural Output Cropping Transform Layer.
 Defines the final spatial framing / crop window applied to the composite image.
 """
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QComboBox, QPushButton
@@ -146,6 +146,10 @@ class CropLayer(TransformLayer):
 
         # Aspect Ratio Presets
         aspect_combo = QComboBox()
+        # Shrink to a fixed minimum instead of sizing to the longest preset
+        # label ("3:2 (Classic 35mm)"); the popup shows the full text.
+        aspect_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        aspect_combo.setMinimumContentsLength(10)
         for name, _ in ASPECT_RATIO_PRESETS:
             aspect_combo.addItem(name)
         idx = aspect_combo.findText(self.aspect_preset)
@@ -174,7 +178,26 @@ class CropLayer(TransformLayer):
             self.set_size(w, h)
 
         size_edit.valueChanged.connect(on_size_changed)
-        layout.addWidget(inspector_row("Size", size_edit))
+
+        # Reset Size reverts the crop frame to the active document frame (the
+        # same bounds CropLayer.create_layer adopts on creation).
+        def reset_size():
+            layer_tree = widget.window().layer_tree
+            size_edit.set_values(float(layer_tree.width), float(layer_tree.height))
+            self.set_size(float(layer_tree.width), float(layer_tree.height))
+
+        size_reset = make_reset_btn(reset_size, "Reset Size")
+
+        def update_reset_visibility():
+            win = widget.window()
+            layer_tree = getattr(win, "layer_tree", None)
+            if layer_tree is not None:
+                size_reset.setVisible(
+                    self.width != layer_tree.width or self.height != layer_tree.height
+                )
+
+        size_edit.valueChanged.connect(lambda *_: update_reset_visibility())
+        layout.addWidget(inspector_row("Size", size_edit, size_reset))
 
         # Real-time synchronization when gizmo, presets, or undo change the crop size
         def sync_size():
@@ -185,6 +208,7 @@ class CropLayer(TransformLayer):
                 size_edit.set_values(float(self.width), float(self.height))
             finally:
                 widget._internal_updating = False
+            update_reset_visibility()
 
         def _safe_disconnect():
             try:
@@ -194,6 +218,10 @@ class CropLayer(TransformLayer):
 
         self.changed.connect(sync_size)
         widget.destroyed.connect(_safe_disconnect)
+
+        # Initial visibility: deferred until the widget has a window to resolve
+        # the layer tree from (it is unparented at construction time).
+        QTimer.singleShot(0, update_reset_visibility)
 
         # Include standard Transform controls (Position, Rotation, Scale)
         transform_widget = super().create_inspector_widget(parent=widget, show_size=False)

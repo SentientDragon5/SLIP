@@ -72,6 +72,17 @@ class BrightnessContrastLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of compute_lut_u8: contrast factor about mid, brightness offset, opacity blend."""
+        c = max(-0.99, min(0.99, self.contrast))
+        factor = (1.01 * (c + 1.0)) / (1.01 * (1.0 - c))
+        x = np.clip((arr[:, :, :3] - 0.5) * factor + 0.5 + self.brightness, 0.0, 1.0)
+        op = float(self.opacity)
+        if op < 1.0:
+            arr[:, :, :3] = arr[:, :, :3] * (1.0 - op) + x * op
+        else:
+            arr[:, :, :3] = x
+
     @classmethod
     def compute_lut_u8(cls, brightness: float, contrast: float, opacity: float) -> np.ndarray:
         """256-entry uint8 lookup table shared by the CPU renderer and GPU LUT texture."""

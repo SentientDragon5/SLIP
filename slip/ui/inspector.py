@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.core.layer_tree import OutputTexture
+from slip.core.texture_format import TextureFormat, CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
 from slip.ui.field_editors.slider import Slider
 from slip.ui.field_editors.spinbox import DraggableSpinBox
@@ -28,6 +29,8 @@ from slip.ui.theme import (
     COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
     BUTTON_STYLE, BUTTON_PRIMARY_STYLE
 )
+
+BIT_DEPTH_LABELS = {"8-bit": 8, "16-bit": 16, "32-bit Float": 32}
 
 
 class Inspector(QWidget):
@@ -214,7 +217,49 @@ class Inspector(QWidget):
         self._update_out_color_btn()
         ol.addWidget(inspector_row("Color", self.out_color_btn))
 
+        ol.addWidget(inspector_header("Output Format"))
+
+        self.out_format_effective_lbl = QLabel("Effective: RGBA 8-bit sRGB")
+        self.out_format_effective_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 10px;")
+        ol.addWidget(self.out_format_effective_lbl)
+
+        self.out_channels_combo = QComboBox()
+        self.out_channels_combo.setFixedHeight(24)
+        self.out_channels_combo.addItems(CHANNELS_OPTIONS)
+        self.out_channels_combo.currentTextChanged.connect(self._on_out_channels_changed)
+        ol.addWidget(inspector_row("Channels", self.out_channels_combo))
+
+        self.out_bitdepth_combo = QComboBox()
+        self.out_bitdepth_combo.setFixedHeight(24)
+        self.out_bitdepth_combo.addItems(BIT_DEPTH_LABELS)
+        self.out_bitdepth_combo.currentTextChanged.connect(self._on_out_bitdepth_changed)
+        ol.addWidget(inspector_row("Bit Depth", self.out_bitdepth_combo))
+
+        self.out_colorspace_combo = QComboBox()
+        self.out_colorspace_combo.setFixedHeight(24)
+        self.out_colorspace_combo.addItems(COLOR_SPACE_OPTIONS)
+        self.out_colorspace_combo.currentTextChanged.connect(self._on_out_colorspace_changed)
+        ol.addWidget(inspector_row("Color Space", self.out_colorspace_combo))
+
+        self.out_format_warn = QLabel()
+        self.out_format_warn.setPixmap(get_pixmap("warning", "#E5A640", 14))
+        self.out_format_warn.setToolTip("Manual format overridden by the layer stack")
+        self.out_format_warn.setFixedSize(16, 16)
+        self.out_format_warn.hide()
+        ol.addWidget(inspector_row("Override", self.out_format_warn))
+
         ol.addWidget(inspector_header("Output Export"))
+
+        self.out_exports_check = QCheckBox("Exports", checked=True)
+        self.out_exports_check.toggled.connect(self._on_out_exports_toggled)
+        ol.addWidget(inspector_row("Exports", self.out_exports_check))
+
+        self.out_export_path_edit = QLineEdit()
+        self.out_export_path_edit.setPlaceholderText("Default: <output name>.png")
+        self.out_export_path_edit.setClearButtonEnabled(True)
+        self.out_export_path_edit.setFixedHeight(24)
+        self.out_export_path_edit.editingFinished.connect(self._on_out_export_path_edited)
+        ol.addWidget(inspector_row("Export Path", self.out_export_path_edit))
 
         self.btn_export_output = QPushButton("Export Output Texture...")
         self.btn_export_output.setCursor(Qt.PointingHandCursor)
@@ -465,7 +510,11 @@ class Inspector(QWidget):
             self.type_icon.setPixmap(get_pixmap("output_texture", COLOR_HIGHLIGHT, 16))
 
             layer_count = len(output_tex.all_layers())
-            self.out_dim_lbl.setText(f"{output_tex.width} × {output_tex.height} px")
+            eff_w, eff_h = output_tex.get_effective_dimensions()
+            crop_layer = output_tex.get_visible_crop()
+            self.out_dim_lbl.setText(
+                f"{eff_w} × {eff_h} px (cropped)" if crop_layer is not None else f"{eff_w} × {eff_h} px"
+            )
             self.out_layers_lbl.setText(f"{layer_count} {'Layer' if layer_count == 1 else 'Layers'}")
 
             if output_tex.preview_image and not output_tex.preview_image.isNull():
@@ -475,8 +524,22 @@ class Inspector(QWidget):
             else:
                 self.out_thumb_lbl.setPixmap(get_pixmap("output_texture", COLOR_TEXT_MUTED, 32))
 
-            self.out_w_spin.setValue(output_tex.width)
-            self.out_h_spin.setValue(output_tex.height)
+            if crop_layer is not None:
+                # A visible Crop layer overrides the canvas dimensions: pin the fields.
+                self.out_w_spin.setValue(eff_w)
+                self.out_h_spin.setValue(eff_h)
+                crop_note = f"Overridden by Crop layer ({crop_layer.name})"
+                self.out_w_spin.setEnabled(False)
+                self.out_h_spin.setEnabled(False)
+                self.out_w_spin.setToolTip(crop_note)
+                self.out_h_spin.setToolTip(crop_note)
+            else:
+                self.out_w_spin.setValue(output_tex.width)
+                self.out_h_spin.setValue(output_tex.height)
+                self.out_w_spin.setEnabled(True)
+                self.out_h_spin.setEnabled(True)
+                self.out_w_spin.setToolTip("")
+                self.out_h_spin.setToolTip("")
 
             is_trans = (output_tex.bg_color is None)
             self.out_trans_check.setChecked(is_trans)
@@ -484,6 +547,34 @@ class Inspector(QWidget):
             if not is_trans and output_tex.bg_color:
                 self._out_custom_bg = output_tex.bg_color
                 self._update_out_color_btn()
+
+            self.out_exports_check.setChecked(output_tex.exports)
+            self.out_export_path_edit.setText(output_tex.export_path or "")
+            self.out_export_path_edit.setPlaceholderText(f"Default: {output_tex.name}.png")
+
+            # Declared output format (manual) vs effective (stack-overridden)
+            fmt = output_tex.texture_format
+            effective = output_tex.get_effective_format()
+            overridden = effective.channels != fmt.channels
+            self.out_format_warn.setVisible(overridden)
+            override_note = (
+                "Overridden by grayscale layer stack (R)"
+                if overridden else ""
+            )
+            self.out_format_warn.setToolTip(override_note or "Manual format")
+            self.out_format_effective_lbl.setText(
+                f"Effective: {effective.describe()}"
+                + (" (stack override)" if overridden else "")
+            )
+            self.out_channels_combo.setCurrentText(fmt.channels)
+            self.out_channels_combo.setEnabled(True)
+            self.out_channels_combo.setToolTip(
+                "R requires a grayscale stack (Heightmap or Saturation 0)"
+            )
+            self.out_bitdepth_combo.setCurrentText(
+                next(label for label, depth in BIT_DEPTH_LABELS.items() if depth == fmt.bit_depth)
+            )
+            self.out_colorspace_combo.setCurrentText(fmt.color_space)
 
             self.scroll_area.show()
         finally:
@@ -497,11 +588,116 @@ class Inspector(QWidget):
         h = self.out_h_spin.value()
         self._current_output_tex.width = w
         self._current_output_tex.height = h
+        # Manual edits pin the dimensions against live canvas auto-sizing.
+        self._current_output_tex.dims_manual = True
         self.out_dim_lbl.setText(f"{w} × {h} px")
         win = self.window()
         if hasattr(win, "layer_tree") and win.layer_tree.active_output is self._current_output_tex:
             win.layer_tree.document_resized.emit(w, h)
             win.layer_tree.variables_changed.emit()
+
+    def _on_out_channels_changed(self, text: str):
+        """Channel constraint: R requires a grayscale stack; offer to add one (Y/N)."""
+        if self._updating or not self._current_output_tex:
+            return
+        out = self._current_output_tex
+        previous = out.texture_format.channels
+        if text == "R" and not out.is_grayscale_stack():
+            from PySide6.QtWidgets import QMessageBox
+
+            answer = QMessageBox.question(
+                self,
+                "Add Grayscale Layer?",
+                "R cannot be selected, image is not grayscale. Add a grayscale layer?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                # Revert combo to the previous channels (guard against re-entry)
+                self._updating = True
+                try:
+                    self.out_channels_combo.setCurrentText(previous)
+                finally:
+                    self._updating = False
+                return
+            win = self.window()
+            layer_tree = getattr(win, "layer_tree", None)
+            if layer_tree is not None and layer_tree.active_output is out and hasattr(win, "add_layer"):
+                from slip.layers.saturation_layer import SaturationLayer
+
+                grayscale = SaturationLayer(saturation=0.0)
+                win.add_layer(grayscale)  # full desaturation makes the stack grayscale
+            else:
+                # Cannot safely add a layer to a non-active output stack: revert.
+                self._updating = True
+                try:
+                    self.out_channels_combo.setCurrentText(previous)
+                finally:
+                    self._updating = False
+                return
+        self._apply_out_format(channels=text)
+
+    def _on_out_bitdepth_changed(self, text: str):
+        if self._updating or not self._current_output_tex:
+            return
+        self._apply_out_format(bit_depth=BIT_DEPTH_LABELS[text])
+
+    def _on_out_colorspace_changed(self, text: str):
+        if self._updating or not self._current_output_tex:
+            return
+        self._apply_out_format(color_space=text)
+
+    def _apply_out_format(self, channels: str | None = None, bit_depth: int | None = None, color_space: str | None = None):
+        """Commit a manual format change and refresh observers/previews."""
+        out = self._current_output_tex
+        old = out.texture_format
+        out.texture_format = TextureFormat(
+            channels=channels if channels is not None else old.channels,
+            bit_depth=bit_depth if bit_depth is not None else old.bit_depth,
+            color_space=color_space if color_space is not None else old.color_space,
+        )
+        effective = out.get_effective_format()
+        self.out_format_warn.setVisible(effective.channels != out.texture_format.channels)
+        self.out_format_effective_lbl.setText(f"Effective: {effective.describe()}")
+        out.preview_image = None
+        win = self.window()
+        layer_tree = getattr(win, "layer_tree", None)
+        if layer_tree is not None:
+            layer_tree.variables_changed.emit()
+        if hasattr(win, "commit_undo"):
+            win.commit_undo(f"Set Format ({out.name})")
+
+    def _on_out_exports_toggled(self, enabled: bool):
+        if self._updating or not self._current_output_tex:
+            return
+        self._current_output_tex.exports = enabled
+        self._commit_output_export_change("Set Exports")
+
+    def _on_out_export_path_edited(self):
+        if self._updating or not self._current_output_tex:
+            return
+        out = self._current_output_tex
+        raw = self.out_export_path_edit.text().strip()
+        if not raw:
+            out.export_path = None
+            self._commit_output_export_change("Clear Export Path")
+            return
+        # Relative paths resolve against the project file's directory.
+        if not os.path.isabs(raw):
+            project_path = getattr(self.window(), "current_project_path", None)
+            base_dir = os.path.dirname(project_path) if project_path else os.getcwd()
+            raw = os.path.join(base_dir, raw)
+        out.export_path = os.path.abspath(raw)
+        self._commit_output_export_change("Set Export Path")
+
+    def _commit_output_export_change(self, description: str):
+        """Sync observers and record an undoable change for output export settings."""
+        out = self._current_output_tex
+        win = self.window()
+        layer_tree = getattr(win, "layer_tree", None)
+        if layer_tree is not None:
+            layer_tree.export_path_changed.emit(out.export_path)
+        if hasattr(win, "commit_undo"):
+            win.commit_undo(f"{description} ({out.name})")
 
     def _on_out_trans_toggled(self, is_trans: bool):
         self.out_color_btn.setEnabled(not is_trans)
@@ -660,8 +856,8 @@ class Inspector(QWidget):
         elif self._current_output_tex and text.strip():
             win = self.window()
             if hasattr(win, "layer_tree"):
-                existing = [o.name for o in win.layer_tree.output_textures if o is not self._current_output_tex]
-                self._current_output_tex.name = get_unique_layer_name(text.strip(), existing)
+                # Routes through rename_output to re-wire Render Texture references
+                win.layer_tree.rename_output(self._current_output_tex, text)
                 win.layer_tree.variables_changed.emit()
             else:
                 self._current_output_tex.name = text.strip()

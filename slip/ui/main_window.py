@@ -1,15 +1,16 @@
 import os
 import copy
-from PySide6.QtCore import Qt, QTimer, QSettings
-from PySide6.QtGui import QCursor, QUndoStack, QUndoCommand, QKeySequence
+from PySide6.QtCore import Qt, QTimer, QSettings, QUrl
+from PySide6.QtGui import QCursor, QUndoStack, QUndoCommand, QKeySequence, QDesktopServices
 from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
     QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
-from slip.layers import discover_layer_types, get_unique_layer_name
+from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.project_io import ProjectIO
-from slip.ui.theme import COLOR_HIGHLIGHT, BUTTON_STYLE
+from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_TEXT_MUTED, BUTTON_STYLE, ICON_BUTTON_STYLE
+from slip.ui.icons import get_icon
 from slip.ui.canvas import CanvasView
 from slip.ui.layer_hierarchy import LayerHierarchy
 from slip.ui.inspector import Inspector
@@ -18,6 +19,7 @@ from slip.ui.status_bar import SlipStatusBar
 from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
+from slip.ui.console_panel import ConsolePanel
 
 
 class DocumentSnapshotCommand(QUndoCommand):
@@ -93,6 +95,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_tree.document_bg_changed.connect(lambda *_: self.inspector.refresh())
         self.layer_tree.output_preview_updated.connect(lambda *_: self.inspector.refresh())
         self.layer_tree.export_path_changed.connect(lambda p: self._update_export_button_text())
+        self.layer_tree.variables_changed.connect(self._update_export_button_text)
 
         # VS Code-Style Bottom Status Bar
         self.status_bar = SlipStatusBar(self)
@@ -175,10 +178,13 @@ class SlipMainWindow(QMainWindow):
             bg_color=None,
             export_path=None,
             layers=[],
-            group="Textures",
+            group="Outputs",
             is_canvas_established=True,
         )
-        self.layer_tree.variable_groups = [{"name": "Textures", "expanded": True}]
+        self.layer_tree.variable_groups = [
+            {"name": "Outputs", "expanded": True},
+            {"name": "Textures", "expanded": True},
+        ]
         self.layer_tree.texture_variable_groups = {}
         self.layer_tree.fake_user_textures = set()
         self.layer_tree.output_textures = [default_out]
@@ -373,10 +379,14 @@ class SlipMainWindow(QMainWindow):
             self.status_bar.finish_activity(act_name)
 
     def quick_export(self) -> bool:
-        """Export composite directly to cached export path or prompt user if unset."""
-        if self.layer_tree.export_path:
-            return self._do_export(self.layer_tree.export_path)
-        return self.export_image_as()
+        """Export every output texture with exports enabled, or prompt when none resolve."""
+        targets = self.layer_tree.get_export_targets(self.current_project_path)
+        if not targets:
+            return self.export_image_as()
+        ok = True
+        for output_tex, path in targets:
+            ok = self._do_export(path, output_tex) and ok
+        return ok
 
     def export_image(self, fmt: str = "PNG") -> bool:
         """Export composite image, caching export path if not yet set."""
@@ -406,14 +416,16 @@ class SlipMainWindow(QMainWindow):
         self.commit_undo(f"Set Export Path ({os.path.basename(path)})")
         return self._do_export(path)
 
-    def _do_export(self, path: str) -> bool:
+    def _do_export(self, path: str, output_tex=None) -> bool:
         ext = os.path.splitext(path)[1].lower().lstrip(".") or "png"
         fmt = "JPEG" if ext in ("jpg", "jpeg") else ("WEBP" if ext == "webp" else "PNG")
         act_name = f"Exporting {os.path.basename(path)}..."
         self.status_bar.start_activity(act_name, total_steps=100)
         self.status_bar.update_activity(35, 100, "Rendering composite...")
         try:
-            ok = ProjectIO.export_image(self.layer_tree, path, image_format=fmt, include_background=True)
+            ok = ProjectIO.export_image(
+                self.layer_tree, path, image_format=fmt, include_background=True, output_tex=output_tex
+            )
             if ok:
                 self.status_bar.update_activity(100, 100, f"Exported {os.path.basename(path)}")
                 bname = os.path.basename(path)
@@ -429,22 +441,36 @@ class SlipMainWindow(QMainWindow):
     def _update_export_button_text(self):
         if not hasattr(self, "export_btn"):
             return
-        if self.layer_tree.export_path:
-            full_path = self.layer_tree.export_path
+        targets = self.layer_tree.get_export_targets(self.current_project_path)
+        if targets:
+            first_path = targets[0][1]
+            if len(targets) == 1:
+                tip = f"Export composite to {first_path}"
+                lbl = f"exporting to: {first_path}"
+            else:
+                folder = os.path.dirname(first_path)
+                tip = f"Export {len(targets)} output textures to {folder}"
+                lbl = f"exporting {len(targets)} outputs to: {folder}"
             self.export_btn.setText("Export")
-            self.export_btn.setToolTip(f"Export composite to {full_path}\n(Right-click for Export As...)")
-            if hasattr(self, "export_path_lbl"):
-                self.export_path_lbl.setText(f"exporting to: {full_path}")
-                self.export_path_lbl.setToolTip(full_path)
         else:
-            default_dir = os.path.dirname(self.current_project_path) if self.current_project_path else os.getcwd()
-            default_stem = os.path.splitext(os.path.basename(self.current_project_path))[0] if self.current_project_path else "output"
-            full_path = os.path.abspath(os.path.join(default_dir, f"{default_stem}.png"))
-            self.export_btn.setText("Export")
-            self.export_btn.setToolTip(f"Export composite image to {full_path}\n(Right-click for Export As...)")
-            if hasattr(self, "export_path_lbl"):
-                self.export_path_lbl.setText(f"exporting to: {full_path}")
-                self.export_path_lbl.setToolTip(full_path)
+            tip = "No exporting output textures (enable Exports in the inspector)\n(Right-click for Export As...)"
+            lbl = "no exporting outputs"
+        self.export_btn.setToolTip(tip)
+        if hasattr(self, "export_path_lbl"):
+            self.export_path_lbl.setText(lbl)
+            self.export_path_lbl.setToolTip(lbl)
+
+    def _open_export_folder(self):
+        """Open the folder receiving exports in the OS file explorer."""
+        targets = self.layer_tree.get_export_targets(self.current_project_path)
+        if targets:
+            folder = os.path.dirname(targets[0][1])
+        elif self.current_project_path:
+            folder = os.path.dirname(self.current_project_path)
+        else:
+            folder = os.getcwd()
+        os.makedirs(folder, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     def _show_export_context_menu(self, pos):
         menu = QMenu(self)
@@ -558,12 +584,26 @@ class SlipMainWindow(QMainWindow):
         self.export_btn.setContextMenuPolicy(Qt.CustomContextMenu)
         self.export_btn.customContextMenuRequested.connect(self._show_export_context_menu)
 
+        self.open_export_folder_btn = QPushButton(self)
+        self.open_export_folder_btn.setFixedSize(24, 24)
+        self.open_export_folder_btn.setCursor(Qt.PointingHandCursor)
+        self.open_export_folder_btn.setFocusPolicy(Qt.NoFocus)
+        self.open_export_folder_btn.setIcon(get_icon("folder", COLOR_TEXT_MUTED, 14))
+        self.open_export_folder_btn.setToolTip("Open exports folder in File Explorer")
+        self.open_export_folder_btn.setStyleSheet(ICON_BUTTON_STYLE)
+        self.open_export_folder_btn.clicked.connect(self._open_export_folder)
+
         corner_container = QWidget(self)
         corner_layout = QVBoxLayout(corner_container)
         corner_layout.setContentsMargins(0, 2, 8, 2)
         corner_layout.setSpacing(2)
         corner_layout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        corner_layout.addWidget(self.export_btn, 0, Qt.AlignRight)
+        export_btn_row = QHBoxLayout()
+        export_btn_row.setContentsMargins(0, 0, 0, 0)
+        export_btn_row.setSpacing(4)
+        export_btn_row.addWidget(self.open_export_folder_btn)
+        export_btn_row.addWidget(self.export_btn, 0, Qt.AlignRight)
+        corner_layout.addLayout(export_btn_row)
 
         self.export_path_lbl = QLabel(self)
         self.export_path_lbl.setStyleSheet("color: #717686; font-size: 10px; background: transparent;")
@@ -597,8 +637,11 @@ class SlipMainWindow(QMainWindow):
         self.act_add_layer = self.edit_menu.addAction("&Add Layer...", self._popup_add_layer_menu, "Ctrl+Shift+A")
         self.addAction(self.act_add_layer)
 
-        # Dynamic layers
+        # Dynamic layers (layers without menu metadata are not menu-creatable,
+        # e.g. Render Texture layers, which are added via drag-drop or YAML)
         for cls in discover_layer_types():
+            if not is_menu_creatable(cls):
+                continue
             p_menu = self.import_menu if cls.MENU_PARENT == ("&File", "&Import") else self._resolve_menu(cls.MENU_PARENT)
             if p_menu:
                 act = p_menu.addAction(cls.MENU_LABEL, lambda checked=False, c=cls: self.add_layer(c.create_layer(self)))
@@ -690,6 +733,15 @@ class SlipMainWindow(QMainWindow):
         # Tabify Inspector and Text Editor together
         self.tabifyDockWidget(dock_inspector, dock_text_editor)
         dock_inspector.raise_()
+
+        # 4. Console (Left Column, under Variables): live Python output, Blender-style.
+        # Hidden by default; toggled from the Window menu.
+        self.console = ConsolePanel()
+        self.console.capture_streams()
+        dock_console = self._add_dock("Console", "Dock_Console", self.console, Qt.LeftDockWidgetArea, min_w=240)
+        self.splitDockWidget(dock_variables, dock_console, Qt.Vertical)
+        self.resizeDocks([dock_console], [160], Qt.Vertical)
+        dock_console.hide()
 
         self.resizeDocks([dock_variables, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
 

@@ -369,11 +369,15 @@ class CanvasView(QGraphicsView):
             return
 
         self._render_request_id += 1
+        active_output = self.layer_tree.active_output if self.layer_tree else None
         spec = RenderSpec.from_layers(
             self.layer_tree.root_layers if self.layer_tree else [],
             self.canvas_width,
             self.canvas_height,
-            self.bg_color
+            self.bg_color,
+            format=active_output.get_effective_format() if active_output is not None else None,
+            outputs=self.layer_tree.output_textures if self.layer_tree else None,
+            owner_output=active_output.name if active_output is not None else None,
         )
         self._render_thread.submit(spec, self._render_request_id)
 

@@ -10,9 +10,10 @@ import zipfile
 import tempfile
 import yaml
 from PySide6.QtGui import QImage, QColor
-from slip.core.layer_tree import LayerTree, IndentedYamlDumper
+from slip.core.layer_tree import LayerTree, IndentedYamlDumper, OutputTexture
 from slip.core.renderer import SlipRenderer
 from slip.core.render_spec import RenderSpec
+from slip.core.texture_format import TextureFormat, export_file_format
 
 
 def _relativize_path(path: str, base_dir: str) -> str:
@@ -240,19 +241,36 @@ class ProjectIO:
         file_path: str,
         image_format: str = "PNG",
         include_background: bool = True,
-        quality: int = 95
+        quality: int = 95,
+        output_tex: OutputTexture | None = None,
     ) -> bool:
-        """Render the composite layer hierarchy and write to disk."""
+        """Render the composite layer hierarchy and write to disk.
+
+        output_tex exports a specific output texture's layers/dimensions/
+        background instead of the layer tree's active output, enabling batch
+        export of non-active outputs.
+        """
         try:
-            w = layer_tree.width
-            h = layer_tree.height
+            layers = layer_tree.root_layers
+            w, h = layer_tree.width, layer_tree.height
+            bg_color_src = layer_tree.bg_color
+            if output_tex is not None:
+                layers = output_tex.layers
+                w, h = output_tex.width, output_tex.height
+                bg_color_src = output_tex.bg_color
             if w <= 0 or h <= 0:
                 # Fallback to 512x512 if uninitialized
                 w, h = 512, 512
 
-            bg_color = layer_tree.bg_color if include_background else None
-            spec = RenderSpec.from_layers(layer_tree.root_layers, w, h, bg_color)
-            composite: QImage = SlipRenderer.render(
+            bg_color = bg_color_src if include_background else None
+            out_format = output_tex.get_effective_format() if output_tex is not None else TextureFormat()
+            spec = RenderSpec.from_layers(
+                layers, w, h, bg_color,
+                format=out_format,
+                outputs=layer_tree.output_textures,
+                owner_output=output_tex.name if output_tex is not None else None,
+            )
+            composite: QImage = SlipRenderer.render_final(
                 spec,
                 include_background=include_background and (bg_color is not None),
                 apply_output_crop=True
@@ -266,7 +284,12 @@ class ProjectIO:
                 os.makedirs(out_dir, exist_ok=True)
 
             fmt_upper = image_format.upper()
-            return composite.save(file_path, fmt_upper, quality=quality)
+            # Declared 32-bit float storage requires TIFF (PNG has no float container)
+            save_fmt, corrected_ext = export_file_format(out_format, fmt_upper)
+            if corrected_ext:
+                file_path = os.path.splitext(file_path)[0] + corrected_ext
+                print(f"[ProjectIO] 32-bit float export requires TIFF; writing {file_path}")
+            return composite.save(file_path, save_fmt, quality=quality)
         except Exception as e:
             print(f"[ProjectIO] Error exporting image {file_path}: {e}")
             return False

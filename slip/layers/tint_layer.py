@@ -98,5 +98,22 @@ class TintLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): luma-preserving tint scale, or flat tint mix."""
+        rgb = arr[:, :, :3]
+        tr, tg, tb = self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0
+        blend = float(self.strength * self.opacity)
+
+        if self.preserve_luminosity:
+            orig_lum = 0.299 * rgb[:, :, 0:1] + 0.587 * rgb[:, :, 1:2] + 0.114 * rgb[:, :, 2:3]
+            tint_lum = max(1.0 / 255.0, 0.299 * tr + 0.587 * tg + 0.114 * tb)
+            scale = orig_lum * (1.0 / tint_lum)
+            target = np.array([tr, tg, tb], dtype=np.float32)
+            tinted = np.clip(scale * target, 0.0, 1.0)
+        else:
+            tinted = np.array([tr, tg, tb], dtype=np.float32)
+
+        arr[:, :, :3] = rgb * (1.0 - blend) + tinted * blend
+
     def __repr__(self) -> str:
         return f"<TintLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"

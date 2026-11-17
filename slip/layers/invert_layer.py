@@ -105,5 +105,17 @@ class InvertLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): per-channel linear inversion blend x*(1-2k)+k."""
+        blend = float(self.strength * self.opacity)
+        channels = []
+        if self.invert_r: channels.append(0)
+        if self.invert_g: channels.append(1)
+        if self.invert_b: channels.append(2)
+        if not channels:
+            return
+        for ch in channels:
+            arr[:, :, ch] = np.clip(arr[:, :, ch] * (1.0 - 2.0 * blend) + blend, 0.0, 1.0)
+
     def __repr__(self) -> str:
         return f"<InvertLayer '{self.name}' strength={self.strength:.2f}>"

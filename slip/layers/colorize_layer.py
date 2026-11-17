@@ -75,6 +75,17 @@ class ColorizeLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): rgb*(1-b) + lum*target*b with Rec.601 luma."""
+        rgb = arr[:, :, :3]
+        lum = 0.299 * rgb[:, :, 0:1] + 0.587 * rgb[:, :, 1:2] + 0.114 * rgb[:, :, 2:3]
+        blend = float(self.strength * self.opacity)
+        target = np.array(
+            [self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0],
+            dtype=np.float32,
+        )
+        arr[:, :, :3] = rgb * (1.0 - blend) + (lum * target) * blend
+
     def __repr__(self) -> str:
         return f"<ColorizeLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"
 

@@ -7,7 +7,7 @@ Features:
 """
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_LIGHT,
@@ -60,6 +60,9 @@ class Vector2Edit(QWidget):
         lbl = QLabel(label)
         lbl.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 10px; border: none; background: transparent;")
         spin = DraggableDoubleSpinBox()
+        # Ignore the size hint so narrow docks can shrink the field (the value
+        # text scrolls instead of forcing the inspector wider than the window).
+        spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         spin.setRange(min_val, max_val)
         spin.setSingleStep(step)
         spin.setDecimals(2)

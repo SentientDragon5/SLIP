@@ -1,0 +1,98 @@
+"""
+SLIP Upscale Layer: full-frame resampling point in the composite stack.
+
+Resamples everything composited below it by a scale factor about the canvas
+center, through a declared filter. This is the resolution node of the stack:
+later layers composite against the resampled result. Typically added via the
+inspector offer when image dimensions exceed the source resolution.
+"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QComboBox
+from slip.layers.base_layer import BaseLayer, get_composition_mode
+from slip.ui.field_editors import Vector2Edit
+from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
+
+FILTER_OPTIONS = ("Smooth", "Nearest")
+
+
+class UpscaleLayer(BaseLayer):
+    """Full-frame resample layer: scales the composite below it by scale_x/scale_y."""
+
+    LAYER_TYPE = "Upscale"
+    ICON_NAME = "layer_upscale"
+    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+    CLI_FLAG = "--add_upscale"
+    MENU_PARENT = ("&Layer",)
+    MENU_LABEL = "&Upscale Layer"
+    MENU_SHORTCUT = None
+    LAYER_PROPERTIES = ("scale_x", "scale_y", "filter")
+
+    def __init__(self, name: str = "Upscale", scale_x: float = 1.0, scale_y: float = 1.0, filter: str = "Smooth"):
+        super().__init__(name=name)
+        self.scale_x = float(scale_x)
+        self.scale_y = float(scale_y)
+        self.filter = str(filter)
+
+    @classmethod
+    def create_layer(cls, parent_widget=None):
+        return cls(name="Upscale")
+
+    def create_inspector_widget(self, parent=None) -> QWidget:
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(inspector_header("Resample"))
+
+        scale_edit = Vector2Edit(single_step=0.25, has_link=True, min_val=0.01, max_val=100.0)
+        scale_edit.set_values(self.scale_x, self.scale_y)
+        scale_reset = make_reset_btn(lambda: (scale_edit.set_values(1, 1), on_scale(1, 1)), "Reset Scale")
+        scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+
+        def on_scale(sx, sy):
+            self.scale_x = sx
+            self.scale_y = sy
+            scale_reset.setVisible(abs(sx - 1) > 1e-3 or abs(sy - 1) > 1e-3)
+            self.changed.emit()
+
+        scale_edit.valueChanged.connect(on_scale)
+        layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
+
+        filter_combo = QComboBox()
+        filter_combo.setFixedHeight(24)
+        filter_combo.addItems(FILTER_OPTIONS)
+        filter_combo.setCurrentText(self.filter)
+        filter_combo.currentTextChanged.connect(self._on_filter_changed)
+        layout.addWidget(inspector_row("Filter", filter_combo))
+
+        return widget
+
+    def _on_filter_changed(self, text: str):
+        self.filter = str(text)
+        self.changed.emit()
+
+    def render(self, target: QImage, render_child_fn=None):
+        """Resample the accumulated composite below this layer by the scale factor."""
+        if abs(self.scale_x - 1.0) <= 1e-6 and abs(self.scale_y - 1.0) <= 1e-6:
+            return
+
+        w, h = target.width(), target.height()
+        source = QImage(target)
+        mode = Qt.TransformationMode.FastTransformation if self.filter == "Nearest" else Qt.TransformationMode.SmoothTransformation
+
+        # Clear first: regions no longer covered by the resampled content must
+        # fall back to transparent, not keep the pre-resample pixels.
+        target.fill(Qt.transparent)
+        painter = QPainter(target)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, mode == Qt.TransformationMode.SmoothTransformation)
+        painter.setOpacity(self.opacity)
+        painter.setCompositionMode(get_composition_mode(self.blend_mode))
+        painter.translate(w / 2.0, h / 2.0)
+        painter.scale(self.scale_x, self.scale_y)
+        painter.drawImage(-w / 2.0, -h / 2.0, source)
+        painter.end()
+
+    def __repr__(self) -> str:
+        return f"<UpscaleLayer '{self.name}' scale=({self.scale_x:.2f},{self.scale_y:.2f}) filter={self.filter}>"

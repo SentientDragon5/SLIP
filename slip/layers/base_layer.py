@@ -87,6 +87,18 @@ class BaseLayer(QObject):
         """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""
         return img
 
+    def apply_float(self, arr):
+        """In-place float-precision adjustment on a straight RGBA array in [0,1] (HxWx4 float32).
+
+        The renderer routes here instead of apply() when the output texture
+        declares bit depth > 8, so stacked adjustments do not quantize between
+        passes. Adjustment layers that support this mirror apply()'s math
+        exactly, minus the 8-bit rounding. Raster layers never reach this path.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} declares bit depth > 8 precision but does not implement apply_float()"
+        )
+
     def render(self, target: QImage, render_child_fn=None):
         """Render layer into target QImage."""
         self.apply(target)

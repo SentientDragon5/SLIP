@@ -109,6 +109,22 @@ class HeightmapLayer(BaseLayer):
 
         return img
 
+    def apply_float(self, arr):
+        """Float mirror of apply(): Rec.601 luma, optional invert, strength, opacity blend."""
+        rgb = arr[:, :, :3]
+        lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+
+        if self.invert:
+            lum = 1.0 - lum
+
+        lum = np.clip(lum * self.strength, 0.0, 1.0)
+
+        op = float(self.opacity)
+        if op < 1.0:
+            arr[:, :, :3] = rgb * (1.0 - op) + lum[..., None] * op
+        else:
+            arr[:, :, :3] = lum[..., None]
+
     def __repr__(self) -> str:
         return f"<HeightmapLayer '{self.name}' strength={self.strength:.2f} invert={self.invert}>"
 

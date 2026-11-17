@@ -2,8 +2,9 @@
 SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transform.
 """
 
+from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer, get_composition_mode
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
@@ -96,11 +97,34 @@ class TransformLayer(BaseLayer):
         scale_edit.valueChanged.connect(on_scale)
         layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
 
-        # Size
+        # Size (editable for raster layers: width/height resample the source)
         if show_size:
-            size_lbl = QLabel(f"{self.width} x {self.height} px")
-            size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
-            layout.addWidget(inspector_row("Size", size_lbl))
+            native_w, native_h = self._native_dimensions()
+            if native_w > 0 and native_h > 0:
+                size_edit = Vector2Edit(suffix=" px", single_step=1.0, has_link=True, min_val=1.0, max_val=16384.0)
+                size_edit.set_values(self.width, self.height)
+                size_reset = make_reset_btn(
+                    lambda: (size_edit.set_values(native_w, native_h), on_size(native_w, native_h)),
+                    "Reset Size",
+                )
+                size_reset.setVisible(self.width != native_w or self.height != native_h)
+
+                def on_size(w_val, h_val):
+                    if getattr(widget, "_internal_updating", False):
+                        return
+                    new_w, new_h = max(1, int(round(w_val))), max(1, int(round(h_val)))
+                    size_reset.setVisible(new_w != native_w or new_h != native_h)
+                    self.width, self.height = new_w, new_h
+                    self.changed.emit()
+                    if new_w > native_w or new_h > native_h:
+                        self._offer_upscale_layer(widget, native_w, native_h, new_w, new_h, size_edit)
+
+                size_edit.valueChanged.connect(on_size)
+                layout.addWidget(inspector_row("Size", size_edit, size_reset))
+            else:
+                size_lbl = QLabel(f"{self.width} x {self.height} px")
+                size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
+                layout.addWidget(inspector_row("Size", size_lbl))
 
         # Real-time synchronization when gizmo or undo changes the layer properties
         def sync_ui():
@@ -142,8 +166,47 @@ class TransformLayer(BaseLayer):
         painter.translate(w / 2.0 + self.x, h / 2.0 + self.y)
         painter.rotate(self.rotation)
         painter.scale(self.scale_x, self.scale_y)
-        painter.drawImage(-self.width / 2.0, -self.height / 2.0, self.image)
+        # Rect-based draw: width/height declare the drawn size and resample the
+        # source when they differ from the native image dimensions.
+        painter.drawImage(QRectF(-self.width / 2.0, -self.height / 2.0, self.width, self.height), self.image)
         painter.end()
+
+    def _native_dimensions(self) -> tuple[int, int]:
+        """Natural source dimensions (raster image), or (0, 0) when non-raster."""
+        image = getattr(self, "image", None)
+        if image is not None and not image.isNull():
+            return image.width(), image.height()
+        return 0, 0
+
+    def _offer_upscale_layer(self, widget, native_w: int, native_h: int, new_w: int, new_h: int, size_edit):
+        """Y/N offer when declared dimensions exceed the source resolution.
+
+        Yes: adds a real Upscale layer (factor = requested/native) at the top of
+        the stack and reverts this layer's dimensions to native. No: keeps the
+        manual dimensions (render resamples the source via the rect draw).
+        """
+        answer = QMessageBox.question(
+            widget,
+            "Add Upscale Layer?",
+            "Image dimensions are greater than source. Add an upscale layer?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        from slip.layers.upscale_layer import UpscaleLayer
+
+        upscale = UpscaleLayer(scale_x=new_w / native_w, scale_y=new_h / native_h)
+        main_window = widget.window()
+        if hasattr(main_window, "add_layer"):
+            widget._internal_updating = True
+            try:
+                self.width, self.height = native_w, native_h
+                size_edit.set_values(native_w, native_h)
+            finally:
+                widget._internal_updating = False
+            main_window.add_layer(upscale)
+        self.changed.emit()
 
     def clone(self) -> "TransformLayer":
         new_l = super().clone()

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLineEdit,
     QListWidget, QListWidgetItem, QLabel, QWidget
 )
-from slip.layers import discover_layer_types
+from slip.layers import discover_layer_types, is_menu_creatable
 from slip.ui.icons import get_layer_pixmap
 from slip.ui.theme import (
     COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER,
@@ -80,7 +80,7 @@ class LayerPaletteItemWidget(QWidget):
         layout.addWidget(self.icon_lbl)
 
         # Layer Name
-        clean_name = getattr(layer_cls, "MENU_LABEL", layer_cls.__name__).replace("&", "").strip()
+        clean_name = layer_cls.MENU_LABEL.replace("&", "").strip()
         self.name_lbl = QLabel(clean_name)
         self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 13px; font-weight: 500;")
         layout.addWidget(self.name_lbl, 1)
@@ -153,10 +153,12 @@ class QuickAddCommandPalette(QDialog):
         all_types = discover_layer_types()
         matches = []
         for cls in all_types:
-            clean_name = getattr(cls, "MENU_LABEL", cls.__name__).replace("&", "").strip().lower()
+            if not is_menu_creatable(cls):
+                continue
+            clean_name = cls.MENU_LABEL.replace("&", "").strip().lower()
             cls_name = cls.__name__.lower()
             layer_type = getattr(cls, "LAYER_TYPE", "").lower()
-            parents = " ".join(p.replace("&", "").strip().lower() for p in getattr(cls, "MENU_PARENT", ()))
+            parents = " ".join(p.replace("&", "").strip().lower() for p in cls.MENU_PARENT)
 
             score = 0
             if query == clean_name:
