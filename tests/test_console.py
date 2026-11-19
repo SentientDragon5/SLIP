@@ -12,7 +12,7 @@ import sys
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from slip.ui.console_panel import ConsolePanel
+from slip.ui.console_panel import ConsolePanel, classify_line
 
 
 @pytest.fixture()
@@ -82,3 +82,21 @@ def test_restore_resets_redirector_state(console):
     console.restore_streams()
     assert console._stdout_redirector is None
     assert console._stderr_redirector is None
+
+
+def test_classify_stream_origin_is_not_severity():
+    # Informational stderr banners (e.g. the GPU notice) are statements, not errors
+    assert classify_line("[SLIP] GPU renderer active: NVIDIA GeForce RTX 3050", True) == "info"
+    # stdout is always a statement
+    assert classify_line("anything", False) == "info"
+
+
+def test_classify_errors_and_warnings_by_content():
+    assert classify_line("Traceback (most recent call last):", True) == "error"
+    assert classify_line("ValueError: Unknown layer type 'blur'", True) == "error"
+    assert classify_line("failed to load project", True) == "error"
+    assert classify_line("DeprecationWarning: legacy flag", True) == "warning"
+    assert classify_line("warning: cache miss", True) == "warning"
+    # Case-insensitive, but stderr only
+    assert classify_line("ERROR: bad state", True) == "error"
+    assert classify_line("ERROR: bad state", False) == "info"

@@ -57,14 +57,6 @@ class ImportLayer(TransformLayer):
             self.width = 0
             self.height = 0
 
-    def _on_image_loaded(self, img: QImage):
-        if img and not img.isNull():
-            self.image = img
-            if self.width <= 0 or self.height <= 0:
-                self.width = img.width()
-                self.height = img.height()
-            self.changed.emit()
-
     @property
     def is_valid(self) -> bool:
         return (not self.image.isNull()) or (bool(self.file_path) and os.path.isfile(self.file_path))

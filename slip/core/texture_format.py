@@ -23,8 +23,6 @@ CHANNELS_OPTIONS: tuple[str, ...] = ("R", "RG", "RGB", "RGBA")
 BIT_DEPTH_OPTIONS: tuple[int, ...] = (8, 16, 32)
 COLOR_SPACE_OPTIONS: tuple[str, ...] = ("sRGB", "Linear")
 
-CHANNEL_COUNTS: dict[str, int] = {"R": 1, "RG": 2, "RGB": 3, "RGBA": 4}
-
 
 @dataclass(frozen=True)
 class TextureFormat:
@@ -41,10 +39,6 @@ class TextureFormat:
             raise ValueError(f"Unknown bit depth {self.bit_depth}; expected one of {BIT_DEPTH_OPTIONS}")
         if self.color_space not in COLOR_SPACE_OPTIONS:
             raise ValueError(f"Unknown color space {self.color_space!r}; expected one of {COLOR_SPACE_OPTIONS}")
-
-    @property
-    def channel_count(self) -> int:
-        return CHANNEL_COUNTS[self.channels]
 
     def describe(self) -> str:
         """Human-readable one-liner, e.g. "RGBA 8-bit sRGB"."""
@@ -112,31 +106,6 @@ def linear_to_srgb(x: np.ndarray) -> np.ndarray:
 
 
 # 256-entry uint8 lookup tables for byte-domain conversions (cheap boundary ops).
-
-def _build_u8_table(transfer) -> np.ndarray:
-    x = np.arange(256, dtype=np.float32) / 255.0
-    return np.clip(transfer(x) * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-
-_SRGB_TO_LINEAR_U8 = None
-_LINEAR_TO_SRGB_U8 = None
-
-
-def srgb_to_linear_u8_table() -> np.ndarray:
-    """256-entry uint8 LUT: sRGB-encoded byte value -> linear byte value (quantized)."""
-    global _SRGB_TO_LINEAR_U8
-    if _SRGB_TO_LINEAR_U8 is None:
-        _SRGB_TO_LINEAR_U8 = _build_u8_table(srgb_to_linear)
-    return _SRGB_TO_LINEAR_U8
-
-
-def linear_to_srgb_u8_table() -> np.ndarray:
-    """256-entry uint8 LUT: linear byte value -> sRGB-encoded byte value (quantized)."""
-    global _LINEAR_TO_SRGB_U8
-    if _LINEAR_TO_SRGB_U8 is None:
-        _LINEAR_TO_SRGB_U8 = _build_u8_table(linear_to_srgb)
-    return _LINEAR_TO_SRGB_U8
-
 
 def rec601_luma(rgb: np.ndarray) -> np.ndarray:
     """Rec. 601 luma (0.299/0.587/0.114) of an RGB float array in [0,1], last axis is RGB.

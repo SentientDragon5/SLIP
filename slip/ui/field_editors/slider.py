@@ -101,9 +101,6 @@ class Slider(QWidget):
     def value(self, v: float):
         self.setValue(v)
 
-    def get_value(self) -> float:
-        return self._val
-
     def setValue(self, v: float):
         clamped = max(self._min, min(self._max, float(v))) if self._max > self._min else max(self._min, float(v))
         if abs(clamped - self._val) > 1e-7:
@@ -128,10 +125,6 @@ class Slider(QWidget):
 
     def setSuffix(self, suffix: str):
         self._suffix = suffix
-        self.update()
-
-    def setCornerMode(self, mode: str):
-        self._corner_mode = mode
         self.update()
 
     # Compatibility attributes with DraggableDoubleSpinBox

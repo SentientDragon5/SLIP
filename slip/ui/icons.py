@@ -66,11 +66,6 @@ def render_svg_pixmap(svg_template: str, color: str = "#EDEFF4", size: int = 16)
     return pix
 
 
-def render_svg_icon(svg_template: str, color: str = "#EDEFF4", size: int = 16) -> QIcon:
-    """Render an arbitrary SVG template string into a QIcon."""
-    return QIcon(render_svg_pixmap(svg_template, color, size))
-
-
 def get_layer_pixmap(layer_or_cls, color: str = "#EDEFF4", size: int = 16) -> QPixmap:
     """Retrieve layer icon pixmap directly from self-contained layer ICON_SVG."""
     svg = getattr(layer_or_cls, "ICON_SVG", None)
@@ -78,11 +73,6 @@ def get_layer_pixmap(layer_or_cls, color: str = "#EDEFF4", size: int = 16) -> QP
         return render_svg_pixmap(svg, color, size)
     icon_name = getattr(layer_or_cls, "ICON_NAME", "layer_image")
     return get_pixmap(icon_name, color, size)
-
-
-def get_layer_icon(layer_or_cls, color: str = "#EDEFF4", size: int = 16) -> QIcon:
-    """Retrieve layer QIcon directly from self-contained layer ICON_SVG."""
-    return QIcon(get_layer_pixmap(layer_or_cls, color, size))
 
 
 def get_pixmap(name: str, color: str = "#EDEFF4", size: int = 16) -> QPixmap:

@@ -6,6 +6,7 @@ read-only, timestamped, color-coded log dock so users can see renderer,
 loader, and traceback output without an external terminal.
 """
 
+import re
 import sys
 import time
 
@@ -16,7 +17,8 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBu
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_LIGHT, COLOR_BG_HOVER,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_WARNING
+    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
+    COLOR_WARNING, COLOR_INFO
 )
 
 # Keep memory bounded: oldest blocks are dropped automatically past this
@@ -29,6 +31,25 @@ QPushButton {{
 }}
 QPushButton:hover {{ background-color: {COLOR_BG_HOVER}; border-color: {COLOR_BORDER_LIGHT}; }}
 """
+
+
+# Stream origin is NOT severity: engine banners commonly print to stderr.
+# Severity is decided by line content; unmatched stderr stays informational.
+# Substring matching on purpose: camelCase compounds like "ValueError" carry
+# no word boundary at the "Error" seam.
+_ERROR_PATTERN = re.compile(r"error|exception|traceback|fail", re.IGNORECASE)
+_WARNING_PATTERN = re.compile(r"warn|deprecat", re.IGNORECASE)
+
+
+def classify_line(line: str, is_stderr: bool) -> str:
+    """Classify a captured line as 'info' | 'warning' | 'error'."""
+    if not is_stderr:
+        return "info"
+    if _ERROR_PATTERN.search(line):
+        return "error"
+    if _WARNING_PATTERN.search(line):
+        return "warning"
+    return "info"
 
 
 class _StreamRedirector(QObject):
@@ -130,15 +151,19 @@ class ConsolePanel(QWidget):
 
         self._stdout_redirector = _StreamRedirector(sys.stdout, is_stderr=False)
         self._stdout_redirector.textWritten.connect(
-            self.append_output, Qt.QueuedConnection
+            self._on_stream_line, Qt.QueuedConnection
         )
         sys.stdout = self._stdout_redirector
 
         self._stderr_redirector = _StreamRedirector(sys.stderr, is_stderr=True)
         self._stderr_redirector.textWritten.connect(
-            self.append_output, Qt.QueuedConnection
+            self._on_stream_line, Qt.QueuedConnection
         )
         sys.stderr = self._stderr_redirector
+
+    def _on_stream_line(self, line: str, is_stderr: bool):
+        """Route a captured stream line into the log at its classified severity."""
+        self.append_output(line, classify_line(line, is_stderr))
 
     def restore_streams(self):
         """Restore the original streams (used by tests and cleanup)."""
@@ -152,19 +177,25 @@ class ConsolePanel(QWidget):
     # ------------------------------------------------------------------
     # Logging
     # ------------------------------------------------------------------
-    def append_output(self, line: str, is_error: bool = False):
+    _SEVERITY_COLORS = {
+        "info": COLOR_TEXT_SECONDARY,    # gray: plain statements
+        "warning": COLOR_INFO,           # amber: warnings
+        "error": COLOR_WARNING,          # red: errors
+    }
+
+    def append_output(self, line: str, severity: str = "info"):
         """Append one line with a Blender-style timestamp and severity color."""
         timestamp = time.strftime("%H:%M:%S")
         cursor = self.log_view.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
 
-        # Timestamp in muted slate, body in primary (or red for stderr)
+        # Timestamp in muted slate, body in the severity color
         stamp_format = QTextCharFormat()
         stamp_format.setForeground(QColor(COLOR_TEXT_MUTED))
         cursor.insertText(f"[{timestamp}] ", stamp_format)
 
         body_format = QTextCharFormat()
-        body_format.setForeground(QColor(COLOR_WARNING if is_error else COLOR_TEXT_PRIMARY))
+        body_format.setForeground(QColor(self._SEVERITY_COLORS[severity]))
         cursor.insertText(line + "\n", body_format)
 
         self.log_view.setTextCursor(cursor)

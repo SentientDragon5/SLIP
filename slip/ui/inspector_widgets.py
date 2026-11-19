@@ -19,7 +19,7 @@ from slip.ui.field_editors import (
     Slider, FloatSliderSpinBox,
     DraggableDoubleSpinBox, DraggableSpinBox,
     Vector2Edit, ColorPickerBox, ColorBox, Color, ColorPickerDialog,
-    TextField, LineEdit
+    LineEdit
 )
 
 
@@ -220,28 +220,6 @@ def inspector_color_row(label: str, get_color: callable, set_color: callable,
 
     picker_box.colorChanged.connect(on_color_changed)
     return inspector_row(label, picker_box, reset)
-
-
-def inspector_text_row(label: str, get_val: callable, set_val: callable,
-                       default_val: str = "", placeholder: str = "") -> QWidget:
-    """Create a standardized text line edit inspector row with reset button."""
-    cur_val = str(get_val() or "")
-    field = TextField(cur_val, placeholder=placeholder)
-
-    reset = make_reset_btn(lambda: on_reset(), f"Reset {label}")
-    reset.setVisible(cur_val != default_val)
-
-    def on_reset():
-        field.value = default_val
-        reset.setVisible(False)
-        set_val(default_val)
-
-    def on_committed(new_text):
-        reset.setVisible(new_text != default_val)
-        set_val(new_text)
-
-    field.textCommitted.connect(on_committed)
-    return inspector_row(label, field, reset)
 
 
 def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False) -> QWidget:
