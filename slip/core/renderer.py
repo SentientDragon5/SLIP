@@ -22,8 +22,21 @@ from slip.core.texture_format import (
     final_qimage_format,
     export_file_format,
     srgb_to_linear,
-    rec601_luma,
 )
+from slip.layers.image_math import bgra_view, rec601_luma
+
+
+def iter_composite_layers(views):
+    """Yield renderable layers in compositing order: normal stack then always-on-top.
+
+    Single source of truth for layer ordering and visibility/opacity gating,
+    shared by the CPU renderer and the GPU engine.
+    """
+    normal_views = [v for v in views if not getattr(v, "always_on_top", False)]
+    top_views = [v for v in views if getattr(v, "always_on_top", False)]
+    for view in list(reversed(normal_views)) + list(reversed(top_views)):
+        if getattr(view, "visible", True) and getattr(view, "opacity", 1.0) > 0.0:
+            yield view
 
 
 class SlipRenderer:
@@ -137,9 +150,7 @@ class SlipRenderer:
 
         def composite_run(layer_views):
             nonlocal float_stage
-            for layer in reversed(layer_views):
-                if not getattr(layer, "visible", True) or getattr(layer, "opacity", 1.0) <= 0.0:
-                    continue
+            for layer in iter_composite_layers(layer_views):
                 # Full-frame adjustment layers run at float precision when the
                 # output declares bit depth > 8; raster layers always paint.
                 if high_precision and type(layer).render is BaseLayer.render:
@@ -152,13 +163,8 @@ class SlipRenderer:
                     float_stage = None
                 cls.render_layer(layer, target)
 
-        # Composite bottom-to-top (index 0 in layers is visually on top)
-        # Always-on-top layers (such as GuidesLayer) render after normal layers so they are never occluded
-        normal_layers = [v for v in views if not getattr(v, "always_on_top", False)]
-        top_layers = [v for v in views if getattr(v, "always_on_top", False)]
-
-        composite_run(normal_layers)
-        composite_run(top_layers)
+        # Composite bottom-to-top; always-on-top layers render last (never occluded).
+        composite_run(views)
 
         # Apply output CropLayer if requested (e.g. during export)
         if apply_output_crop:
@@ -191,8 +197,7 @@ class SlipRenderer:
     @staticmethod
     def _image_to_float(img: QImage) -> np.ndarray:
         """Premultiplied 8-bit BGRA QImage -> float32 straight RGBA array in [0,1]."""
-        h, w = img.height(), img.width()
-        arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(img)
         alpha = arr[:, :, 3].astype(np.float32) / 255.0
         rgb_premul = arr[:, :, 2::-1].astype(np.float32) / 255.0  # BGRA -> RGB
         a3 = alpha[..., None]
@@ -209,7 +214,7 @@ class SlipRenderer:
         alpha_u8 = np.clip(rgba[:, :, 3:4] * 255.0 + 0.5, 0, 255).astype(np.uint8)
         rgb_premul = np.clip(rgba[:, :, :3] * rgba[:, :, 3:4] * 255.0 + 0.5, 0, 255).astype(np.uint8)
         rgb_premul = np.minimum(rgb_premul, alpha_u8)  # preserve the premultiplied invariant
-        arr = np.frombuffer(target.bits(), dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(target)
         arr[:, :, 0] = rgb_premul[:, :, 2]  # B
         arr[:, :, 1] = rgb_premul[:, :, 1]  # G
         arr[:, :, 2] = rgb_premul[:, :, 0]  # R

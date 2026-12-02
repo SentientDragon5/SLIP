@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage, QColor
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_spin_row, inspector_color_row, inspector_checkbox_row
 )
@@ -76,25 +77,22 @@ class TintLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        bgr = arr[:, :, :3].astype(np.float32)
-
-        tc_b = float(self.color.blue())
-        tc_g = float(self.color.green())
-        tc_r = float(self.color.red())
+        arr = bgra_view(img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
+        tr, tg, tb = float(self.color.red()), float(self.color.green()), float(self.color.blue())
         blend = float(self.strength * self.opacity)
 
         if self.preserve_luminosity:
-            orig_lum = 0.114 * bgr[:, :, 0:1] + 0.587 * bgr[:, :, 1:2] + 0.299 * bgr[:, :, 2:3]
-            tint_lum = max(1.0, 0.114 * tc_b + 0.587 * tc_g + 0.299 * tc_r)
+            orig_lum = rec601_luma(rgb)[..., None]
+            tint_lum = max(1.0, rec601_luma(np.array([tr, tg, tb], dtype=np.float32)))
             scale = orig_lum * (1.0 / tint_lum)
-            target = np.array([tc_b, tc_g, tc_r], dtype=np.float32)
-            tinted = np.clip(scale * target, 0.0, 255.0)
+            tinted = np.clip(
+                scale * np.array([tr, tg, tb], dtype=np.float32), 0.0, 255.0
+            )
         else:
-            tinted = np.array([tc_b, tc_g, tc_r], dtype=np.float32)
+            tinted = np.array([tr, tg, tb], dtype=np.float32)
 
-        arr[:, :, :3] = np.clip(bgr * (1.0 - blend) + tinted * blend + 0.5, 0, 255).astype(np.uint8)
+        arr[:, :, 2::-1] = np.clip(blend_opacity(rgb, tinted, blend) + 0.5, 0, 255).astype(np.uint8)
 
         return img
 
@@ -105,15 +103,16 @@ class TintLayer(BaseLayer):
         blend = float(self.strength * self.opacity)
 
         if self.preserve_luminosity:
-            orig_lum = 0.299 * rgb[:, :, 0:1] + 0.587 * rgb[:, :, 1:2] + 0.114 * rgb[:, :, 2:3]
-            tint_lum = max(1.0 / 255.0, 0.299 * tr + 0.587 * tg + 0.114 * tb)
+            orig_lum = rec601_luma(rgb)[..., None]
+            tint_lum = max(1.0 / 255.0, rec601_luma(np.array([tr, tg, tb], dtype=np.float32)))
             scale = orig_lum * (1.0 / tint_lum)
-            target = np.array([tr, tg, tb], dtype=np.float32)
-            tinted = np.clip(scale * target, 0.0, 1.0)
+            tinted = np.clip(
+                scale * np.array([tr, tg, tb], dtype=np.float32), 0.0, 1.0
+            )
         else:
             tinted = np.array([tr, tg, tb], dtype=np.float32)
 
-        arr[:, :, :3] = rgb * (1.0 - blend) + tinted * blend
+        arr[:, :, :3] = blend_opacity(rgb, tinted, blend)
 
     def __repr__(self) -> str:
         return f"<TintLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"

@@ -105,12 +105,4 @@ def linear_to_srgb(x: np.ndarray) -> np.ndarray:
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(np.clip(x, 0.0, None), 1.0 / 2.4) - 0.055).astype(np.float32)
 
 
-# 256-entry uint8 lookup tables for byte-domain conversions (cheap boundary ops).
 
-def rec601_luma(rgb: np.ndarray) -> np.ndarray:
-    """Rec. 601 luma (0.299/0.587/0.114) of an RGB float array in [0,1], last axis is RGB.
-
-    Same perceptual weights the grayscale-producing layers use, so a rendered
-    R-channel output matches what a Heightmap/grayscale stack produces.
-    """
-    return 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]

@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity
 from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
 
 
@@ -65,8 +66,7 @@ class BrightnessContrastLayer(BaseLayer):
 
         lut = self.compute_lut_u8(self.brightness, self.contrast, self.opacity)
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(img)
         # Apply LUT to Blue, Green, Red channels (BGRA) in-place
         arr[:, :, :3] = lut[arr[:, :, :3]]
 
@@ -77,11 +77,7 @@ class BrightnessContrastLayer(BaseLayer):
         c = max(-0.99, min(0.99, self.contrast))
         factor = (1.01 * (c + 1.0)) / (1.01 * (1.0 - c))
         x = np.clip((arr[:, :, :3] - 0.5) * factor + 0.5 + self.brightness, 0.0, 1.0)
-        op = float(self.opacity)
-        if op < 1.0:
-            arr[:, :, :3] = arr[:, :, :3] * (1.0 - op) + x * op
-        else:
-            arr[:, :, :3] = x
+        arr[:, :, :3] = blend_opacity(arr[:, :, :3], x, float(self.opacity))
 
     @classmethod
     def compute_lut_u8(cls, brightness: float, contrast: float, opacity: float) -> np.ndarray:

@@ -7,6 +7,7 @@ would bypass the installed redirector and make the tests environment-dependent.
 The real print() path is verified by the offscreen smoke boot instead.
 """
 
+import re
 import sys
 
 import pytest
@@ -43,7 +44,7 @@ def test_stdout_lines_appear_with_timestamp(console):
     _drain()
     text = console.log_view.toPlainText()
     assert "renderer active" in text
-    assert "[2" in text  # timestamp prefix [HH:MM:SS]
+    assert re.search(r"\[\d{2}:\d{2}:\d{2}\] renderer active", text)
 
 
 def test_stderr_lines_reach_console(console):

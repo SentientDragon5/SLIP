@@ -14,7 +14,7 @@ float height_at(vec2 p) {
     // Clamp into texel-center range: edge-replicate, like np.pad(mode="edge")
     p = clamp(p, vec2(0.5) / size, vec2(1.0) - vec2(0.5) / size);
     vec4 texel = texture(u_source, p);
-    return 0.114 * texel.b + 0.587 * texel.g + 0.299 * texel.r;
+    return rec601(texel.rgb);
 }
 
 vec4 process(vec4 color, vec2 uv) {

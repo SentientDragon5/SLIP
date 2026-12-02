@@ -368,6 +368,49 @@ def test_normal_map_gpu_matches_cpu(gpu_render):
         assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
+@requires_gpu
+def test_upscale_gpu_matches_cpu(gpu_render):
+    from slip.layers.upscale_layer import UpscaleLayer
+
+    cases = [
+        dict(scale_x=2.0, scale_y=2.0, filter="Smooth", opacity=1.0),
+        dict(scale_x=0.5, scale_y=0.75, filter="Smooth", opacity=0.8),
+        dict(scale_x=3.0, scale_y=1.5, filter="Nearest", opacity=1.0),
+        dict(scale_x=1.0, scale_y=1.0, filter="Smooth", opacity=1.0),  # CPU no-op
+    ]
+    for props in cases:
+        layer = UpscaleLayer(
+            scale_x=props["scale_x"], scale_y=props["scale_y"], filter=props["filter"]
+        )
+        layer.opacity = props["opacity"]
+        spec = RenderSpec.from_layers([layer, gradient_raster()], 48, 40)
+        cpu = image_array(SlipRenderer.render(spec))
+        gpu = image_array(gpu_render(spec))
+        diff = np.abs(cpu.astype(int) - gpu.astype(int)).max()
+        assert diff <= 2, f"{props} max channel diff {diff}"
+
+
+@requires_gpu
+def test_render_texture_gpu_matches_cpu(gpu_render):
+    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.texture_format import TextureFormat
+    from slip.layers.output_texture_layer import OutputTextureLayer
+
+    tree = LayerTree()
+    target = OutputTexture(name="Target", width=16, height=16, layers=[gradient_raster(16, 16)])
+    tree.output_textures.append(target)
+    rt = OutputTextureLayer(output_name="Target")
+    tree.add_layer(rt)
+    spec = RenderSpec.from_layers(
+        [rt], 32, 32, format=TextureFormat(),
+        outputs=tree.output_textures, owner_output=None,
+    )
+    cpu = image_array(SlipRenderer.render(spec, include_background=False))
+    gpu = image_array(gpu_render(spec))
+    diff = np.abs(cpu.astype(int) - gpu.astype(int)).max()
+    assert diff <= 2, f"max channel diff {diff}"
+
+
 # --- Phase 3: blend-mode parity (W3C formulas vs QPainter) ----------------
 
 BLEND_MODES = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten"]

@@ -18,14 +18,16 @@ from PySide6.QtWidgets import (
 from slip.layers.import_layer import ImportLayer
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.image_loader import ImageLoader
-from slip.core.renderer import SlipRenderer
 from slip.core.render_spec import RenderSpec
+from slip.core.preview_thread import PreviewThread
 from slip.ui.icons import get_icon, get_pixmap
 from slip.ui.theme import (
-    COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_ELEVATED, COLOR_BG_INPUT,
-    COLOR_BG_HOVER, COLOR_BORDER, COLOR_BORDER_LIGHT, COLOR_BORDER_FOCUS,
-    COLOR_HIGHLIGHT, COLOR_SELECTION, COLOR_TEXT_PRIMARY,
-    COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, BUTTON_STYLE, ICON_BUTTON_STYLE
+    COLOR_ACCENT_HOVER, COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_ELEVATED,
+    COLOR_BG_INPUT, COLOR_BG_HOVER, COLOR_BORDER, COLOR_BORDER_LIGHT,
+    COLOR_BORDER_FOCUS, COLOR_CHECKER_A, COLOR_CHECKER_B, COLOR_HIGHLIGHT,
+    COLOR_SELECTION, COLOR_SELECTION_ALT, COLOR_TEXT_INVERSE,
+    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
+    BUTTON_STYLE, ICON_BUTTON_STYLE
 )
 
 MIME_VARIABLE_ITEM = "application/x-slip-variable-item"
@@ -68,7 +70,7 @@ def render_thumbnail(image: QImage | None, size: int = 54, fallback_icon: str = 
         # 2. Subtle checkerboard for transparent areas
         chk_size = 6
         painter.setClipRect(1, 1, size - 2, size - 2)
-        c1, c2 = QColor("#1D1F26"), QColor("#242630")
+        c1, c2 = QColor(COLOR_CHECKER_A), QColor(COLOR_CHECKER_B)
         for x in range(1, size - 1, chk_size):
             for y in range(1, size - 1, chk_size):
                 painter.fillRect(x, y, chk_size, chk_size, c1 if ((x // chk_size) + (y // chk_size)) % 2 == 0 else c2)
@@ -98,7 +100,105 @@ def render_thumbnail(image: QImage | None, size: int = 54, fallback_icon: str = 
     return pix
 
 
-class OutputTextureCardWidget(QFrame):
+class VariableCardBase(QFrame):
+    """Shared frame, thumbnail, selection, and drag plumbing for variable cards.
+
+    Subclasses build their own metadata rows and implement `_update_style`,
+    `_emit_selected`, and `_drag_mime_data` (plus optional `_drag_drop_actions`).
+    """
+
+    def __init__(self, height: int, parent=None):
+        super().__init__(parent)
+        self.is_selected = False
+        self._drag_start_pos = None
+        self.setFixedHeight(height)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+
+    def _init_thumbnail(self, layout: QHBoxLayout):
+        self.thumb_lbl = QLabel(self)
+        self.thumb_lbl.setFixedSize(54, 54)
+        layout.addWidget(self.thumb_lbl)
+
+    def _init_metadata_column(self, layout: QHBoxLayout) -> QVBoxLayout:
+        info_col = QVBoxLayout()
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(2)
+        layout.addLayout(info_col, 1)
+        return info_col
+
+    def set_selected(self, selected: bool):
+        if self.is_selected != selected:
+            self.is_selected = selected
+            self._update_style()
+
+    def _apply_card_style(self, selected: bool, selected_bg: str, class_name: str):
+        """Apply the shared card style for a selected or idle state."""
+        if selected:
+            self.setStyleSheet(f"""
+                {class_name} {{
+                    background-color: {selected_bg};
+                    border: 1px solid {COLOR_HIGHLIGHT};
+                    border-radius: 4px;
+                }}
+            """)
+        else:
+            self.setStyleSheet(f"""
+                {class_name} {{
+                    background-color: {COLOR_BG_PANEL};
+                    border: 1px solid {COLOR_BORDER};
+                    border-radius: 4px;
+                }}
+                {class_name}:hover {{
+                    background-color: {COLOR_BG_HOVER};
+                    border-color: {COLOR_BORDER_LIGHT};
+                }}
+            """)
+
+    def _update_style(self):
+        raise NotImplementedError
+
+    def _emit_selected(self):
+        raise NotImplementedError
+
+    def _drag_mime_data(self) -> QMimeData:
+        raise NotImplementedError
+
+    def _drag_drop_actions(self):
+        return Qt.MoveAction
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_start_pos = event.pos()
+            self._emit_selected()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not (event.buttons() & Qt.LeftButton) or not self._drag_start_pos:
+            return
+        if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
+            return
+        drag = QDrag(self)
+        drag.setMimeData(self._drag_mime_data())
+        if self.thumb_lbl.pixmap():
+            drag.setPixmap(self.thumb_lbl.pixmap())
+        drag.exec(self._drag_drop_actions())
+
+    def _add_move_to_group_menu(self, menu: QMenu, payload, current_group: str | None):
+        lt = self.layer_tree
+        if lt and len(lt.variable_groups) > 1:
+            grp_menu = menu.addMenu("Move to Group")
+            for g in lt.variable_groups:
+                gname = g["name"]
+                act = grp_menu.addAction(
+                    gname,
+                    lambda checked=False, target=gname: self.moveToGroupRequested.emit(payload, target),
+                )
+                act.setCheckable(True)
+                act.setChecked(current_group == gname)
+
+
+class OutputTextureCardWidget(VariableCardBase):
     """Interactive card widget representing an Output Texture (a composite layer tree workspace)."""
 
     selected = Signal(object)
@@ -109,30 +209,21 @@ class OutputTextureCardWidget(QFrame):
     exportRequested = Signal(object)
 
     def __init__(self, output_tex: OutputTexture, is_active: bool, layer_tree: LayerTree, parent=None):
-        super().__init__(parent)
+        super().__init__(86, parent)
         self.output_tex = output_tex
         self.is_active = is_active
         self.layer_tree = layer_tree
         self.is_selected = is_active
-        self._drag_start_pos = None
-
-        self.setFixedHeight(86)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAttribute(Qt.WA_StyledBackground, True)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(10)
 
         # 1. Thumbnail Preview
-        self.thumb_lbl = QLabel(self)
-        self.thumb_lbl.setFixedSize(54, 54)
-        layout.addWidget(self.thumb_lbl)
+        self._init_thumbnail(layout)
 
         # 2. Metadata Column
-        info_col = QVBoxLayout()
-        info_col.setContentsMargins(0, 0, 0, 0)
-        info_col.setSpacing(2)
+        info_col = self._init_metadata_column(layout)
 
         # Top row: Name + Delete button
         top_row = QHBoxLayout()
@@ -187,7 +278,6 @@ class OutputTextureCardWidget(QFrame):
         badge_row.addStretch(1)
 
         info_col.addLayout(badge_row)
-        layout.addLayout(info_col, 1)
 
         self.update_content(output_tex, is_active)
 
@@ -218,7 +308,7 @@ class OutputTextureCardWidget(QFrame):
             self.view_badge.setText("IN VIEW")
             self.view_badge.setStyleSheet(f"""
                 background-color: {COLOR_SELECTION};
-                color: #FFFFFF;
+                color: {COLOR_TEXT_INVERSE};
                 font-size: 9px;
                 font-weight: 700;
                 padding: 1px 6px;
@@ -229,23 +319,9 @@ class OutputTextureCardWidget(QFrame):
         else:
             self.view_badge.hide()
 
-        # Render composite preview if needed
+        # Previews are composited asynchronously by the panel's PreviewThread;
+        # this only presents the cached result (when one has arrived).
         preview = output_tex.preview_image
-        if (preview is None or preview.isNull()) and output_tex.layers and output_tex.width > 0 and output_tex.height > 0:
-            spec = RenderSpec.from_layers(
-                output_tex.layers,
-                output_tex.width,
-                output_tex.height,
-                output_tex.bg_color,
-                format=output_tex.get_effective_format(),
-                outputs=self.layer_tree.output_textures if self.layer_tree else None,
-                owner_output=output_tex.name,
-            )
-            preview = SlipRenderer.render(
-                spec,
-                include_background=(output_tex.bg_color is not None),
-            )
-            output_tex.preview_image = preview
 
         # Card previews reflect what an export produces: crop the full-frame
         # composite when a visible Crop layer overrides the output window.
@@ -271,54 +347,19 @@ class OutputTextureCardWidget(QFrame):
             widget = widget.parentWidget()
         return getattr(self.window(), "current_project_path", None)
 
-    def set_selected(self, selected: bool):
-        if self.is_selected != selected:
-            self.is_selected = selected
-            self._update_style()
-
     def _update_style(self):
-        if self.is_active or self.is_selected:
-            border_col = COLOR_HIGHLIGHT
-            bg_col = COLOR_SELECTION if self.is_selected else "#1E293B"
-            self.setStyleSheet(f"""
-                OutputTextureCardWidget {{
-                    background-color: {bg_col};
-                    border: 1px solid {border_col};
-                    border-radius: 4px;
-                }}
-            """)
-        else:
-            self.setStyleSheet(f"""
-                OutputTextureCardWidget {{
-                    background-color: {COLOR_BG_PANEL};
-                    border: 1px solid {COLOR_BORDER};
-                    border-radius: 4px;
-                }}
-                OutputTextureCardWidget:hover {{
-                    background-color: {COLOR_BG_HOVER};
-                    border-color: {COLOR_BORDER_LIGHT};
-                }}
-            """)
+        bg = COLOR_SELECTION if self.is_selected else COLOR_SELECTION_ALT
+        self._apply_card_style(
+            self.is_active or self.is_selected, bg, "OutputTextureCardWidget"
+        )
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._drag_start_pos = event.pos()
-            self.selected.emit(self.output_tex)
-        super().mousePressEvent(event)
+    def _emit_selected(self):
+        self.selected.emit(self.output_tex)
 
-    def mouseMoveEvent(self, event):
-        if not (event.buttons() & Qt.LeftButton) or not self._drag_start_pos:
-            return
-        if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
-            return
-
-        drag = QDrag(self)
+    def _drag_mime_data(self) -> QMimeData:
         mime = QMimeData()
         mime.setData(MIME_VARIABLE_ITEM, f"output:{self.output_tex.name}".encode("utf-8"))
-        drag.setMimeData(mime)
-        if self.thumb_lbl.pixmap():
-            drag.setPixmap(self.thumb_lbl.pixmap())
-        drag.exec(Qt.MoveAction)
+        return mime
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
@@ -327,13 +368,7 @@ class OutputTextureCardWidget(QFrame):
         menu.addAction("Duplicate Output Texture", lambda: self.duplicateRequested.emit(self.output_tex))
         menu.addAction("Export Output Texture...", lambda: self.exportRequested.emit(self.output_tex))
 
-        if self.layer_tree and len(self.layer_tree.variable_groups) > 1:
-            grp_menu = menu.addMenu("Move to Group")
-            for g in self.layer_tree.variable_groups:
-                gname = g["name"]
-                act = grp_menu.addAction(gname, lambda checked=False, target=gname: self.moveToGroupRequested.emit(self.output_tex, target))
-                act.setCheckable(True)
-                act.setChecked(self.output_tex.group == gname)
+        self._add_move_to_group_menu(menu, self.output_tex, self.output_tex.group)
 
         menu.addSeparator()
         menu.addAction("Delete Output Texture", lambda: self.deleteRequested.emit(self.output_tex))
@@ -345,7 +380,7 @@ class OutputTextureCardWidget(QFrame):
             self.renameRequested.emit(self.output_tex, new_name.strip())
 
 
-class TextureCardWidget(QFrame):
+class TextureCardWidget(VariableCardBase):
     """Rich interactive card widget representing an imported 2D Texture variable."""
 
     selected = Signal(str)
@@ -354,16 +389,10 @@ class TextureCardWidget(QFrame):
     moveToGroupRequested = Signal(str, str)
 
     def __init__(self, texture_info: dict, layer_tree: LayerTree, parent=None):
-        super().__init__(parent)
+        super().__init__(72, parent)
         self.texture_info = texture_info
         self.file_path = texture_info["path"]
         self.layer_tree = layer_tree
-        self.is_selected = False
-        self._drag_start_pos = None
-
-        self.setFixedHeight(72)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAttribute(Qt.WA_StyledBackground, True)
         self._update_style()
 
         layout = QHBoxLayout(self)
@@ -371,14 +400,10 @@ class TextureCardWidget(QFrame):
         layout.setSpacing(10)
 
         # 1. Thumbnail Image
-        self.thumb_lbl = QLabel(self)
-        self.thumb_lbl.setFixedSize(54, 54)
-        layout.addWidget(self.thumb_lbl)
+        self._init_thumbnail(layout)
 
         # 2. Metadata Columns
-        info_col = QVBoxLayout()
-        info_col.setContentsMargins(0, 0, 0, 0)
-        info_col.setSpacing(2)
+        info_col = self._init_metadata_column(layout)
 
         # Name row
         self.name_lbl = QLabel(texture_info.get("name", "Unnamed Texture"), self)
@@ -409,7 +434,6 @@ class TextureCardWidget(QFrame):
 
         badge_layout.addStretch(1)
         info_col.addLayout(badge_layout)
-        layout.addLayout(info_col, 1)
 
         self.update_content(texture_info)
 
@@ -430,7 +454,7 @@ class TextureCardWidget(QFrame):
                     padding: 0px;
                 }}
                 QPushButton:hover {{
-                    background-color: #2F4A70;
+                    background-color: {COLOR_ACCENT_HOVER};
                 }}
             """)
         else:
@@ -480,59 +504,26 @@ class TextureCardWidget(QFrame):
         img = info.get("image")
         self.thumb_lbl.setPixmap(render_thumbnail(img, 54, fallback_icon="layer_image"))
 
-    def set_selected(self, selected: bool):
-        if self.is_selected != selected:
-            self.is_selected = selected
-            self._update_style()
-
     def _update_style(self):
-        if self.is_selected:
-            self.setStyleSheet(f"""
-                TextureCardWidget {{
-                    background-color: {COLOR_SELECTION};
-                    border: 1px solid {COLOR_HIGHLIGHT};
-                    border-radius: 4px;
-                }}
-            """)
-        else:
-            self.setStyleSheet(f"""
-                TextureCardWidget {{
-                    background-color: {COLOR_BG_PANEL};
-                    border: 1px solid {COLOR_BORDER};
-                    border-radius: 4px;
-                }}
-                TextureCardWidget:hover {{
-                    background-color: {COLOR_BG_HOVER};
-                    border-color: {COLOR_BORDER_LIGHT};
-                }}
-            """)
+        self._apply_card_style(self.is_selected, COLOR_SELECTION, "TextureCardWidget")
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._drag_start_pos = event.pos()
-            self.selected.emit(self.file_path)
-        super().mousePressEvent(event)
+    def _emit_selected(self):
+        self.selected.emit(self.file_path)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.addRequested.emit(self.file_path)
         super().mouseDoubleClickEvent(event)
 
-    def mouseMoveEvent(self, event):
-        if not (event.buttons() & Qt.LeftButton) or not self._drag_start_pos:
-            return
-        if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
-            return
-
-        drag = QDrag(self)
+    def _drag_mime_data(self) -> QMimeData:
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(self.file_path)])
         mime.setText(self.file_path)
         mime.setData(MIME_VARIABLE_ITEM, f"texture:{self.file_path}".encode("utf-8"))
-        drag.setMimeData(mime)
-        if self.thumb_lbl.pixmap():
-            drag.setPixmap(self.thumb_lbl.pixmap())
-        drag.exec(Qt.CopyAction | Qt.MoveAction)
+        return mime
+
+    def _drag_drop_actions(self):
+        return Qt.CopyAction | Qt.MoveAction
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
@@ -541,14 +532,9 @@ class TextureCardWidget(QFrame):
         act_fake.setCheckable(True)
         act_fake.setChecked(self.has_fake_user)
 
-        if self.layer_tree and len(self.layer_tree.variable_groups) > 1:
-            grp_menu = menu.addMenu("Move to Group")
-            curr_grp = self.layer_tree.get_texture_group(self.file_path)
-            for g in self.layer_tree.variable_groups:
-                gname = g["name"]
-                act = grp_menu.addAction(gname, lambda checked=False, target=gname: self.moveToGroupRequested.emit(self.file_path, target))
-                act.setCheckable(True)
-                act.setChecked(curr_grp == gname)
+        self._add_move_to_group_menu(
+            menu, self.file_path, self.layer_tree.get_texture_group(self.file_path)
+        )
 
         menu.addSeparator()
         menu.addAction("Reveal in File Explorer", self._reveal_in_explorer)
@@ -828,7 +814,67 @@ class VariablesPanel(QWidget):
         self.layer_tree.output_preview_updated.connect(self._on_output_preview_updated)
         ImageLoader.instance().loading_finished.connect(self._on_loader_finished)
 
+        # GPU-backed preview compositor: keeps synchronous rendering off the GUI
+        # thread when the panel rebuilds its cards.
+        self._preview_thread = PreviewThread(self)
+        self._preview_thread.render_done.connect(self._on_preview_done)
+        self._preview_thread.render_failed.connect(self._on_preview_failed)
+        self._preview_thread.start()
+        self._preview_requests: dict[int, OutputTexture] = {}
+        self._preview_requested: set[int] = set()
+        self._preview_seq = 0
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._preview_thread.stop)
+
         self.refresh()
+
+    def closeEvent(self, event):
+        self._preview_thread.stop()
+        self._preview_thread.wait(2000)
+        super().closeEvent(event)
+
+    def _request_preview(self, output_tex: OutputTexture):
+        """Queue an async composite for an output whose thumbnail is not ready."""
+        preview = output_tex.preview_image
+        if preview is not None and not preview.isNull():
+            return
+        key = id(output_tex)
+        if key in self._preview_requested or not output_tex.layers:
+            return
+        if output_tex.width <= 0 or output_tex.height <= 0:
+            return
+        spec = RenderSpec.from_layers(
+            output_tex.layers,
+            output_tex.width,
+            output_tex.height,
+            output_tex.bg_color,
+            format=output_tex.get_effective_format(),
+            outputs=self.layer_tree.output_textures if self.layer_tree else None,
+            owner_output=output_tex.name,
+        )
+        self._preview_seq += 1
+        self._preview_requests[self._preview_seq] = output_tex
+        self._preview_requested.add(key)
+        self._preview_thread.submit(spec, self._preview_seq)
+
+    def _on_preview_done(self, image: QImage, seq: int):
+        output_tex = self._preview_requests.pop(seq, None)
+        if output_tex is None:
+            return
+        self._preview_requested.discard(id(output_tex))
+        output_tex.preview_image = image
+        for card in self._output_cards:
+            if card.output_tex is output_tex:
+                card.update_content(
+                    output_tex, is_active=(output_tex is self.layer_tree.active_output)
+                )
+
+    def _on_preview_failed(self, message: str, seq: int):
+        output_tex = self._preview_requests.pop(seq, None)
+        if output_tex is not None:
+            self._preview_requested.discard(id(output_tex))
+        print(f"[SLIP] Preview render failed: {message.splitlines()[0]}")
 
     def get_project_textures(self) -> list[dict]:
         """Inspect LayerTree across all Output Textures and return list of unique image textures with metadata."""
@@ -981,6 +1027,7 @@ class VariablesPanel(QWidget):
                     # Re-resolve now that the card is parented: the path label
                     # needs the project path, unavailable during construction.
                     out_card.update_content(out_tex, is_active)
+                    self._request_preview(out_tex)
                     card_count += 1
 
                 # 2. Imported 2D Texture Variables in this group

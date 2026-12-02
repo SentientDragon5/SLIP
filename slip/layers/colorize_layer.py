@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage, QColor
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_color_row
 
 
@@ -60,31 +61,31 @@ class ColorizeLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        bgr = arr[:, :, :3].astype(np.float32)
-        lum_norm = (0.114 * bgr[:, :, 0:1] + 0.587 * bgr[:, :, 1:2] + 0.299 * bgr[:, :, 2:3]) * (1.0 / 255.0)
+        arr = bgra_view(img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
+        lum = rec601_luma(rgb)[..., None] * (1.0 / 255.0)
         blend = float(self.strength * self.opacity)
 
-        tb = float(self.color.blue())
-        tg = float(self.color.green())
-        tr = float(self.color.red())
-        target = np.array([tb, tg, tr], dtype=np.float32)
+        target = np.array(
+            [self.color.red(), self.color.green(), self.color.blue()], dtype=np.float32
+        )
 
-        arr[:, :, :3] = np.clip(bgr * (1.0 - blend) + (lum_norm * target) * blend + 0.5, 0, 255).astype(np.uint8)
+        arr[:, :, 2::-1] = np.clip(
+            blend_opacity(rgb, lum * target, blend) + 0.5, 0, 255
+        ).astype(np.uint8)
 
         return img
 
     def apply_float(self, arr):
         """Float mirror of apply(): rgb*(1-b) + lum*target*b with Rec.601 luma."""
         rgb = arr[:, :, :3]
-        lum = 0.299 * rgb[:, :, 0:1] + 0.587 * rgb[:, :, 1:2] + 0.114 * rgb[:, :, 2:3]
+        lum = rec601_luma(rgb)[..., None]
         blend = float(self.strength * self.opacity)
         target = np.array(
             [self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0],
             dtype=np.float32,
         )
-        arr[:, :, :3] = rgb * (1.0 - blend) + (lum * target) * blend
+        arr[:, :, :3] = blend_opacity(rgb, lum * target, blend)
 
     def __repr__(self) -> str:
         return f"<ColorizeLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"

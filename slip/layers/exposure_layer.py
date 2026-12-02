@@ -2,6 +2,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity
 from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
 
 
@@ -79,9 +80,7 @@ class ExposureLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        ptr = img.bits()
-        # In Format_ARGB32_Premultiplied (little endian), channel order is BGRA
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(img)
         arr[:, :, :3] = lut_u8[arr[:, :, :3]]
 
         return img
@@ -91,11 +90,7 @@ class ExposureLayer(BaseLayer):
         scale = float(2.0 ** self.exposure)
         gam = max(0.001, float(self.gamma))
         x = np.clip(arr[:, :, :3] * scale + self.offset, 0.0, 1.0) ** (1.0 / gam)
-        op = float(self.opacity)
-        if op < 1.0:
-            arr[:, :, :3] = arr[:, :, :3] * (1.0 - op) + x * op
-        else:
-            arr[:, :, :3] = x
+        arr[:, :, :3] = blend_opacity(arr[:, :, :3], x, float(self.opacity))
 
     def __repr__(self) -> str:
         return f"<ExposureLayer '{self.name}' exp={self.exposure:+.2f} off={self.offset:+.2f} gam={self.gamma:.2f}>"

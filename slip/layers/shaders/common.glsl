@@ -30,3 +30,9 @@ vec4 output_stored(vec4 rgba) {
 float quant8(float v) {
     return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
 }
+
+// Rec.601 luma weights. Single source of truth shared with the CPU layers in
+// slip/layers/image_math.py; both paths read the same constants.
+float rec601(vec3 rgb) {
+    return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+}

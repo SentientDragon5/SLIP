@@ -158,7 +158,9 @@ An output texture is a collection of layers with inputs (the current layer tree)
   - Note for future canvas work: QImage `cacheKey()` is NOT stable across `bits()`
     access; never use it as a cache key for buffers we read via `bits()`.
 
-
+Output texture issues
+- add a "add as layer" parameter to output texture (the behind the scenes )
+- the override for the output format is not going completely as expected. the "default" is semi arbitraty. default settings for the output texture come from the layertree, then (like normal parameters with the undo symbol) then the user can override (this gets saved to the yaml)
 
 - [x] Add a console where i can view the live python output inside the application (similar to how blender works):
   - `slip/ui/console_panel.py`: `ConsolePanel` dock (bottom area) with a read-only monospace log capturing `sys.stdout` / `sys.stderr` in-process via `_StreamRedirector`.

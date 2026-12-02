@@ -23,11 +23,11 @@ from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspecto
 from slip.ui.field_editors.slider import Slider
 from slip.ui.field_editors.spinbox import DraggableSpinBox
 from slip.ui.icons import get_pixmap, get_layer_pixmap
+from slip.ui.variables_panel import render_thumbnail
 from slip.ui.theme import (
-    COLOR_BG_ELEVATED, COLOR_BG_INPUT,
-    COLOR_BORDER, COLOR_HIGHLIGHT,
+    COLOR_BG_ELEVATED, COLOR_BG_INPUT, COLOR_BORDER, COLOR_HIGHLIGHT,
     COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
-    BUTTON_STYLE, BUTTON_PRIMARY_STYLE
+    COLOR_THUMB_BG, BUTTON_STYLE, BUTTON_PRIMARY_STYLE
 )
 
 BIT_DEPTH_LABELS = {"8-bit": 8, "16-bit": 16, "32-bit Float": 32}
@@ -167,7 +167,7 @@ class Inspector(QWidget):
         self.out_thumb_lbl = QLabel()
         self.out_thumb_lbl.setFixedSize(64, 64)
         self.out_thumb_lbl.setScaledContents(True)
-        self.out_thumb_lbl.setStyleSheet(f"background-color: #121316; border: 1px solid {COLOR_BORDER}; border-radius: 3px;")
+        self.out_thumb_lbl.setStyleSheet(f"background-color: {COLOR_THUMB_BG}; border: 1px solid {COLOR_BORDER}; border-radius: 3px;")
         opbox_l.addWidget(self.out_thumb_lbl)
 
         out_meta_col = QVBoxLayout()
@@ -286,7 +286,7 @@ class Inspector(QWidget):
         self.img_thumb_lbl = QLabel()
         self.img_thumb_lbl.setFixedSize(64, 64)
         self.img_thumb_lbl.setScaledContents(True)
-        self.img_thumb_lbl.setStyleSheet(f"background-color: #121316; border: 1px solid {COLOR_BORDER}; border-radius: 3px;")
+        self.img_thumb_lbl.setStyleSheet(f"background-color: {COLOR_THUMB_BG}; border: 1px solid {COLOR_BORDER}; border-radius: 3px;")
         pbox_l.addWidget(self.img_thumb_lbl)
 
         meta_col = QVBoxLayout()
@@ -519,7 +519,7 @@ class Inspector(QWidget):
 
             if output_tex.preview_image and not output_tex.preview_image.isNull():
                 self.out_thumb_lbl.setPixmap(
-                    QPixmap.fromImage(output_tex.preview_image.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                    render_thumbnail(output_tex.preview_image, 64, fallback_icon="output_texture")
                 )
             else:
                 self.out_thumb_lbl.setPixmap(get_pixmap("output_texture", COLOR_TEXT_MUTED, 32))
@@ -790,16 +790,14 @@ class Inspector(QWidget):
             self.img_size_lbl.setText(f"File Size: {size_str}" if size_str else path)
 
             img = info.get("image", None)
-            if isinstance(img, QImage) and not img.isNull():
-                self.img_thumb_lbl.setPixmap(QPixmap.fromImage(img.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
-            elif os.path.isfile(path):
+            thumb_img = img if isinstance(img, QImage) and not img.isNull() else None
+            if thumb_img is None and os.path.isfile(path):
                 px = QPixmap(path)
-                if not px.isNull():
-                    self.img_thumb_lbl.setPixmap(px.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                else:
-                    self.img_thumb_lbl.setPixmap(get_pixmap("layer_image", COLOR_TEXT_MUTED, 32))
-            else:
+                thumb_img = px.toImage() if not px.isNull() else None
+            if thumb_img is None:
                 self.img_thumb_lbl.setPixmap(get_pixmap("layer_image", COLOR_TEXT_MUTED, 32))
+            else:
+                self.img_thumb_lbl.setPixmap(render_thumbnail(thumb_img, 64, fallback_icon="layer_image"))
 
             is_fake = bool(info.get("fake_user", False))
             self.fake_user_cb.setChecked(is_fake)

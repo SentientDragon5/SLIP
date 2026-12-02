@@ -11,9 +11,9 @@ vec4 process(vec4 color, vec2 uv) {
     float blend = u_strength * u_opacity;
     vec3 tinted = u_color;
     if (u_preserve_luminosity) {
-        float orig_lum = 0.114 * color.b + 0.587 * color.g + 0.299 * color.r;
+        float orig_lum = rec601(color.rgb);
         // CPU tint_lum is max(1.0, weights - tint_u8); normalized equivalent
-        float tint_lum = max(1.0 / 255.0, 0.114 * u_color.b + 0.587 * u_color.g + 0.299 * u_color.r);
+        float tint_lum = max(1.0 / 255.0, rec601(u_color));
         tinted = clamp((orig_lum / tint_lum) * u_color, 0.0, 1.0);
     }
     return vec4(

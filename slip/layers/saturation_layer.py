@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, rec601_luma
 from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
 
 
@@ -53,21 +54,18 @@ class SaturationLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        ptr = img.bits()
-        # In Format_ARGB32_Premultiplied (little endian), channel order is BGRA
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        bgr = arr[:, :, :3].astype(np.float32)
-        # Standard Rec.601 perceptual luminance weights: B=0.114, G=0.587, R=0.299
-        lum = 0.114 * bgr[:, :, 0:1] + 0.587 * bgr[:, :, 1:2] + 0.299 * bgr[:, :, 2:3]
+        arr = bgra_view(img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
+        lum = rec601_luma(rgb)[..., None]
         s = 1.0 + (self.saturation - 1.0) * self.opacity
-        arr[:, :, :3] = np.clip(lum + s * (bgr - lum) + 0.5, 0, 255).astype(np.uint8)
+        arr[:, :, 2::-1] = np.clip(lum + s * (rgb - lum) + 0.5, 0, 255).astype(np.uint8)
 
         return img
 
     def apply_float(self, arr):
         """Float mirror of apply(): Rec.601 luma interpolation with opacity-scaled amount."""
         rgb = arr[:, :, :3]
-        lum = (0.299 * rgb[:, :, 0:1] + 0.587 * rgb[:, :, 1:2] + 0.114 * rgb[:, :, 2:3])
+        lum = rec601_luma(rgb)[..., None]
         s = 1.0 + (self.saturation - 1.0) * self.opacity
         arr[:, :, :3] = lum + s * (rgb - lum)
 

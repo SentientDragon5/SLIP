@@ -23,6 +23,7 @@ import moderngl
 from PySide6.QtGui import QImage, QColor, QTransform
 
 from slip.core.render_spec import RenderSpec
+from slip.core.renderer import iter_composite_layers
 
 SHADER_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -178,6 +179,7 @@ class GpuRenderer:
         self._fbo_a: moderngl.Framebuffer | None = None
         self._fbo_b: moderngl.Framebuffer | None = None
         self._fbo_size: tuple[int, int] = (0, 0)
+        self._fbo_pool: dict[tuple[int, int], tuple] = {}
 
         self._common_source = self._load_shader("common.glsl")
         self._tri_buffer = self._ctx.buffer(_FULLSCREEN_VERTICES.tobytes())
@@ -198,21 +200,18 @@ class GpuRenderer:
         """Composite a spec bottom-to-top on the GPU and return an ARGB32_Premultiplied QImage."""
         if spec.width <= 0 or spec.height <= 0:
             return QImage()
-        self._ensure_framebuffers(spec.width, spec.height)
+        return self._readback(self._composite_spec(spec))
 
+    def _composite_spec(self, spec: RenderSpec) -> moderngl.Framebuffer:
+        """Composite a spec into this context and return its accumulated framebuffer."""
+        self._ensure_framebuffers(spec.width, spec.height)
         views = [snapshot.materialize() for snapshot in spec.layers]
-        normal_views = [v for v in views if not getattr(v, "always_on_top", False)]
-        top_views = [v for v in views if getattr(v, "always_on_top", False)]
 
         self._fbo_a.clear(0.0, 0.0, 0.0, 0.0)
         accumulated = self._fbo_a
-
-        for view in list(reversed(normal_views)) + list(reversed(top_views)):
-            if not getattr(view, "visible", True) or getattr(view, "opacity", 1.0) <= 0.0:
-                continue
+        for view in iter_composite_layers(views):
             accumulated = self._render_view(view, accumulated)
-
-        return self._readback(accumulated)
+        return accumulated
 
     def _render_view(self, view, accumulated: moderngl.Framebuffer) -> moderngl.Framebuffer:
         layer_type = getattr(view, "LAYER_TYPE", "")
@@ -228,6 +227,21 @@ class GpuRenderer:
 
         if layer_type == "Crop":
             return accumulated  # no in-frame rendering (CPU renderer no-op too)
+
+        if layer_type == "Render Texture":
+            nested_spec = getattr(view, "nested_spec", None)
+            if nested_spec is None or not nested_spec.layers:
+                return accumulated  # missing / cyclic target renders transparent
+            # Render the referenced output at its own dimensions in this same GL
+            # context, then restore this frame's ping-pong pair before drawing.
+            saved = (self._fbo_a, self._fbo_b, self._fbo_size)
+            try:
+                nested_img = self._readback(self._composite_spec(nested_spec))
+            finally:
+                self._fbo_a, self._fbo_b, self._fbo_size = saved
+            if nested_img.isNull():
+                return accumulated
+            return self._draw_quad(view, nested_img, accumulated)
 
         raise UnsupportedLayerError(f"Layer type '{layer_type}' has no shader port")
 
@@ -477,6 +491,14 @@ class GpuRenderer:
         program["u_opacity"].value = float(view.opacity)
         return {"u_strength", "u_invert", "u_opacity"}
 
+    def _bind_upscale(self, program, view, size) -> set[str] | None:
+        if abs(view.scale_x - 1.0) <= 1e-6 and abs(view.scale_y - 1.0) <= 1e-6:
+            return None  # CPU UpscaleLayer.render() no-op at identity scale
+        program["u_scale"].value = (float(view.scale_x), float(view.scale_y))
+        program["u_nearest"].value = str(view.filter) == "Nearest"
+        program["u_opacity"].value = float(view.opacity)
+        return {"u_scale", "u_nearest", "u_opacity"}
+
     def _bind_normal_map(self, program, view, size) -> set[str] | None:
         if size[0] <= 1 or size[1] <= 1:
             return None  # CPU early-return on degenerate buffers
@@ -532,25 +554,41 @@ class GpuRenderer:
         return self._fbo_b if fbo is self._fbo_a else self._fbo_a
 
     def _ensure_framebuffers(self, width: int, height: int):
-        if self._fbo_size == (width, height) and self._fbo_a is not None:
+        key = (width, height)
+        if self._fbo_size == key and self._fbo_a is not None:
             return
-        self._release_framebuffers()
-        textures = []
-        for _ in range(2):
-            # NEAREST: adjustment and blend passes sample at exact texel
-            # centers, so filtering must never mix neighboring texels.
-            texture = self._ctx.texture((width, height), 4, dtype="f1")
-            texture.filter = (moderngl.NEAREST, moderngl.NEAREST)
-            textures.append(texture)
-        self._fbo_a = self._ctx.framebuffer(color_attachments=[textures[0]])
-        self._fbo_b = self._ctx.framebuffer(color_attachments=[textures[1]])
-        self._fbo_size = (width, height)
+        # Pool by size so nested Render Texture specs can composite at their own
+        # dimensions without disturbing the in-flight frame's ping-pong pair.
+        pair = self._fbo_pool.get(key)
+        if pair is None:
+            textures = []
+            for _ in range(2):
+                # NEAREST: adjustment and blend passes sample at exact texel
+                # centers, so filtering must never mix neighboring texels.
+                texture = self._ctx.texture((width, height), 4, dtype="f1")
+                texture.filter = (moderngl.NEAREST, moderngl.NEAREST)
+                textures.append(texture)
+            pair = (
+                self._ctx.framebuffer(color_attachments=[textures[0]]),
+                self._ctx.framebuffer(color_attachments=[textures[1]]),
+            )
+            self._fbo_pool[key] = pair
+            if len(self._fbo_pool) > 8:
+                stale_key, stale = next(iter(self._fbo_pool.items()))
+                if stale_key != self._fbo_size:
+                    for fbo in stale:
+                        fbo.color_attachments[0].release()
+                        fbo.release()
+                    del self._fbo_pool[stale_key]
+        self._fbo_a, self._fbo_b = pair
+        self._fbo_size = key
 
     def _release_framebuffers(self):
-        for fbo in (self._fbo_a, self._fbo_b):
-            if fbo is not None:
+        for pair in self._fbo_pool.values():
+            for fbo in pair:
                 fbo.color_attachments[0].release()
                 fbo.release()
+        self._fbo_pool.clear()
         self._fbo_a = self._fbo_b = None
         self._fbo_size = (0, 0)
 
@@ -611,4 +649,5 @@ _UNIFORM_BINDERS = {
     "Remove Background": GpuRenderer._bind_remove_background,
     "Heightmap": GpuRenderer._bind_heightmap,
     "Normal Map": GpuRenderer._bind_normal_map,
+    "Upscale": GpuRenderer._bind_upscale,
 }

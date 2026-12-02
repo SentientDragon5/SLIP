@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage, QColor
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_spin_row, inspector_color_row
 )
@@ -117,8 +118,7 @@ class ColorGradingLayer(BaseLayer):
         if is_default:
             return img
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(img)
         has_shadow_tint = self.shadows_tint != QColor("#000000")
         has_high_tint = self.highlights_tint != QColor("#FFFFFF")
 
@@ -152,73 +152,16 @@ class ColorGradingLayer(BaseLayer):
             arr[:, :, 0] = lut_b[arr[:, :, 0]]
             return img
 
-        b = arr[:, :, 0].astype(np.float32) / 255.0
-        g = arr[:, :, 1].astype(np.float32) / 255.0
-        r = arr[:, :, 2].astype(np.float32) / 255.0
+        rgb_u8 = arr[:, :, 2::-1].astype(np.float32)
+        x = np.power(np.clip(rgb_u8 / 255.0 * self.gain + self.lift, 0.0, 1.0), 1.0 / self.gamma)
 
-        # 1. Lift, Gamma, Gain tonal curve
-        inv_gamma = 1.0 / self.gamma
-        r = np.power(np.clip(r * self.gain + self.lift, 0.0, 1.0), inv_gamma)
-        g = np.power(np.clip(g * self.gain + self.lift, 0.0, 1.0), inv_gamma)
-        b = np.power(np.clip(b * self.gain + self.lift, 0.0, 1.0), inv_gamma)
-
-        # 2. Temperature adjustment (Warm: +R, -B; Cool: +B, -R)
-        if abs(self.temperature) > 1e-4:
-            temp_shift = self.temperature * 0.15
-            r = np.clip(r + temp_shift, 0.0, 1.0)
-            b = np.clip(b - temp_shift, 0.0, 1.0)
-        if has_shadow_tint or has_high_tint:
-            lum = 0.299 * r + 0.587 * g + 0.114 * b
-            if has_shadow_tint:
-                # Tint shadows (weight highest at lum=0)
-                shadow_weight = np.clip((1.0 - lum) ** 2.0, 0.0, 1.0)
-                sr, sg, sb = self.shadows_tint.red() / 255.0, self.shadows_tint.green() / 255.0, self.shadows_tint.blue() / 255.0
-                r = np.clip(r + (sr - lum) * shadow_weight * 0.5, 0.0, 1.0)
-                g = np.clip(g + (sg - lum) * shadow_weight * 0.5, 0.0, 1.0)
-                b = np.clip(b + (sb - lum) * shadow_weight * 0.5, 0.0, 1.0)
-
-            if has_high_tint:
-                # Tint highlights (weight highest at lum=1)
-                high_weight = np.clip(lum ** 2.0, 0.0, 1.0)
-                hr, hg, hb = self.highlights_tint.red() / 255.0, self.highlights_tint.green() / 255.0, self.highlights_tint.blue() / 255.0
-                r = np.clip(r + (hr - lum) * high_weight * 0.5, 0.0, 1.0)
-                g = np.clip(g + (hg - lum) * high_weight * 0.5, 0.0, 1.0)
-                b = np.clip(b + (hb - lum) * high_weight * 0.5, 0.0, 1.0)
-
-        # 4. Layer opacity blend
-        op = self.opacity
-        if op < 1.0:
-            orig_b = arr[:, :, 0].astype(np.float32)
-            orig_g = arr[:, :, 1].astype(np.float32)
-            orig_r = arr[:, :, 2].astype(np.float32)
-            arr[:, :, 0] = np.clip(orig_b * (1.0 - op) + (b * 255.0) * op + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(orig_g * (1.0 - op) + (g * 255.0) * op + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 2] = np.clip(orig_r * (1.0 - op) + (r * 255.0) * op + 0.5, 0, 255).astype(np.uint8)
-        else:
-            arr[:, :, 0] = np.clip(b * 255.0 + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(g * 255.0 + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 2] = np.clip(r * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): lift/gamma/gain curve, temperature shift, shadow/highlight tints."""
-        rgb = arr[:, :, :3]
-        has_shadow_tint = self.shadows_tint != QColor("#000000")
-        has_high_tint = self.highlights_tint != QColor("#FFFFFF")
-
-        # 1. Lift, Gamma, Gain tonal curve
-        inv_gamma = 1.0 / self.gamma
-        x = np.power(np.clip(rgb * self.gain + self.lift, 0.0, 1.0), inv_gamma)
-
-        # 2. Temperature adjustment (Warm: +R, -B; Cool: +B, -R)
+        # Temperature adjustment (Warm: +R, -B; Cool: +B, -R)
         if abs(self.temperature) > 1e-4:
             temp_shift = self.temperature * 0.15
             x[:, :, 0] = np.clip(x[:, :, 0] + temp_shift, 0.0, 1.0)
             x[:, :, 2] = np.clip(x[:, :, 2] - temp_shift, 0.0, 1.0)
-
         if has_shadow_tint or has_high_tint:
-            lum = 0.299 * x[:, :, 0] + 0.587 * x[:, :, 1] + 0.114 * x[:, :, 2]
+            lum = rec601_luma(x)
             if has_shadow_tint:
                 # Tint shadows (weight highest at lum=0)
                 shadow_weight = np.clip((1.0 - lum) ** 2.0, 0.0, 1.0)
@@ -235,12 +178,42 @@ class ColorGradingLayer(BaseLayer):
                 x[:, :, 1] = np.clip(x[:, :, 1] + (hg - lum) * high_weight * 0.5, 0.0, 1.0)
                 x[:, :, 2] = np.clip(x[:, :, 2] + (hb - lum) * high_weight * 0.5, 0.0, 1.0)
 
-        # 3. Layer opacity blend
-        op = float(self.opacity)
-        if op < 1.0:
-            arr[:, :, :3] = rgb * (1.0 - op) + x * op
-        else:
-            arr[:, :, :3] = x
+        arr[:, :, 2::-1] = np.clip(
+            blend_opacity(rgb_u8, x * 255.0, self.opacity) + 0.5, 0, 255
+        ).astype(np.uint8)
+
+        return img
+
+    def apply_float(self, arr):
+        """Float mirror of apply(): lift/gamma/gain curve, temperature shift, shadow/highlight tints."""
+        rgb = arr[:, :, :3]
+        has_shadow_tint = self.shadows_tint != QColor("#000000")
+        has_high_tint = self.highlights_tint != QColor("#FFFFFF")
+
+        x = np.power(np.clip(rgb * self.gain + self.lift, 0.0, 1.0), 1.0 / self.gamma)
+
+        if abs(self.temperature) > 1e-4:
+            temp_shift = self.temperature * 0.15
+            x[:, :, 0] = np.clip(x[:, :, 0] + temp_shift, 0.0, 1.0)
+            x[:, :, 2] = np.clip(x[:, :, 2] - temp_shift, 0.0, 1.0)
+
+        if has_shadow_tint or has_high_tint:
+            lum = rec601_luma(x)
+            if has_shadow_tint:
+                shadow_weight = np.clip((1.0 - lum) ** 2.0, 0.0, 1.0)
+                sr, sg, sb = self.shadows_tint.red() / 255.0, self.shadows_tint.green() / 255.0, self.shadows_tint.blue() / 255.0
+                x[:, :, 0] = np.clip(x[:, :, 0] + (sr - lum) * shadow_weight * 0.5, 0.0, 1.0)
+                x[:, :, 1] = np.clip(x[:, :, 1] + (sg - lum) * shadow_weight * 0.5, 0.0, 1.0)
+                x[:, :, 2] = np.clip(x[:, :, 2] + (sb - lum) * shadow_weight * 0.5, 0.0, 1.0)
+
+            if has_high_tint:
+                high_weight = np.clip(lum ** 2.0, 0.0, 1.0)
+                hr, hg, hb = self.highlights_tint.red() / 255.0, self.highlights_tint.green() / 255.0, self.highlights_tint.blue() / 255.0
+                x[:, :, 0] = np.clip(x[:, :, 0] + (hr - lum) * high_weight * 0.5, 0.0, 1.0)
+                x[:, :, 1] = np.clip(x[:, :, 1] + (hg - lum) * high_weight * 0.5, 0.0, 1.0)
+                x[:, :, 2] = np.clip(x[:, :, 2] + (hb - lum) * high_weight * 0.5, 0.0, 1.0)
+
+        arr[:, :, :3] = blend_opacity(rgb, x, float(self.opacity))
 
     def __repr__(self) -> str:
         return f"<ColorGradingLayer '{self.name}' lift={self.lift:.2f} gamma={self.gamma:.2f} gain={self.gain:.2f}>"

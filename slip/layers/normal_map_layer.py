@@ -8,6 +8,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_spin_row, inspector_checkbox_row
 )
@@ -91,16 +92,11 @@ class NormalMapLayer(BaseLayer):
         if w <= 1 or h <= 1:
             return img
 
-        ptr = img.bits()
-        # In Format_ARGB32_Premultiplied (little endian), channel order is BGRA
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
 
         # Extract luminance as normalized float heightmap [0.0, 1.0]
-        # Using standard perceptual luminance weights: B=0.114, G=0.587, R=0.299
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
-        height = (0.114 * b + 0.587 * g + 0.299 * r) * (1.0 / 255.0)
+        height = rec601_luma(rgb) * (1.0 / 255.0)
 
         # Pad heightmap by 1 pixel at edges with border clamping
         hp = np.pad(height, 1, mode="edge")
@@ -143,13 +139,13 @@ class NormalMapLayer(BaseLayer):
 
         op = float(self.opacity)
         if op >= 0.999:
-            arr[:, :, 0] = norm_b  # BGRA -> Blue
-            arr[:, :, 1] = norm_g  # BGRA -> Green
             arr[:, :, 2] = norm_r  # BGRA -> Red
+            arr[:, :, 1] = norm_g  # BGRA -> Green
+            arr[:, :, 0] = norm_b  # BGRA -> Blue
         else:
-            arr[:, :, 0] = np.clip(b * (1.0 - op) + norm_b * op + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(g * (1.0 - op) + norm_g * op + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 2] = np.clip(r * (1.0 - op) + norm_r * op + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 2] = np.clip(blend_opacity(rgb[:, :, 0], norm_r, op) + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 1] = np.clip(blend_opacity(rgb[:, :, 1], norm_g, op) + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 0] = np.clip(blend_opacity(rgb[:, :, 2], norm_b, op) + 0.5, 0, 255).astype(np.uint8)
 
         return img
 
@@ -160,7 +156,7 @@ class NormalMapLayer(BaseLayer):
             return
 
         rgb = arr[:, :, :3]
-        height = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+        height = rec601_luma(rgb)
 
         # Pad heightmap by 1 pixel at edges with border clamping
         hp = np.pad(height, 1, mode="edge")
@@ -194,14 +190,9 @@ class NormalMapLayer(BaseLayer):
         norm_b = np.clip(nz * 0.5 + 0.5, 0.0, 1.0)
 
         op = float(self.opacity)
-        if op >= 0.999:
-            arr[:, :, 0] = norm_r
-            arr[:, :, 1] = norm_g
-            arr[:, :, 2] = norm_b
-        else:
-            arr[:, :, 0] = rgb[:, :, 0] * (1.0 - op) + norm_r * op
-            arr[:, :, 1] = rgb[:, :, 1] * (1.0 - op) + norm_g * op
-            arr[:, :, 2] = rgb[:, :, 2] * (1.0 - op) + norm_b * op
+        arr[:, :, 0] = blend_opacity(rgb[:, :, 0], norm_r, op)
+        arr[:, :, 1] = blend_opacity(rgb[:, :, 1], norm_g, op)
+        arr[:, :, 2] = blend_opacity(rgb[:, :, 2], norm_b, op)
 
     def __repr__(self) -> str:
         return f"<NormalMapLayer '{self.name}' strength={self.strength:.2f} inv_x={self.invert_x} inv_y={self.invert_y}>"

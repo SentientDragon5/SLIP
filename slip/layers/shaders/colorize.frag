@@ -6,7 +6,7 @@ uniform float u_strength;
 uniform float u_opacity;
 
 vec4 process(vec4 color, vec2 uv) {
-    float lum = 0.114 * color.b + 0.587 * color.g + 0.299 * color.r;
+    float lum = rec601(color.rgb);
     float blend = u_strength * u_opacity;
     vec3 tinted = lum * u_color;
     return vec4(

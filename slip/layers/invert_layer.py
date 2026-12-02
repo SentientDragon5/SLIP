@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view
 from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_checkbox_row
 
 
@@ -82,8 +83,7 @@ class InvertLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+        arr = bgra_view(img)
         blend = float(self.strength * self.opacity)
 
         channels = []

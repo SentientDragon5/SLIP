@@ -39,6 +39,14 @@ COLOR_INFO = "#E5C07B"             # Warm amber for unapplied / modified states
 COLOR_TEXT_PRIMARY = "#E4E7EE"     # High-contrast readable off-white
 COLOR_TEXT_SECONDARY = "#8E94A5"   # Muted slate for secondary labels
 COLOR_TEXT_MUTED = "#585D6E"       # Subtle hint text / disabled state
+COLOR_TEXT_INVERSE = "#FFFFFF"     # Text on dark accent badges / selected rows
+
+# Localized surfaces that are not part of the main panel hierarchy
+COLOR_SELECTION_ALT = "#1E293B"    # Active output card background
+COLOR_ACCENT_HOVER = "#2F4A70"     # Fake-user shield hover background
+COLOR_THUMB_BG = "#121316"         # Inspector thumbnail backdrop
+COLOR_CHECKER_A = "#1D1F26"        # Thumbnail transparency checkerboard
+COLOR_CHECKER_B = "#242630"
 
 # Syntax Highlighter Palette
 SYNTAX_PALETTE = {

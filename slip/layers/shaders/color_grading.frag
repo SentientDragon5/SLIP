@@ -30,7 +30,7 @@ vec4 process(vec4 color, vec2 uv) {
 
     // 3. Tonal tints, weighted strongest at the matching luminance extreme
     if (u_has_shadow_tint || u_has_high_tint) {
-        float lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        float lum = rec601(vec3(r, g, b));
         if (u_has_shadow_tint) {
             float w = pow(clamp(1.0 - lum, 0.0, 1.0), 2.0);
             r = clamp(r + (u_shadows_tint.r - lum) * w * 0.5, 0.0, 1.0);

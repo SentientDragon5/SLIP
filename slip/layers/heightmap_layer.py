@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_spin_row, inspector_checkbox_row
 )
@@ -77,53 +78,33 @@ class HeightmapLayer(BaseLayer):
         if w <= 0 or h <= 0:
             return img
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        
-        # Calculate Luminance
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
-        
-        # Standard perceptual weights
-        lum = (0.114 * b + 0.587 * g + 0.299 * r)
-        
-        # Apply strength and invert
+        arr = bgra_view(img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
+
+        lum = rec601_luma(rgb)
         if self.invert:
             lum = 255.0 - lum
-            
-        lum = lum * self.strength
-        lum = np.clip(lum, 0.0, 255.0)
-        
-        # Apply opacity
+        lum = np.clip(lum * self.strength, 0.0, 255.0)
+
         op = float(self.opacity)
         if op < 1.0:
-            # Interpolate between original and grayscale
-            arr[:, :, 0] = np.clip(b * (1.0 - op) + lum * op + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(g * (1.0 - op) + lum * op + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 2] = np.clip(r * (1.0 - op) + lum * op + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 2::-1] = np.clip(
+                blend_opacity(rgb, lum[..., None], op) + 0.5, 0, 255
+            ).astype(np.uint8)
         else:
-            arr[:, :, 0] = lum.astype(np.uint8)
-            arr[:, :, 1] = lum.astype(np.uint8)
-            arr[:, :, 2] = lum.astype(np.uint8)
+            # Truncation (not rounding) mirrors the GPU shader's exact path.
+            arr[:, :, 2::-1] = lum[..., None].astype(np.uint8)
 
         return img
 
     def apply_float(self, arr):
         """Float mirror of apply(): Rec.601 luma, optional invert, strength, opacity blend."""
         rgb = arr[:, :, :3]
-        lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
-
+        lum = rec601_luma(rgb)
         if self.invert:
             lum = 1.0 - lum
-
         lum = np.clip(lum * self.strength, 0.0, 1.0)
-
-        op = float(self.opacity)
-        if op < 1.0:
-            arr[:, :, :3] = rgb * (1.0 - op) + lum[..., None] * op
-        else:
-            arr[:, :, :3] = lum[..., None]
+        arr[:, :, :3] = blend_opacity(rgb, lum[..., None], float(self.opacity))
 
     def __repr__(self) -> str:
         return f"<HeightmapLayer '{self.name}' strength={self.strength:.2f} invert={self.invert}>"

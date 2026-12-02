@@ -8,6 +8,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QPainterPath, QImage
 from PySide6.QtWidgets import QGraphicsItem
+from slip.layers.image_math import bgra_view, rec601_luma
 
 
 class CropOverlayItem(QGraphicsItem):
@@ -98,14 +99,11 @@ class CropOverlayItem(QGraphicsItem):
         if w <= 0 or h <= 0:
             return source_img
 
-        ptr = source_img.bits()
-        arr = np.frombuffer(ptr, np.uint8).reshape((h, w, 4))
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
+        arr = bgra_view(source_img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
         a = arr[:, :, 3]
 
-        gray = (0.299 * r + 0.587 * g + 0.114 * b) * darken_factor
+        gray = rec601_luma(rgb) * darken_factor
         gray_u8 = np.clip(gray, 0, 255).astype(np.uint8)
         gray_arr = np.dstack((gray_u8, gray_u8, gray_u8, a)).copy()
 

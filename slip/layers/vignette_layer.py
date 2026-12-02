@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtGui import QImage, QColor
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
+from slip.layers.image_math import bgra_view, blend_opacity
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_spin_row, inspector_color_row
 )
@@ -128,26 +129,19 @@ class VignetteLayer(BaseLayer):
 
         falloff = mask * abs(self.amount) * self.opacity
 
-        ptr = img.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-        b = arr[:, :, 0].astype(np.float32)
-        g = arr[:, :, 1].astype(np.float32)
-        r = arr[:, :, 2].astype(np.float32)
-
-        tc_b = float(self.color.blue())
-        tc_g = float(self.color.green())
-        tc_r = float(self.color.red())
+        arr = bgra_view(img)
+        rgb = arr[:, :, 2::-1].astype(np.float32)
+        f = falloff[..., None]
 
         if self.amount > 0:
             # Darkening / tinting towards vignette color
-            arr[:, :, 0] = np.clip(b * (1.0 - falloff) + tc_b * falloff + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(g * (1.0 - falloff) + tc_g * falloff + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 2] = np.clip(r * (1.0 - falloff) + tc_r * falloff + 0.5, 0, 255).astype(np.uint8)
+            tint = np.array(
+                [self.color.red(), self.color.green(), self.color.blue()], dtype=np.float32
+            )
+            arr[:, :, 2::-1] = np.clip(blend_opacity(rgb, tint, f) + 0.5, 0, 255).astype(np.uint8)
         else:
             # Lightening / tinting outwards
-            arr[:, :, 0] = np.clip(b + (255.0 - b) * falloff + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(g + (255.0 - g) * falloff + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 2] = np.clip(r + (255.0 - r) * falloff + 0.5, 0, 255).astype(np.uint8)
+            arr[:, :, 2::-1] = np.clip(blend_opacity(rgb, 255.0, f) + 0.5, 0, 255).astype(np.uint8)
 
         return img
 
@@ -176,12 +170,13 @@ class VignetteLayer(BaseLayer):
         tr, tg, tb = self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0
 
         rgb = arr[:, :, :3]
+        f = falloff[..., None]
         if self.amount > 0:
             # Darkening / tinting towards vignette color
-            arr[:, :, :3] = rgb * (1.0 - falloff[..., None]) + np.array([tr, tg, tb], dtype=np.float32) * falloff[..., None]
+            arr[:, :, :3] = blend_opacity(rgb, np.array([tr, tg, tb], dtype=np.float32), f)
         else:
             # Lightening / tinting outwards
-            arr[:, :, :3] = rgb + (1.0 - rgb) * falloff[..., None]
+            arr[:, :, :3] = blend_opacity(rgb, 1.0, f)
 
     def __repr__(self) -> str:
         return f"<VignetteLayer '{self.name}' amount={self.amount:.2f} radius={self.radius:.2f}>"

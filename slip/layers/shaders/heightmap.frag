@@ -8,7 +8,7 @@ uniform bool u_invert;
 uniform float u_opacity;
 
 vec4 process(vec4 color, vec2 uv) {
-    float lum = 0.114 * color.b + 0.587 * color.g + 0.299 * color.r;
+    float lum = rec601(color.rgb);
     if (u_invert) {
         lum = 1.0 - lum;
     }
