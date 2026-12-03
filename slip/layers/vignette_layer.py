@@ -4,12 +4,9 @@ SLIP Vignette Layer: Artistic edge falloff darkening/lightening with radial fall
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity
-from slip.ui.inspector_widgets import (
-    inspector_header, inspector_spin_row, inspector_color_row
-)
+from slip.layers.properties import Prop
 
 
 class VignetteLayer(BaseLayer):
@@ -23,7 +20,15 @@ class VignetteLayer(BaseLayer):
     MENU_PARENT = ("&Filter",)
     MENU_LABEL = "&Vignette"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("amount", "radius", "softness", "roundness", "feather", "color")
+    PROPERTIES = (
+        Prop("amount", "float", 0.6, "Edge shading strength: positive darkens toward the color, negative lightens.",
+             min=-1.0, max=1.0, section="Vignette Settings"),
+        Prop("radius", "float", 0.8, "Size of the unshaded center area, relative to the image.", min=0.05, max=2.5),
+        Prop("softness", "float", 0.5, "How gradual the transition from center to edge is.", min=0.01, max=1.0),
+        Prop("roundness", "float", 0.0, "-1 follows the image rectangle, +1 is a perfect circle.", min=-1.0, max=1.0),
+        Prop("feather", "float", 0.5, "Steepness of the falloff curve.", min=0.01, max=1.0),
+        Prop("color", "color", "#000000", "Color the edges fade toward."),
+    )
 
     def __init__(
         self,
@@ -46,51 +51,6 @@ class VignetteLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Vignette Settings"))
-
-        def set_amt(v):
-            self.amount = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Amount", -1.0, 1.0, 0.05, 0.6, "", lambda: self.amount, set_amt, 2))
-
-        def set_rad(v):
-            self.radius = max(0.05, v)
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Radius", 0.05, 2.5, 0.05, 0.8, "", lambda: self.radius, set_rad, 2))
-
-        def set_soft(v):
-            self.softness = max(0.01, v)
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Softness", 0.01, 1.0, 0.05, 0.5, "", lambda: self.softness, set_soft, 2))
-
-        def set_round(v):
-            self.roundness = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Roundness", -1.0, 1.0, 0.05, 0.0, "", lambda: self.roundness, set_round, 2))
-
-        def set_feat(v):
-            self.feather = max(0.01, v)
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Feather", 0.01, 1.0, 0.05, 0.5, "", lambda: self.feather, set_feat, 2))
-
-        def set_col(c):
-            self.color = c
-            self.changed.emit()
-
-        layout.addWidget(inspector_color_row("Color", lambda: self.color, set_col, QColor("#000000"), widget))
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply radial vignette shading."""

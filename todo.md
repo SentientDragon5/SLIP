@@ -187,25 +187,11 @@ bug
 - change it so that when clicking on an output image should be reletively instantaneous if this is the first time clicking on it.
 - when clicking on an output image, only change to the image if the mouse up is over the button (ex i click to drag the output image onto the tree as a prefab, or i double clickthe output image to view that layertree, ex click once to select, click twice to open, the inspector should show the inspection of the item (ouput image))
 ## 8. Layer Reference Docs (for users and the LLM)
-- [ ] Declare each layer property once, with its metadata, on the layer class.
-  - Today a property's range, step and default are typed inline in each inspector call
-    (e.g. `inspector_spin_row("Amount", -1.0, 1.0, 0.05, 0.6, ...)` in `vignette_layer.py`),
-    so the 0.6 default is written twice and nothing outside the inspector knows the range.
-  - Replace that with a `PROPERTIES` declaration per class: name, label, kind (float/int/bool/
-    color/enum), default, min/max/step, enum options, and a one-line description. The class
-    docstring becomes the layer's description.
-- [ ] Everything else reads that one declaration (no hand-written docs to drift out of date):
-  - Inspector rows are generated from it (removes the duplicated ranges/defaults).
-  - YAML validation also checks value ranges, types and enum options, not just key names.
-  - The chat's `layer_catalog()` sends descriptions and ranges, so the model knows what a
-    value means and its scale (e.g. contrast is -1..1, not 0..100).
-  - Godot-style in-editor help: a searchable "Layer Reference" dock, the layer's description
-    in its inspector header, property descriptions as tooltips on inspector labels, and
-    F1 on a layer or a YAML key to open its page.
-  - A generated `docs/layers.md` (and a copy in project folders next to `agents.md`), so
-    external agents such as Claude Code editing a project folder get the same reference.
-- No MCP server or skill needed: the in-app chat already puts the catalog in each prompt,
-  and outside agents only need the generated markdown. Consider MCP only if an external
-  agent should drive the running app later.
-  - we want the docs to be viewable from gh pages. how do we best do this?
-  - we want as identical format to gh pages in the application (offline) how do we best do this?
+- [x] Each layer declares its properties once as `PROPERTIES` (`slip/layers/properties.py` `Prop`:
+  kind, default, range, step, choices, label, description); keys a class reads itself are `YAML_FIELDS`.
+- [x] Simple layers' inspectors are generated from it (`inspector_property_rows`); descriptions are label tooltips.
+- [x] YAML validation checks unknown keys, value types, ranges and choices.
+- [x] Chat catalog, `docs/layers.md` and the Layer Reference dock all come from `slip/layers/reference.py`.
+- [x] Layer Reference dock (searchable), description under the inspector header, F1 / Help menu
+  (YAML editor: the layer entry under the cursor; elsewhere: the selected layer).
+- [ ] Copy `docs/layers.md` into project folders next to `agents.md` once projects are folders (section 5).

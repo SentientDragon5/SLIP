@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QComboBox
 from slip.layers.base_layer import BaseLayer, get_composition_mode
 from slip.ui.field_editors import Vector2Edit
 from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
+from slip.layers.properties import Prop
 
 FILTER_OPTIONS = ("Smooth", "Nearest")
 
@@ -28,7 +29,12 @@ class UpscaleLayer(BaseLayer):
     MENU_PARENT = ("&Layer",)
     MENU_LABEL = "&Upscale Layer"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("scale_x", "scale_y", "filter")
+    PROPERTIES = (
+        Prop("scale_x", "float", 1.0, "Horizontal resample factor for the composite below.", min=0.01, max=100.0),
+        Prop("scale_y", "float", 1.0, "Vertical resample factor for the composite below.", min=0.01, max=100.0),
+        Prop("filter", "choice", "Smooth", "Resampling filter: Smooth interpolates, Nearest keeps hard pixels.",
+             choices=FILTER_OPTIONS),
+    )
 
     def __init__(self, name: str = "Upscale", scale_x: float = 1.0, scale_y: float = 1.0, filter: str = "Smooth"):
         super().__init__(name=name)

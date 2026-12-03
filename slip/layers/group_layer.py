@@ -8,13 +8,18 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 from slip.layers.base_layer import BaseLayer, get_composition_mode
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row
+from slip.layers.properties import Prop
 
 
 class GroupLayer(TransformLayer):
     """Container layer acting as a folder for child layers, inheriting spatial transforms."""
 
     LAYER_TYPE = "Group"
-    YAML_KEYS = ("layers", "expanded", "is_expanded")
+    YAML_FIELDS = (
+        Prop("layers", "list", [], "Child layers, topmost first, in the same format as an output's layers."),
+        Prop("expanded", "bool", True, "Whether the group is unfolded in the Layer Hierarchy."),
+        Prop("is_expanded", "bool", True, "Older spelling of 'expanded'."),
+    )
     ICON_NAME = "layer_group"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>'
     CLI_FLAG = "--add_group"

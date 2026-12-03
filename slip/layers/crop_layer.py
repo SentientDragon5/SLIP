@@ -15,6 +15,7 @@ from slip.ui.inspector_widgets import (
 )
 from slip.ui.field_editors import Vector2Edit
 from slip.ui.theme import COLOR_HIGHLIGHT
+from slip.layers.properties import Prop
 
 
 ASPECT_RATIO_PRESETS = [
@@ -38,11 +39,16 @@ class CropLayer(TransformLayer):
     MENU_LABEL = "&Crop Layer"
     MENU_SHORTCUT = None
 
-    LAYER_PROPERTIES = (
-        "x", "y", "scale_x", "scale_y", "rotation",
-        "aspect_preset", "dim_opacity"
+    PROPERTIES = (
+        Prop("aspect_preset", "choice", "Freeform", "Aspect ratio the crop box is locked to.",
+             choices=tuple(name for name, _ratio in ASPECT_RATIO_PRESETS)),
+        Prop("dim_opacity", "float", 0.4, "How strongly the area outside the crop is dimmed in the viewport.",
+             min=0.0, max=1.0),
     )
-    YAML_KEYS = ("width", "height")
+    YAML_FIELDS = (
+        Prop("width", "int", 0, "Crop window width in pixels (0 uses the document width).", min=0, step=1),
+        Prop("height", "int", 0, "Crop window height in pixels (0 uses the document height).", min=0, step=1),
+    )
 
     def __init__(self, name: str = "Crop", width: int = 0, height: int = 0):
         super().__init__(name=name)

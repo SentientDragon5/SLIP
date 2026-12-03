@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLab
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.base_layer import get_composition_mode
 from slip.ui.inspector_widgets import inspector_header, inspector_row
+from slip.layers.properties import Prop
 
 
 class OutputTextureLayer(TransformLayer):
@@ -26,7 +27,10 @@ class OutputTextureLayer(TransformLayer):
     MENU_PARENT = None
     MENU_LABEL = None
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("output_name", "overrides")
+    PROPERTIES = (
+        Prop("output_name", "text", "", "Name of the output texture rendered into this layer (a prefab instance)."),
+        Prop("overrides", "mapping", {}, "Per-layer property overrides for the instanced output: {layer name: {property: value}}."),
+    )
 
     # Properties a prefab instance may override on layers inside the target.
     OVERRIDABLE_COMMON = ("opacity", "visible", "x", "y", "scale_x", "scale_y", "rotation")
@@ -138,7 +142,7 @@ class OutputTextureLayer(TransformLayer):
 
     def _overridable_props(self, layer) -> list[str]:
         props = list(self.OVERRIDABLE_COMMON)
-        for extra in getattr(layer, "LAYER_PROPERTIES", ()):
+        for extra in layer._get_all_properties():
             if extra not in props and hasattr(layer, extra):
                 props.append(extra)
         return props

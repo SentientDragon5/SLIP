@@ -7,6 +7,7 @@ from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtWidgets import QFileDialog
 from slip.layers.transform_layer import TransformLayer
 from slip.core.image_loader import ImageLoader
+from slip.layers.properties import Prop
 
 
 class ImportLayer(TransformLayer):
@@ -14,7 +15,10 @@ class ImportLayer(TransformLayer):
 
     # Modular Layer Registration Metadata
     LAYER_TYPE = "Import Layer"
-    YAML_KEYS = ("path", "file_path")
+    YAML_FIELDS = (
+        Prop("path", "text", "", "Image file to load, relative to the project or absolute."),
+        Prop("file_path", "text", "", "Older spelling of 'path'."),
+    )
     ICON_NAME = "layer_image"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="{color}"/><polyline points="21 15 16 10 5 21"/></svg>'
     FILE_EXTENSIONS = (".png", ".jpg", ".jpeg")

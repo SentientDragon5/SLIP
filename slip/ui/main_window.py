@@ -20,6 +20,7 @@ from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
 from slip.ui.console_panel import ConsolePanel
+from slip.ui.layer_reference_panel import LayerReferencePanel, layer_type_at_line
 from slip.chat import ChatContext, ChatPanel
 
 
@@ -707,6 +708,11 @@ class SlipMainWindow(QMainWindow):
 
         self.win_menu = mb.addMenu("&Window")
 
+        help_menu = mb.addMenu("&Help")
+        act_reference = help_menu.addAction("Layer Reference", self._show_layer_reference)
+        act_reference.setShortcut(QKeySequence("F1"))
+        act_reference.setShortcutContext(Qt.ApplicationShortcut)
+
     def _toggle_snapping(self, checked: bool):
         if hasattr(self, "canvas") and hasattr(self.canvas, "snapping_engine"):
             self.canvas.snapping_engine.enabled = checked
@@ -798,11 +804,42 @@ class SlipMainWindow(QMainWindow):
         self.resizeDocks([dock_chat], [220], Qt.Vertical)
         dock_chat.hide()
 
+        # 6. Layer Reference (generated from layer metadata), opened with F1.
+        self.layer_reference = LayerReferencePanel(self)
+        self.dock_layer_reference = self._add_dock(
+            "Layer Reference", "Dock_LayerReference", self.layer_reference, Qt.RightDockWidgetArea, min_w=260
+        )
+        self.tabifyDockWidget(dock_text_editor, self.dock_layer_reference)
+        self.dock_layer_reference.hide()
+        dock_inspector.raise_()
+
         self.resizeDocks([dock_variables, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
 
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
         self._update_dock_titlebars()
+
+    def _show_layer_reference(self):
+        """F1: open the reference page for what the user is looking at.
+
+        In the YAML editor that is the layer entry under the cursor; elsewhere the
+        primary selected layer; otherwise the common-properties overview.
+        """
+        editor = self.text_editor.editor
+        primary = getattr(self.layer_tree, "primary_layer", None)
+        if editor.hasFocus():
+            lines = editor.toPlainText().splitlines()
+            layer_type = layer_type_at_line(lines, editor.textCursor().blockNumber())
+            if layer_type:
+                self.layer_reference.show_layer_type(layer_type)
+            else:
+                self.layer_reference.show_overview()
+        elif primary is not None:
+            self.layer_reference.show_layer(type(primary))
+        else:
+            self.layer_reference.show_overview()
+        self.dock_layer_reference.show()
+        self.dock_layer_reference.raise_()
 
     def _chat_context(self) -> ChatContext:
         """Snapshot what the chat assistant sees: active output, its YAML, and preview."""

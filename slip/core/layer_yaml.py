@@ -702,16 +702,28 @@ class LayerYamlMixin:
                     continue
 
                 allowed_keys = layer_class.yaml_keys()
-                for key in layer_item:
-                    if str(key) in allowed_keys:
+                for key, value in layer_item.items():
+                    spec = layer_class.field_spec(str(key))
+                    if spec is None:
+                        l, c = find_loc(str(key), layer_line)
+                        errors.append(validation_error(
+                            l, c,
+                            f"Layer '{layer_name}' ({raw_type}) has no property '{key}'.",
+                            "Allowed: " + ", ".join(sorted(allowed_keys)),
+                            f"Unknown property: {key}",
+                        ))
                         continue
-                    l, c = find_loc(str(key), layer_line)
-                    errors.append(validation_error(
-                        l, c,
-                        f"Layer '{layer_name}' ({raw_type}) has no property '{key}'.",
-                        "Allowed: " + ", ".join(sorted(allowed_keys)),
-                        f"Unknown property: {key}",
-                    ))
+                    if spec.name in ("name", "type"):
+                        continue  # identity keys: checked above / matched by name
+                    problem = spec.validate(value)
+                    if problem:
+                        l, c = find_loc(str(key), layer_line)
+                        errors.append(validation_error(
+                            l, c,
+                            f"Layer '{layer_name}' ({raw_type}) '{key}' {problem}.",
+                            spec.description,
+                            f"Invalid value for {key}",
+                        ))
 
                 if issubclass(layer_class, GroupLayer) and "layers" in layer_item:
                     if isinstance(layer_item["layers"], list):

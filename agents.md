@@ -42,6 +42,11 @@ Don't build the application unless directly told to.
 - Fill bars adjust with the wheel only when focused; hovering must never change a value.
 - Before writing a new field, copy the pattern from an existing layer inspector (`crop_layer.py`, `guides_layer.py`) or `inspector.py`.
 
+### **Layer properties are declared once**
+- Every serialized layer attribute is a `Prop` in the class's `PROPERTIES` (`slip/layers/properties.py`), with a description, default and range. Keys a class parses itself (e.g. `position`) go in `YAML_FIELDS`.
+- Layers whose inspector is plain numbers/colors/bools/choices need no `create_inspector_widget`: `BaseLayer` generates it from `PROPERTIES`. Override only for custom layouts.
+- After changing any `Prop`, regenerate the reference: `python -m slip.layers.reference` (a test fails while `docs/layers.md` is stale).
+
 ### **Dockable Window Management**
 - Use clean, snappy dock options (`AllowNestedDocks | AllowTabbedDocks`).
 - Avoid sluggish animations (`AnimatedDocks`) and multi-window grouping locks (`GroupedDragging`).

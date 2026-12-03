@@ -4,10 +4,9 @@ SLIP Colorize Layer: Adjustment layer for tinting document with a target hue/col
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_color_row
+from slip.layers.properties import Prop
 
 
 class ColorizeLayer(BaseLayer):
@@ -21,7 +20,12 @@ class ColorizeLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Colorize"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("color", "strength")
+    PROPERTIES = (
+        Prop("color", "color", "#4C8BF5", "Target color the image luminance is mapped onto.",
+             label="Tint Color", section="Colorize Adjustment"),
+        Prop("strength", "float", 1.0, "Mix between the original (0) and fully colorized (1) image.",
+             min=0.0, max=1.0),
+    )
 
     def __init__(self, name: str = "Colorize", color: str | QColor = "#4C8BF5", strength: float = 1.0):
         super().__init__(name=name)
@@ -31,26 +35,6 @@ class ColorizeLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Colorize")
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Colorize Adjustment"))
-
-        def set_col(c):
-            self.color = c
-            self.changed.emit()
-
-        layout.addWidget(inspector_color_row("Tint Color", lambda: self.color, set_col, QColor("#4C8BF5"), widget))
-
-        def set_str(v):
-            self.strength = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Strength", 0.0, 1.0, 0.05, 1.0, "", lambda: self.strength, set_str, 2))
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply color tint across document luminance."""

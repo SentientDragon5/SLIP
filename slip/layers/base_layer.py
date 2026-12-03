@@ -3,6 +3,8 @@ import time
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage, QPainter, QColor
 
+from slip.layers.properties import Prop
+
 
 BLEND_MODES = {
     "Normal": QPainter.CompositionMode_SourceOver,
@@ -12,6 +14,18 @@ BLEND_MODES = {
     "Darken": QPainter.CompositionMode_Darken,
     "Lighten": QPainter.CompositionMode_Lighten,
 }
+
+
+# Properties every layer has, handled by BaseLayer itself.
+COMMON_PROPERTIES = (
+    Prop("name", "text", "", "Unique layer name within its output; edits match layers by name."),
+    Prop("type", "text", "", "Layer type identifier (see the layer list)."),
+    Prop("visible", "bool", True, "Whether the layer contributes to the composite."),
+    Prop("opacity", "float", 1.0, "Blend strength of the layer over the layers below.",
+         min=0.0, max=1.0),
+    Prop("blend_mode", "choice", "Normal", "How the layer combines with the layers below.",
+         choices=tuple(BLEND_MODES)),
+)
 
 
 def get_composition_mode(name: str) -> QPainter.CompositionMode:
@@ -78,13 +92,18 @@ class BaseLayer(QObject):
         return cls()
 
     def create_inspector_widget(self, parent=None):
-        """Create and return a QWidget containing layer-specific inspector controls."""
-        return None
+        """Inspector controls generated from PROPERTIES; override for custom layouts."""
+        specs = self.property_specs()
+        if not specs:
+            return None
+        from slip.ui.inspector_widgets import inspector_property_rows
 
-    LAYER_PROPERTIES = ()
-    # YAML keys a subclass reads besides its LAYER_PROPERTIES (e.g. 'position').
-    YAML_KEYS = ()
-    COMMON_YAML_KEYS = ("name", "type", "visible", "opacity", "blend_mode")
+        return inspector_property_rows(self, specs, parent)
+
+    # Attributes serialized by the generic YAML path (see slip.layers.properties).
+    PROPERTIES: tuple[Prop, ...] = ()
+    # YAML keys a subclass reads with its own code (e.g. 'position'), not attributes.
+    YAML_FIELDS: tuple[Prop, ...] = ()
 
     def apply(self, img):
         """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""
@@ -115,22 +134,43 @@ class BaseLayer(QObject):
         self.changed.emit()
 
     @classmethod
-    def _get_all_properties(cls) -> tuple:
-        """Collect LAYER_PROPERTIES from all base classes in MRO."""
-        props = []
+    def _collect_specs(cls, attribute: str) -> tuple[Prop, ...]:
+        """Merge Prop declarations along the MRO; a subclass redeclaring a name wins."""
+        specs: dict[str, Prop] = {}
         for base in reversed(cls.__mro__):
-            for p in getattr(base, "LAYER_PROPERTIES", ()):
-                if p not in props:
-                    props.append(p)
-        return tuple(props)
+            for spec in base.__dict__.get(attribute, ()):
+                specs[spec.name] = spec
+        return tuple(specs.values())
+
+    @classmethod
+    def property_specs(cls) -> tuple[Prop, ...]:
+        """Metadata for every serialized attribute of this layer class."""
+        return cls._collect_specs("PROPERTIES")
+
+    @classmethod
+    def yaml_field_specs(cls) -> tuple[Prop, ...]:
+        """Metadata for every YAML key this class reads with its own code."""
+        return cls._collect_specs("YAML_FIELDS")
+
+    @classmethod
+    def _get_all_properties(cls) -> tuple:
+        """Names of every serialized attribute of this layer class."""
+        return tuple(spec.name for spec in cls.property_specs())
+
+    @classmethod
+    def field_spec(cls, key: str) -> Prop | None:
+        """Metadata for any key a YAML entry of this class may contain, or None."""
+        for spec in (*COMMON_PROPERTIES, *cls.property_specs(), *cls.yaml_field_specs()):
+            if spec.name == key:
+                return spec
+        return None
 
     @classmethod
     def yaml_keys(cls) -> frozenset:
         """Every key a YAML entry for this layer class may contain."""
-        keys = set(cls.COMMON_YAML_KEYS) | set(cls._get_all_properties())
-        for base in cls.__mro__:
-            keys.update(getattr(base, "YAML_KEYS", ()))
-        return frozenset(keys)
+        return frozenset(
+            spec.name for spec in (*COMMON_PROPERTIES, *cls.property_specs(), *cls.yaml_field_specs())
+        )
 
     def clone(self) -> "BaseLayer":
         """Create a deep copy of this layer without copying Qt signal bindings."""

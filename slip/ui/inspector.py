@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
+from slip.layers.reference import layer_description
 from slip.core.layer_tree import OutputTexture
 from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
@@ -99,6 +100,14 @@ class Inspector(QWidget):
         hl.addWidget(self.badge_lbl)
 
         self.c_layout.addWidget(self.header_pill)
+
+        # Layer description (from the layer class docstring); F1 opens the full reference.
+        self.description_lbl = QLabel(self.content)
+        self.description_lbl.setWordWrap(True)
+        self.description_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; padding: 0px 2px;")
+        self.description_lbl.setToolTip("Press F1 for this layer's full reference.")
+        self.description_lbl.hide()
+        self.c_layout.addWidget(self.description_lbl)
 
         # -------------------------------------------------------------
         # 2. Layer-Specific Custom Container
@@ -429,6 +438,8 @@ class Inspector(QWidget):
             self.name_edit.setReadOnly(False)
 
             is_multi = len(valid_layers) > 1
+            self.description_lbl.setText(layer_description(type(self._current_layer)))
+            self.description_lbl.setVisible(not is_multi and bool(self.description_lbl.text()))
             if is_multi:
                 self.badge_lbl.setText(f"{len(valid_layers)} Layers")
                 self.badge_lbl.setStyleSheet("color: #4C8BF5; font-size: 10px; font-weight: 700; background: #1B2940; padding: 2px 6px; border-radius: 3px; border: 1px solid #314C74;")
@@ -504,6 +515,7 @@ class Inspector(QWidget):
             self.placeholder.hide()
             self.layer_appearance_widget.hide()
             self.image_section_widget.hide()
+            self.description_lbl.hide()
             self.custom_container.hide()
             self._clear_custom_widget()
             self.output_section_widget.show()
@@ -818,6 +830,7 @@ class Inspector(QWidget):
             self.custom_container.hide()
             self._clear_custom_widget()
             self.image_section_widget.show()
+            self.description_lbl.hide()
 
             name = info.get("name", "Unnamed Image")
             path = info.get("path", "")

@@ -18,6 +18,7 @@ from slip.ui.theme import (
     COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
     COLOR_TEXT_MUTED, COLOR_BORDER, COLOR_BG_INPUT
 )
+from slip.layers.properties import Prop
 
 
 class GuidesLayer(BaseLayer):
@@ -29,18 +30,19 @@ class GuidesLayer(BaseLayer):
     # Normal layer rendering in stack order so composition guides apply at that point in the stack
     always_on_top = False
 
-    LAYER_PROPERTIES = (
-        "show_rule_of_thirds",
-        "show_third_points",
-        "show_golden_ratio",
-        "show_golden_spiral",
-        "spiral_orientation",
-        "show_center_cross",
-        "show_diagonals",
-        "show_harmonic_armature",
-        "guide_color",
-        "line_style",
-        "line_width",
+    PROPERTIES = (
+        Prop("show_rule_of_thirds", "bool", True, "Draw the rule-of-thirds grid."),
+        Prop("show_third_points", "bool", True, "Mark the four thirds focal points."),
+        Prop("show_golden_ratio", "bool", False, "Draw the golden ratio (phi) grid."),
+        Prop("show_golden_spiral", "bool", False, "Draw the golden (Fibonacci) spiral."),
+        Prop("spiral_orientation", "choice", "Top-Left", "Corner the golden spiral starts from.",
+             choices=("Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right")),
+        Prop("show_center_cross", "bool", False, "Draw a cross through the center."),
+        Prop("show_diagonals", "bool", False, "Draw the harmonic diagonals."),
+        Prop("show_harmonic_armature", "bool", False, "Draw the harmonic armature."),
+        Prop("guide_color", "color", "#4A9EFF", "Color of the guide lines."),
+        Prop("line_style", "choice", "Solid", "Stroke style of the guide lines.", choices=("Solid", "Dashed", "Dotted")),
+        Prop("line_width", "int", 1, "Guide line thickness in pixels.", min=1, max=10, step=1),
     )
 
     ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">

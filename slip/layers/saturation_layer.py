@@ -4,10 +4,9 @@ SLIP Saturation Layer: Adjustment layer for saturation and vibrance.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, rec601_luma
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
+from slip.layers.properties import Prop
 
 
 class SaturationLayer(BaseLayer):
@@ -21,7 +20,10 @@ class SaturationLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Saturation"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("saturation",)
+    PROPERTIES = (
+        Prop("saturation", "float", 1.0, "Color intensity multiplier: 0 is grayscale, 1 unchanged, above 1 boosted.",
+             min=0.0, max=5.0, suffix="x", section="Saturation Adjustment"),
+    )
 
     def __init__(self, name: str = "Saturation", saturation: float = 1.0):
         super().__init__(name=name)
@@ -30,20 +32,6 @@ class SaturationLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Saturation")
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Saturation Adjustment"))
-
-        def set_sat(v):
-            self.saturation = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Saturation", 0.0, 5.0, 0.05, 1.0, "x", lambda: self.saturation, set_sat, 2))
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply saturation adjustment in-place using vectorized luminance interpolation."""

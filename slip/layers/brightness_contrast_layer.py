@@ -4,10 +4,9 @@ SLIP Brightness & Contrast Layer: Real-time tonal adjustment with 256-level LUT.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
+from slip.layers.properties import Prop
 
 
 class BrightnessContrastLayer(BaseLayer):
@@ -21,7 +20,12 @@ class BrightnessContrastLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Brightness & Contrast"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("brightness", "contrast")
+    PROPERTIES = (
+        Prop("brightness", "float", 0.0, "Shifts all tones lighter (positive) or darker (negative).",
+             min=-1.0, max=1.0, section="Brightness & Contrast"),
+        Prop("contrast", "float", 0.0, "Spreads tones away from (positive) or toward (negative) mid-gray. 0 leaves the image unchanged.",
+             min=-1.0, max=1.0),
+    )
 
     def __init__(self, name: str = "Brightness Contrast", brightness: float = 0.0, contrast: float = 0.0):
         super().__init__(name=name)
@@ -31,26 +35,6 @@ class BrightnessContrastLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Brightness & Contrast"))
-
-        def set_b(v):
-            self.brightness = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Brightness", -1.0, 1.0, 0.05, 0.0, "", lambda: self.brightness, set_b, 2))
-
-        def set_c(v):
-            self.contrast = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Contrast", -1.0, 1.0, 0.05, 0.0, "", lambda: self.contrast, set_c, 2))
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply brightness and contrast using precomputed 256-entry lookup table."""

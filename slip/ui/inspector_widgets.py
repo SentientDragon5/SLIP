@@ -122,10 +122,11 @@ def _show_property_menu(label: QLabel, field: QWidget, reset_btn: QPushButton | 
         _property_reset(field, reset_btn)
 
 
-def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> QWidget:
+def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None, tooltip: str = "") -> QWidget:
     """Standard inspector row with fixed label, field widget, and optional reset button.
 
-    The label hosts a Godot-style property context menu (Copy/Cut/Paste/Reset).
+    The label hosts a Godot-style property context menu (Copy/Cut/Paste/Reset) and
+    shows `tooltip` (the property's description) on hover.
     """
     row = QWidget()
     rl = QHBoxLayout(row)
@@ -138,6 +139,8 @@ def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> 
     lbl.setStyleSheet("color: #8E95A5; font-size: 11px; padding-top: 3px;")
     lbl.setContextMenuPolicy(Qt.CustomContextMenu)
     lbl.customContextMenuRequested.connect(lambda pos, l=lbl, f=field, r=reset_btn: _show_property_menu(l, f, r))
+    if tooltip:
+        lbl.setToolTip(tooltip)
     rl.addWidget(lbl)
     rl.addWidget(field, 1)
 
@@ -153,7 +156,8 @@ def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None) -> 
 
 
 def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
-                              suffix: str, get_val: callable, set_val: callable, decimals: int = 2) -> QWidget:
+                              suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
+                              tooltip: str = "") -> QWidget:
     """Create a synchronized slider + draggable spinbox inspector row with reset button."""
     widget = FloatSliderSpinBox(min_val, max_val, step, default_val, decimals, suffix)
     widget._property_default = default_val
@@ -168,15 +172,17 @@ def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: 
         set_val(v)
 
     widget.valueChanged.connect(on_change)
-    return inspector_row(label, widget, reset)
+    return inspector_row(label, widget, reset, tooltip)
 
 
 def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
                        suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
-                       with_slider: bool = False) -> QWidget:
+                       with_slider: bool = False, tooltip: str = "") -> QWidget:
     """Create a numeric spin row (optionally with synchronized slider), reset button, and automatic sync."""
     if with_slider:
-        return inspector_slider_spin_row(label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals)
+        return inspector_slider_spin_row(
+            label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals, tooltip
+        )
 
     spin = DraggableDoubleSpinBox()
     spin._property_default = default_val
@@ -197,11 +203,11 @@ def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, 
         set_val(v)
 
     spin.valueChanged.connect(on_change)
-    return inspector_row(label, spin, reset)
+    return inspector_row(label, spin, reset, tooltip)
 
 
 def inspector_color_row(label: str, get_color: callable, set_color: callable,
-                        default_color: QColor, parent_dialog: QWidget = None) -> QWidget:
+                        default_color: QColor, parent_dialog: QWidget = None, tooltip: str = "") -> QWidget:
     """Create a color picker row with colored button, hex display, and reset button."""
     cur_col = get_color()
     picker_box = ColorPickerBox(cur_col, default_color=default_color)
@@ -219,10 +225,11 @@ def inspector_color_row(label: str, get_color: callable, set_color: callable,
         set_color(new_c.to_qcolor() if isinstance(default_color, QColor) else new_c)
 
     picker_box.colorChanged.connect(on_color_changed)
-    return inspector_row(label, picker_box, reset)
+    return inspector_row(label, picker_box, reset, tooltip)
 
 
-def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False) -> QWidget:
+def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False,
+                           tooltip: str = "") -> QWidget:
     """Create a checkbox inspector row."""
     cb = QCheckBox(text)
     cb.setChecked(bool(get_val()))
@@ -236,4 +243,75 @@ def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: ca
         set_val(checked)
 
     cb.toggled.connect(on_toggle)
-    return inspector_row(label, cb, reset)
+    return inspector_row(label, cb, reset, tooltip)
+
+
+def inspector_choice_row(label: str, choices, get_val: callable, set_val: callable, default_val: str,
+                         tooltip: str = "") -> QWidget:
+    """Create a dropdown row with a reset button shown only off-default."""
+    from PySide6.QtWidgets import QComboBox
+
+    combo = QComboBox()
+    combo.setFixedHeight(24)
+    combo.addItems([str(choice) for choice in choices])
+    combo.setCurrentText(str(get_val()))
+    reset = make_reset_btn(lambda: combo.setCurrentText(str(default_val)), f"Reset {label}")
+    reset.setVisible(combo.currentText() != str(default_val))
+
+    def on_change(text):
+        reset.setVisible(text != str(default_val))
+        set_val(text)
+
+    combo.currentTextChanged.connect(on_change)
+    return inspector_row(label, combo, reset, tooltip)
+
+
+def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
+    """Build inspector rows for `specs` (slip.layers.properties.Prop) bound to `layer`.
+
+    Each edit sets the attribute and emits `layer.changed`. A spec's `section`
+    starts a new header. Kinds without an inspector editor raise immediately.
+    """
+    widget = QWidget(parent)
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+
+    for spec in specs:
+        if spec.section:
+            layout.addWidget(inspector_header(spec.section))
+
+        def getter(name=spec.name):
+            return getattr(layer, name)
+
+        def setter(value, name=spec.name, convert=None):
+            setattr(layer, name, convert(value) if convert else value)
+            layer.changed.emit()
+
+        label, tip = spec.display_label, spec.description
+        if spec.kind in ("float", "int"):
+            convert = int if spec.kind == "int" else float
+            layout.addWidget(inspector_spin_row(
+                label,
+                spec.min if spec.min is not None else -1e9,
+                spec.max if spec.max is not None else 1e9,
+                spec.step, spec.default, spec.suffix, getter,
+                lambda v, s=setter, c=convert: s(v, convert=c),
+                0 if spec.kind == "int" else spec.decimals,
+                with_slider=spec.slider, tooltip=tip,
+            ))
+        elif spec.kind == "bool":
+            layout.addWidget(inspector_checkbox_row(
+                label, spec.check_text, getter, lambda v, s=setter: s(bool(v)), bool(spec.default), tip
+            ))
+        elif spec.kind == "color":
+            layout.addWidget(inspector_color_row(
+                label, getter, setter, QColor(spec.default), widget, tip
+            ))
+        elif spec.kind == "choice":
+            layout.addWidget(inspector_choice_row(
+                label, spec.choices, getter, setter, spec.default, tip
+            ))
+        else:
+            raise ValueError(f"No inspector editor for {spec.kind!r} property {spec.name!r}")
+    return widget

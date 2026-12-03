@@ -4,12 +4,9 @@ SLIP Color Grading Layer: Professional Lift/Gamma/Gain and 3-Way Color Balance.
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
-from slip.ui.inspector_widgets import (
-    inspector_header, inspector_spin_row, inspector_color_row
-)
+from slip.layers.properties import Prop
 
 
 class ColorGradingLayer(BaseLayer):
@@ -23,9 +20,18 @@ class ColorGradingLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Color Grading"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = (
-        "lift", "gamma", "gain", "temperature",
-        "shadows_tint", "highlights_tint"
+    PROPERTIES = (
+        Prop("lift", "float", 0.0, "Raises or lowers the shadows.", min=-0.5, max=0.5, step=0.02,
+             label="Lift (Shadows)", section="Lift / Gamma / Gain"),
+        Prop("gamma", "float", 1.0, "Midtone curve; above 1 brightens midtones.", min=0.2, max=3.0,
+             label="Gamma (Mid)"),
+        Prop("gain", "float", 1.0, "Multiplies the highlights.", min=0.0, max=3.0, label="Gain (High)"),
+        Prop("temperature", "float", 0.0, "Cool/blue (negative) to warm/amber (positive) white balance shift.",
+             min=-1.0, max=1.0, section="Tonal Balance & Temperature"),
+        Prop("shadows_tint", "color", "#000000", "Color pushed into the shadows (black is neutral).",
+             label="Shadow Tint"),
+        Prop("highlights_tint", "color", "#FFFFFF", "Color pushed into the highlights (white is neutral).",
+             label="Highlight Tint"),
     )
 
     def __init__(
@@ -49,53 +55,6 @@ class ColorGradingLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Lift / Gamma / Gain"))
-
-        def set_lift(v):
-            self.lift = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Lift (Shadows)", -0.5, 0.5, 0.02, 0.0, "", lambda: self.lift, set_lift, 2))
-
-        def set_gamma(v):
-            self.gamma = max(0.1, v)
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Gamma (Mid)", 0.2, 3.0, 0.05, 1.0, "", lambda: self.gamma, set_gamma, 2))
-
-        def set_gain(v):
-            self.gain = max(0.0, v)
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Gain (High)", 0.0, 3.0, 0.05, 1.0, "", lambda: self.gain, set_gain, 2))
-
-        layout.addWidget(inspector_header("Tonal Balance & Temperature"))
-
-        def set_temp(v):
-            self.temperature = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Temperature", -1.0, 1.0, 0.05, 0.0, "", lambda: self.temperature, set_temp, 2))
-
-        def set_shadows(c):
-            self.shadows_tint = c
-            self.changed.emit()
-
-        layout.addWidget(inspector_color_row("Shadow Tint", lambda: self.shadows_tint, set_shadows, QColor("#000000"), widget))
-
-        def set_highs(c):
-            self.highlights_tint = c
-            self.changed.emit()
-
-        layout.addWidget(inspector_color_row("Highlight Tint", lambda: self.highlights_tint, set_highs, QColor("#FFFFFF"), widget))
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply vectorized color grading adjustments in-place."""

@@ -67,6 +67,22 @@ def test_yaml_keys_include_transform_and_class_specific_keys():
     assert {"amount", "opacity", "blend_mode"} <= VignetteLayer.yaml_keys()
 
 
+def _non_default_value(spec):
+    """An in-range value different from the default, for each editable kind."""
+    if spec.kind == "bool":
+        return not spec.default
+    if spec.kind in ("float", "int"):
+        low = spec.min if spec.min is not None else spec.default - 10
+        high = spec.max if spec.max is not None else spec.default + 10
+        candidate = (low + high) / 2 if abs((low + high) / 2 - spec.default) > 1e-3 else low
+        return int(candidate) if spec.kind == "int" else float(candidate)
+    if spec.kind == "color":
+        return QColor("#123456") if isinstance(spec.default, str) else None
+    if spec.kind == "choice":
+        return next(choice for choice in spec.choices if choice != spec.default)
+    return None
+
+
 def test_every_layer_type_round_trips_with_non_default_values(qapp):
     tree = LayerTree(64, 64)
     group = None
@@ -75,16 +91,10 @@ def test_every_layer_type_round_trips_with_non_default_values(qapp):
             layer = layer_class(output_name="Output Texture")
         else:
             layer = layer_class()
-        for prop in layer_class._get_all_properties():
-            value = getattr(layer, prop, None)
-            if isinstance(value, bool):
-                setattr(layer, prop, not value)
-            elif isinstance(value, float):
-                setattr(layer, prop, value + 0.123)
-            elif isinstance(value, int):
-                setattr(layer, prop, value + 1)
-            elif isinstance(value, QColor):
-                setattr(layer, prop, QColor("#123456"))
+        for spec in layer_class.property_specs():
+            changed_value = _non_default_value(spec)
+            if changed_value is not None:
+                setattr(layer, spec.name, changed_value)
         layer.visible, layer.opacity, layer.blend_mode = False, 0.5, "Multiply"
         if isinstance(layer, GroupLayer):
             layer.is_expanded = False

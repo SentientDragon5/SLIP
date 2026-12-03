@@ -6,10 +6,9 @@ and black clipping/lifting, independent of global exposure.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
+from slip.layers.properties import Prop
 
 
 class BlackPointLayer(BaseLayer):
@@ -23,7 +22,12 @@ class BlackPointLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Black Point"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("black_point", "lift")
+    PROPERTIES = (
+        Prop("black_point", "float", 0.0, "Shadow threshold: raises (crushes) or lowers the point that maps to black.",
+             min=-0.5, max=0.5, step=0.01, decimals=3, section="Black Point Calibration"),
+        Prop("lift", "float", 0.0, "Minimum output level (pedestal) applied to the darkest tones.",
+             min=-0.5, max=0.5, step=0.01, decimals=3, label="Shadow Lift"),
+    )
 
     def __init__(self, name: str = "Black Point", black_point: float = 0.0, lift: float = 0.0):
         super().__init__(name=name)
@@ -34,27 +38,6 @@ class BlackPointLayer(BaseLayer):
     def create_layer(cls, parent_widget=None):
         """Create a new default Black Point adjustment layer."""
         return cls(name="Black Point")
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Black Point Calibration"))
-
-        def set_bp(v):
-            self.black_point = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Black Point", -0.5, 0.5, 0.01, 0.0, "", lambda: self.black_point, set_bp, 3))
-
-        def set_lift(v):
-            self.lift = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Shadow Lift", -0.5, 0.5, 0.01, 0.0, "", lambda: self.lift, set_lift, 3))
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply black point calibration using high-speed 256-LUT."""

@@ -11,12 +11,22 @@ from slip.ui.inspector_widgets import (
     inspector_header, inspector_row,
     make_reset_btn
 )
+from slip.layers.properties import Prop
 
 
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
-    LAYER_PROPERTIES = ("x", "y", "scale_x", "scale_y", "rotation")
-    YAML_KEYS = ("position", "scale")
+    PROPERTIES = (
+        Prop("x", "float", 0.0, "Horizontal offset in pixels. Usually written as position: [x, y].", suffix=" px"),
+        Prop("y", "float", 0.0, "Vertical offset in pixels. Usually written as position: [x, y].", suffix=" px"),
+        Prop("scale_x", "float", 1.0, "Horizontal scale. Usually written as scale: [x, y].", min=0.01, max=1000.0),
+        Prop("scale_y", "float", 1.0, "Vertical scale. Usually written as scale: [x, y].", min=0.01, max=1000.0),
+        Prop("rotation", "float", 0.0, "Rotation in degrees.", min=-360.0, max=360.0, suffix=" deg"),
+    )
+    YAML_FIELDS = (
+        Prop("position", "vector2", [0.0, 0.0], "Offset in pixels as [x, y]."),
+        Prop("scale", "vector2", [1.0, 1.0], "Scale as [x, y], or one number for both."),
+    )
 
     def __init__(self, name: str = "Transform Layer"):
         super().__init__(name=name)

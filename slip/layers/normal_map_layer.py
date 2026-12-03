@@ -6,12 +6,9 @@ using high-performance vectorized Sobel spatial gradient filters.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
-from slip.ui.inspector_widgets import (
-    inspector_header, inspector_spin_row, inspector_checkbox_row
-)
+from slip.layers.properties import Prop
 
 
 class NormalMapLayer(BaseLayer):
@@ -25,7 +22,13 @@ class NormalMapLayer(BaseLayer):
     MENU_PARENT = ("&Filter",)
     MENU_LABEL = "&Normal Map from Height"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("strength", "invert_x", "invert_y")
+    PROPERTIES = (
+        Prop("strength", "float", 2.0, "Bump intensity: how steep the surface slopes from the height values are.",
+             min=0.0, max=10.0, step=0.1, slider=True, section="Height to Normal Map"),
+        Prop("invert_x", "bool", False, "Flip the X (red) direction.", label="Invert X", check_text="Flip Red (X-)"),
+        Prop("invert_y", "bool", False, "Flip the Y (green) direction; enable for DirectX-style normal maps.",
+             label="Invert Y", check_text="Flip Green (DirectX)"),
+    )
 
     def __init__(
         self,
@@ -42,46 +45,6 @@ class NormalMapLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Normal Map")
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Height to Normal Map"))
-
-        def set_strength(v):
-            self.strength = max(0.0, v)
-            self.changed.emit()
-
-        layout.addWidget(
-            inspector_spin_row(
-                "Strength", 0.0, 10.0, 0.1, 2.0, "",
-                lambda: self.strength, set_strength, 2, with_slider=True
-            )
-        )
-
-        def set_inv_x(v):
-            self.invert_x = bool(v)
-            self.changed.emit()
-
-        layout.addWidget(
-            inspector_checkbox_row(
-                "Invert X", "Flip Red (X-)", lambda: self.invert_x, set_inv_x, False
-            )
-        )
-
-        def set_inv_y(v):
-            self.invert_y = bool(v)
-            self.changed.emit()
-
-        layout.addWidget(
-            inspector_checkbox_row(
-                "Invert Y", "Flip Green (DirectX)", lambda: self.invert_y, set_inv_y, False
-            )
-        )
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Convert input buffer heightmap into a tangent-space normal map."""

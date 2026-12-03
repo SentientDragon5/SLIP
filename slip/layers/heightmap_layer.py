@@ -4,12 +4,9 @@ SLIP Heightmap Layer: Converts input imagery to grayscale heightmap.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
-from slip.ui.inspector_widgets import (
-    inspector_header, inspector_spin_row, inspector_checkbox_row
-)
+from slip.layers.properties import Prop
 
 
 class HeightmapLayer(BaseLayer):
@@ -23,7 +20,11 @@ class HeightmapLayer(BaseLayer):
     MENU_PARENT = ("&Filter",)
     MENU_LABEL = "&Heightmap (Luminance)"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("strength", "invert")
+    PROPERTIES = (
+        Prop("strength", "float", 1.0, "Scale applied to the grayscale height values.",
+             min=0.0, max=5.0, step=0.1, slider=True, section="Heightmap (Luminance)"),
+        Prop("invert", "bool", False, "Treat dark areas as high instead of low.", check_text="Invert Height"),
+    )
 
     def __init__(
         self,
@@ -38,36 +39,6 @@ class HeightmapLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Heightmap")
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Heightmap (Luminance)"))
-
-        def set_str(v):
-            self.strength = v
-            self.changed.emit()
-
-        layout.addWidget(
-            inspector_spin_row(
-                "Strength", 0.0, 5.0, 0.1, 1.0, "",
-                lambda: self.strength, set_str, 2, with_slider=True
-            )
-        )
-
-        def set_inv(v):
-            self.invert = bool(v)
-            self.changed.emit()
-
-        layout.addWidget(
-            inspector_checkbox_row(
-                "Invert", "Invert Height", lambda: self.invert, set_inv, False
-            )
-        )
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Convert input buffer to grayscale heightmap."""

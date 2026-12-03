@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from slip.layers.base_layer import BaseLayer
 from slip.ui.field_editors import DraggableDoubleSpinBox
 from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
+from slip.layers.properties import Prop
 
 
 def detect_horizon_angle(img: QImage, max_width: int = 256) -> tuple[float, float]:
@@ -72,8 +73,13 @@ class HorizonLayer(BaseLayer):
     MENU_SHORTCUT = None
     ICON_NAME = "layer_horizon"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M2 12h20"/><path d="M4 6l4 6"/><path d="M16 18l4-6"/></svg>'
-    LAYER_PROPERTIES = (
-        "angle", "manual", "guide_visible", "apply_to_output", "guide_color",
+    PROPERTIES = (
+        Prop("angle", "float", 0.0, "Horizon tilt in degrees; the output is rotated by this to level it.",
+             min=-90.0, max=90.0, suffix=" deg"),
+        Prop("manual", "bool", False, "Keep the set angle instead of updating it from detection."),
+        Prop("guide_visible", "bool", True, "Show the horizon guide line on the canvas."),
+        Prop("apply_to_output", "bool", True, "Level the output (overrides the output rotation)."),
+        Prop("guide_color", "color", "#4C8BF5", "Color of the guide line."),
     )
     always_on_top = False
 

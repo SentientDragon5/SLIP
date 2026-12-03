@@ -8,11 +8,10 @@ implementation with a bit-compatible GLSL mirror for the GPU renderer.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row
+from slip.layers.properties import Prop
 
 
 def _hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -46,8 +45,18 @@ class SkinToneLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Skin Tone / Warmth"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = (
-        "hue_center", "hue_range", "saturation", "warmth", "strength", "min_saturation",
+    PROPERTIES = (
+        Prop("hue_center", "float", 25.0, "Center of the targeted hue band, in degrees on the color wheel.",
+             min=0.0, max=360.0, step=1.0, decimals=1, section="Skin Tone / Warmth"),
+        Prop("hue_range", "float", 40.0, "Width of the targeted hue band, in degrees.",
+             min=1.0, max=180.0, step=1.0, decimals=1),
+        Prop("min_saturation", "float", 0.15, "Pixels less saturated than this are left alone.",
+             min=0.0, max=1.0),
+        Prop("saturation", "float", 0.3, "Saturation change inside the band (negative reduces).",
+             min=-1.0, max=2.0, label="Saturation Boost"),
+        Prop("warmth", "float", 0.25, "Shift toward warm (positive) or cool (negative) inside the band.",
+             min=-1.0, max=1.0),
+        Prop("strength", "float", 1.0, "Overall amount of the adjustment.", min=0.0, max=2.0),
     )
 
     def __init__(
@@ -71,29 +80,6 @@ class SkinToneLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent=None) -> "SkinToneLayer":
         return cls()
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Skin Tone / Warmth"))
-
-        def bind(prop, label, lo, hi, step, digits=2):
-            def setter(v):
-                setattr(self, prop, float(v))
-                self.changed.emit()
-            layout.addWidget(inspector_spin_row(
-                label, lo, hi, step, getattr(self, prop), "", lambda p=prop: getattr(self, p), setter, digits
-            ))
-
-        bind("hue_center", "Hue Center", 0.0, 360.0, 1.0, 1)
-        bind("hue_range", "Hue Range", 1.0, 180.0, 1.0, 1)
-        bind("min_saturation", "Min Saturation", 0.0, 1.0, 0.05)
-        bind("saturation", "Saturation Boost", -1.0, 2.0, 0.05)
-        bind("warmth", "Warmth", -1.0, 1.0, 0.05)
-        bind("strength", "Strength", 0.0, 2.0, 0.05)
-        return widget
 
     def _is_noop(self) -> bool:
         return (

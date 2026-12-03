@@ -4,10 +4,9 @@ SLIP Remove Background Layer: Color keying and background transparency filter.
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_color_row
+from slip.layers.properties import Prop
 
 
 class RemoveBackgroundLayer(BaseLayer):
@@ -21,7 +20,14 @@ class RemoveBackgroundLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Remove Background"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("key_color", "tolerance", "feather")
+    PROPERTIES = (
+        Prop("key_color", "color", "#FFFFFF", "Background color made transparent.",
+             section="Remove Background"),
+        Prop("tolerance", "float", 0.15, "How far a color may be from the key color and still be removed.",
+             min=0.0, max=1.0, step=0.01, decimals=3),
+        Prop("feather", "float", 0.05, "Width of the soft edge between removed and kept areas.",
+             min=0.0, max=0.5, step=0.01, decimals=3),
+    )
 
     def __init__(self, name: str = "Remove Background", key_color: str | QColor = "#FFFFFF", tolerance: float = 0.15, feather: float = 0.05):
         super().__init__(name=name)
@@ -32,32 +38,6 @@ class RemoveBackgroundLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Remove Background")
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Remove Background"))
-
-        def set_key(c):
-            self.key_color = c
-            self.changed.emit()
-
-        layout.addWidget(inspector_color_row("Key Color", lambda: self.key_color, set_key, QColor("#FFFFFF"), widget))
-
-        def set_tol(v):
-            self.tolerance = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Tolerance", 0.0, 1.0, 0.01, 0.15, "", lambda: self.tolerance, set_tol, 3))
-
-        def set_feather(v):
-            self.feather = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Feather", 0.0, 0.5, 0.01, 0.05, "", lambda: self.feather, set_feather, 3))
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Calculate color distance from key color and mask the alpha channel."""

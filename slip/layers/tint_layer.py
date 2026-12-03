@@ -4,12 +4,9 @@ SLIP Tint Layer: Photographic and artistic color tinting with luminosity preserv
 
 import numpy as np
 from PySide6.QtGui import QImage, QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
-from slip.ui.inspector_widgets import (
-    inspector_header, inspector_spin_row, inspector_color_row, inspector_checkbox_row
-)
+from slip.layers.properties import Prop
 
 
 class TintLayer(BaseLayer):
@@ -23,7 +20,12 @@ class TintLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Tint"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("color", "strength", "preserve_luminosity")
+    PROPERTIES = (
+        Prop("color", "color", "#4C8BF5", "Color blended into the image.", label="Tint Color", section="Tint Settings"),
+        Prop("strength", "float", 0.5, "How strongly the tint color is mixed in.", min=0.0, max=1.0),
+        Prop("preserve_luminosity", "bool", True, "Keep each pixel's original brightness while tinting.",
+             label="Luminosity", check_text="Preserve Original Luma"),
+    )
 
     def __init__(
         self,
@@ -40,33 +42,6 @@ class TintLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Tint Settings"))
-
-        def set_col(c):
-            self.color = c
-            self.changed.emit()
-
-        layout.addWidget(inspector_color_row("Tint Color", lambda: self.color, set_col, QColor("#4C8BF5"), widget))
-
-        def set_str(v):
-            self.strength = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Strength", 0.0, 1.0, 0.05, 0.5, "", lambda: self.strength, set_str, 2))
-
-        def set_lum(v):
-            self.preserve_luminosity = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_checkbox_row("Luminosity", "Preserve Original Luma", lambda: self.preserve_luminosity, set_lum, True))
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply color tint across composite buffer."""

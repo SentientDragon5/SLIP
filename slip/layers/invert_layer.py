@@ -4,10 +4,9 @@ SLIP Invert Layer: Photographic negative and channel inversion adjustment layer.
 
 import numpy as np
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.image_math import bgra_view
-from slip.ui.inspector_widgets import inspector_header, inspector_spin_row, inspector_checkbox_row
+from slip.layers.properties import Prop
 
 
 class InvertLayer(BaseLayer):
@@ -21,7 +20,13 @@ class InvertLayer(BaseLayer):
     MENU_PARENT = ("&Color",)
     MENU_LABEL = "&Invert"
     MENU_SHORTCUT = None
-    LAYER_PROPERTIES = ("strength", "invert_r", "invert_g", "invert_b")
+    PROPERTIES = (
+        Prop("strength", "float", 1.0, "Mix between the original (0) and fully inverted (1) image.",
+             min=0.0, max=1.0, section="Inversion Settings"),
+        Prop("invert_r", "bool", True, "Invert the red channel.", label="Red Channel", check_text="Invert Red"),
+        Prop("invert_g", "bool", True, "Invert the green channel.", label="Green Channel", check_text="Invert Green"),
+        Prop("invert_b", "bool", True, "Invert the blue channel.", label="Blue Channel", check_text="Invert Blue"),
+    )
 
     def __init__(
         self,
@@ -40,39 +45,6 @@ class InvertLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Inversion Settings"))
-
-        def set_str(v):
-            self.strength = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_spin_row("Strength", 0.0, 1.0, 0.05, 1.0, "", lambda: self.strength, set_str, 2))
-
-        def set_r(v):
-            self.invert_r = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_checkbox_row("Red Channel", "Invert Red", lambda: self.invert_r, set_r, True))
-
-        def set_g(v):
-            self.invert_g = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_checkbox_row("Green Channel", "Invert Green", lambda: self.invert_g, set_g, True))
-
-        def set_b(v):
-            self.invert_b = v
-            self.changed.emit()
-
-        layout.addWidget(inspector_checkbox_row("Blue Channel", "Invert Blue", lambda: self.invert_b, set_b, True))
-
-        return widget
 
     def apply(self, img: QImage) -> QImage:
         """Apply channel inversion."""

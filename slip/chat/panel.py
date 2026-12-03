@@ -8,7 +8,6 @@ passed validation, and every applied change can be reverted and reapplied.
 
 import difflib
 import html
-import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QComboBox, QScrollArea, QSizePolicy, QApplication,
 )
 
+from slip.layers.reference import layer_catalog_text
 from slip.chat.api_key import load_api_key, save_api_key, delete_api_key, KeyringUnavailableError
 from slip.chat.worker import (
     DEFAULT_MODEL, MODEL_OPTIONS, ChatReply, ChatWorker, model_turn, user_turn,
@@ -120,28 +120,13 @@ def format_validation_errors(errors: list[dict]) -> str:
 
 @cache
 def layer_catalog() -> str:
-    """Every registered layer type with its YAML properties and defaults.
-
-    The project YAML omits values that equal their defaults, so without this the
-    model would have to guess property names.
-    """
-    from slip.layers import discover_layer_types
-
-    lines = ["Every layer also accepts: visible (default true), opacity (default 1.0), blend_mode."]
-    for layer_class in discover_layer_types():
-        default_layer = layer_class._get_default_instance()
-        yaml_type = default_layer.to_dict()["type"]
-        properties = ", ".join(
-            f"{prop}={json.dumps(default_layer._serialize_prop_value(getattr(default_layer, prop, None)))}"
-            for prop in layer_class._get_all_properties()
-        )
-        lines.append(f"- {yaml_type}: {properties or '(no properties)'}")
-    return "\n".join(lines)
+    """Layer types with property descriptions, ranges and defaults (built once)."""
+    return layer_catalog_text()
 
 
 def request_prompt(context: ChatContext, message: str) -> str:
     return (
-        f"Layer types (type: property=default, ...):\n{layer_catalog()}\n\n"
+        f"Layer types and their properties:\n{layer_catalog()}\n\n"
         f"Current output:{context.output_name or '(none)'}\n\n"
         f"Current project YAML:\n```yaml\n{context.yaml_text.rstrip()}\n```\n\n"
         f"Request: {message}"
