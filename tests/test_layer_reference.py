@@ -1,13 +1,14 @@
 """Layer property metadata drives inspectors, validation, the LLM catalog and docs."""
 
 import pytest
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QLabel
 
 from slip.core.layer_tree import LayerTree
 from slip.layers import discover_layer_types
 from slip.layers.base_layer import COMMON_PROPERTIES, BaseLayer
 from slip.layers.properties import Prop
-from slip.layers.reference import DOCS_PATH, layer_catalog_text, reference_markdown
+from slip.layers.reference import DOCS_DIR, layer_catalog_text, layer_markdown, reference_pages
 from slip.layers.vignette_layer import VignetteLayer
 from slip.ui.layer_reference_panel import LayerReferencePanel, layer_type_at_line
 
@@ -28,10 +29,28 @@ def test_declared_defaults_match_constructor_and_validate(qapp, layer_class):
         assert spec.description, f"{layer_class.__name__}.{spec.name} needs a description"
 
 
-def test_docs_file_is_up_to_date(qapp):
-    assert DOCS_PATH.read_text(encoding="utf-8") == reference_markdown(), (
-        "Regenerate with: python -m slip.layers.reference"
-    )
+def test_docs_pages_are_up_to_date(qapp):
+    expected = reference_pages()
+    on_disk = {path.name: path.read_text(encoding="utf-8") for path in DOCS_DIR.glob("*.md")}
+    assert on_disk == expected, "Regenerate with: python -m slip.layers.reference"
+
+
+def test_class_page_follows_godot_layout(qapp):
+    page = layer_markdown(VignetteLayer)
+    assert page.startswith("# Vignette\n")
+    assert "**Inherits:** [Layer](class_layer.md)" in page
+    assert "| float | [amount](#property-amount) | `0.6` |" in page
+    assert '<a id="property-amount"></a>' in page and "- Range: -1 to 1" in page
+    assert page.index("## Properties") < page.index("## Property Descriptions")
+
+
+def test_index_links_every_page_in_an_inheritance_tree(qapp):
+    pages = reference_pages()
+    index = pages["README.md"]
+    for name in pages:
+        if name != "README.md":
+            assert f"]({name})" in index
+    assert "\n  - [Transform Layer](class_transform_layer.md)" in index
 
 
 def test_catalog_gives_the_model_ranges_and_descriptions(qapp):
@@ -39,6 +58,17 @@ def test_catalog_gives_the_model_ranges_and_descriptions(qapp):
     assert "contrast (float, -1 to 1, default 0.0)" in catalog
     assert "blend_mode (choice, Normal, Multiply" in catalog
     assert "- import:" in catalog and "path (text" in catalog
+
+
+def test_catalog_and_docs_list_actions_so_the_model_does_not_guess(qapp):
+    from slip.layers.horizon_layer import HorizonLayer
+
+    catalog = layer_catalog_text()
+    horizon_entry = catalog.split("- horizon:")[1].split("\n- ")[0]
+    assert "action detect:" in horizon_entry and "action recommend" not in horizon_entry
+    assert "action recommend:" in catalog.split("- crop:")[1].split("\n- ")[0]
+    page = layer_markdown(HorizonLayer)
+    assert "## Actions" in page and "| `detect` | Detect from Preview |" in page
 
 
 @pytest.mark.parametrize("spec, value, ok", [
@@ -124,15 +154,55 @@ def test_layer_type_at_line(line_index, expected):
 
 
 def test_reference_panel_navigation_and_search(qapp):
+    from slip.layers.group_layer import GroupLayer
+
     panel = LayerReferencePanel()
     panel.show_layer_type("vignette")
-    assert panel.layer_list.currentItem().text() == "Vignette"
-    assert "amount" in panel.page.toMarkdown()
+    assert panel.current_class is VignetteLayer
+    assert "amount" in panel.page.toPlainText()
 
-    panel.show_layer_type("output_texture")  # no layer page: falls back to the overview
-    assert panel.layer_list.currentItem().text() == "Common Properties"
+    panel.show_layer_type("output_texture")  # no layer page: falls back to the base Layer page
+    assert panel.current_class is BaseLayer
+
+    panel.show_layer(GroupLayer)
+    text = panel.page.toPlainText()
+    assert "Inherits: Transform Layer < Layer" in text
+    assert "expanded" in text and "rotation" not in text.split("Also accepts")[0]  # own properties only
+
+    panel._on_link(QUrl("class:TransformLayer"))
+    assert panel.current_class.__name__ == "TransformLayer"
+    assert "Inherited By:" in panel.page.toPlainText()
 
     panel.search_edit.setText("roundness")
-    visible = [panel.layer_list.item(i).text() for i in range(panel.layer_list.count())
-               if not panel.layer_list.item(i).isHidden()]
-    assert visible == ["Vignette"]
+    visible = [cls.__name__ for cls, item in panel._items.items() if not item.isHidden()]
+    assert visible == ["BaseLayer", "VignetteLayer"]  # match plus its ancestor
+
+
+def test_class_tree_follows_inheritance(qapp):
+    from slip.layers.group_layer import GroupLayer
+    from slip.layers.transform_layer import TransformLayer
+
+    panel = LayerReferencePanel()
+    assert panel._items[GroupLayer].parent() is panel._items[TransformLayer]
+    assert panel._items[VignetteLayer].parent() is panel._items[BaseLayer]
+
+
+def test_view_documentation_tabs_reference_beside_closable_canvas(qapp, monkeypatch):
+    from PySide6.QtWidgets import QDockWidget
+
+    import slip.ui.main_window as main_window_module
+
+    monkeypatch.setattr(main_window_module, "LAYOUT_STATE_VERSION", -1)  # ignore saved layouts
+    window = main_window_module.SlipMainWindow()
+    try:
+        assert window.dock_canvas.features() & QDockWidget.DockWidgetClosable
+        window.show()
+        window.layer_hierarchy.documentationRequested.emit(VignetteLayer)
+        qapp.processEvents()  # tab groups are reported once the dock layout has run
+        assert not window.dock_layer_reference.isHidden()
+        assert window.dock_layer_reference in window.tabifiedDockWidgets(window.dock_canvas)
+        assert window.layer_reference.current_class is VignetteLayer
+    finally:
+        window.undo_stack.clear()
+        window.close()
+        window.deleteLater()

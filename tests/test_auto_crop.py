@@ -48,19 +48,10 @@ def test_recommendation_stays_inside_source():
 
 
 def test_crop_layer_applies_recommendation():
-    from types import SimpleNamespace
-
     img = make_image_with_content()
     layer = CropLayer(width=100, height=100)
-
-    class FakeWidget:
-        def window(self):
-            return SimpleNamespace(
-                canvas=SimpleNamespace(_last_composite_img=img),
-                layer_tree=SimpleNamespace(width=100, height=100),
-            )
-
-    layer._apply_recommended_crop(FakeWidget())
+    summary = layer.recommend(img)
+    assert summary.startswith("Crop set to")
     assert layer.width < 100 and layer.height < 100
     assert (layer.scale_x, layer.scale_y) == (1.0, 1.0)
     window = layer.get_crop_rect(100, 100)

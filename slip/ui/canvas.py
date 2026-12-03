@@ -191,10 +191,9 @@ class CanvasView(QGraphicsView):
         self.setAcceptDrops(True)
         # Large-document repaint hygiene: BoundingRectViewportUpdate avoids the
         # scroll bit-blit stale-strip artifacts of MinimalViewportUpdate; the
-        # optimization flags skip pointless painter state churn and AA setup
-        # during scroll-driven repaints.
+        # optimization flag skips AA setup during scroll-driven repaints.
+        # Painter state is saved per item: skipping that broke the crop overlay.
         self.setViewportUpdateMode(QGraphicsView.BoundingRectViewportUpdate)
-        self.setOptimizationFlag(QGraphicsView.DontSavePainterState, True)
         self.setOptimizationFlag(QGraphicsView.DontAdjustForAntialiasing, True)
 
         self.layer_tree = layer_tree

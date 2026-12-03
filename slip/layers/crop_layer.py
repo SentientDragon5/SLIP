@@ -6,16 +6,16 @@ Defines the final spatial framing / crop window applied to the composite image.
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QLabel, QComboBox, QPushButton
+    QWidget, QVBoxLayout, QLabel, QComboBox
 )
 from slip.layers.transform_layer import TransformLayer
 from slip.core.auto_crop import recommend_crop
 from slip.ui.inspector_widgets import (
-    inspector_header, inspector_row, make_reset_btn
+    inspector_action_buttons, inspector_header, inspector_row, make_reset_btn
 )
 from slip.ui.field_editors import Vector2Edit
 from slip.ui.theme import COLOR_HIGHLIGHT
-from slip.layers.properties import Prop
+from slip.layers.properties import Action, Prop
 
 
 ASPECT_RATIO_PRESETS = [
@@ -39,6 +39,10 @@ class CropLayer(TransformLayer):
     MENU_LABEL = "&Crop Layer"
     MENU_SHORTCUT = None
 
+    ACTIONS = (
+        Action("recommend", "Recommend from Preview",
+               "Frame the visually interesting content of the image below, keeping the aspect preset."),
+    )
     PROPERTIES = (
         Prop("aspect_preset", "choice", "Freeform", "Aspect ratio the crop box is locked to.",
              choices=tuple(name for name, _ratio in ASPECT_RATIO_PRESETS)),
@@ -91,8 +95,11 @@ class CropLayer(TransformLayer):
             self.width = new_w
         self.changed.emit()
 
-    def get_window_size(self) -> tuple[float, float]:
+    def get_window_size(self, doc_width: int, doc_height: int) -> tuple[float, float]:
         """On-screen crop window size in document pixels (dimension x scale, clamped >= 1).
+
+        The document size is unused here; subclasses that derive their window
+        from it (HorizonLayer) override this.
 
         Single source of truth shared by the renderer, the crop overlay, and any
         rect framing the crop, so the framed rectangles can never drift apart.
@@ -104,7 +111,7 @@ class CropLayer(TransformLayer):
 
     def get_crop_rect(self, source_w: int, source_h: int) -> tuple[float, float, float, float]:
         """Return (left, top, crop_w, crop_h) in document coordinate space."""
-        cw, ch = self.get_window_size()
+        cw, ch = self.get_window_size(source_w, source_h)
         cx = source_w / 2.0 + self.x
         cy = source_h / 2.0 + self.y
         left = cx - cw / 2.0
@@ -216,10 +223,7 @@ class CropLayer(TransformLayer):
         size_edit.valueChanged.connect(lambda *_: update_reset_visibility())
         layout.addWidget(inspector_row("Size", size_edit, size_reset))
 
-        recommend_btn = QPushButton("Recommend from Preview")
-        recommend_btn.setToolTip("Frame the visually interesting content automatically")
-        recommend_btn.clicked.connect(lambda: self._apply_recommended_crop(widget))
-        layout.addWidget(recommend_btn)
+        layout.addWidget(inspector_action_buttons(self, widget))
 
         # Real-time synchronization when gizmo, presets, or undo change the crop size
         def sync_size():
@@ -252,24 +256,18 @@ class CropLayer(TransformLayer):
 
         return widget
 
-    def _apply_recommended_crop(self, widget):
-        """Frame the current composite's content with the auto-crop recommendation."""
-        win = widget.window()
-        canvas = getattr(win, "canvas", None)
-        img = getattr(canvas, "_last_composite_img", None)
-        if img is None or img.isNull():
-            return
-        tree = getattr(win, "layer_tree", None)
-        doc_w = tree.width if tree is not None else img.width()
-        doc_h = tree.height if tree is not None else img.height()
+    def recommend(self, image_below: QImage) -> str:
+        """Action: frame the visually interesting content of `image_below` (the
+        document-sized composite under this layer), keeping the aspect preset."""
         ratio = next((r for name, r in ASPECT_RATIO_PRESETS if name == self.aspect_preset), None)
-        rec = recommend_crop(img, aspect=ratio)
+        rec = recommend_crop(image_below, aspect=ratio)
         self.set_size(rec.width, rec.height)
         self.set_scale(1.0, 1.0)
         self.set_position(
-            rec.left + rec.width / 2.0 - doc_w / 2.0,
-            rec.top + rec.height / 2.0 - doc_h / 2.0,
+            rec.left + rec.width / 2.0 - image_below.width() / 2.0,
+            rec.top + rec.height / 2.0 - image_below.height() / 2.0,
         )
+        return f"Crop set to {self.width}x{self.height} px at ({self.x:.0f}, {self.y:.0f})."
 
     def clone(self) -> "CropLayer":
         new_l = super().clone()
@@ -284,7 +282,7 @@ class CropLayer(TransformLayer):
         d["height"] = self.height
         if self.aspect_preset != "Freeform":
             d["aspect_preset"] = self.aspect_preset
-        if abs(self.dim_opacity - 0.6) > 1e-3:
+        if abs(self.dim_opacity - 0.4) > 1e-3:
             d["dim_opacity"] = self.dim_opacity
         return d
 

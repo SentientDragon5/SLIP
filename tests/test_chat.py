@@ -3,6 +3,7 @@
 import json
 
 import pytest
+import yaml
 from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QImage
 
@@ -10,14 +11,14 @@ from slip.chat import api_key
 from slip.chat.panel import (
     ChatContext, ChatPanel, ChatSettings, create_change_record, scaled_png, yaml_diff_html,
 )
-from slip.chat.worker import DEFAULT_MODEL, describe_api_error, parse_reply
+from slip.chat.worker import DEFAULT_MODEL, TokenUsage, describe_api_error, parse_reply, token_usage
 
 BEFORE = "Textures:\n  - name: Main\n    contrast: 1.0\n"
 AFTER = "Textures:\n  - name: Main\n    contrast: 1.4\n"
 
 
-def _raw(reply: str, yaml_text: str = "") -> str:
-    return json.dumps({"reply": reply, "yaml": yaml_text})
+def _raw(reply: str, yaml_text: str = "", actions: list | None = None) -> str:
+    return json.dumps({"reply": reply, "yaml": yaml_text, "actions": actions or []})
 
 
 class FakeKeyring:
@@ -37,10 +38,12 @@ class FakeKeyring:
 class FakeWorker(QObject):
     """Stands in for ChatWorker: answers synchronously from a scripted queue."""
 
+    thoughtReceived = Signal(str)
+    answerStarted = Signal()
     replyReady = Signal(object)
     requestFailed = Signal(str)
     finished = Signal()
-    script: list = []
+    script: list = []  # (reply, yaml[, thoughts, usage]) tuples, raw reply dicts, or an error string
     requests: list = []
 
     def __init__(self, api_key, model, contents, parent=None):
@@ -51,8 +54,20 @@ class FakeWorker(QObject):
         outcome = FakeWorker.script.pop(0)
         if isinstance(outcome, str):
             self.requestFailed.emit(outcome)
+        elif isinstance(outcome, dict):
+            self.answerStarted.emit()
+            self.replyReady.emit(parse_reply(json.dumps(outcome)))
         else:
-            self.replyReady.emit(parse_reply(_raw(*outcome)))
+            reply_text, yaml_text, *extra = outcome
+            thoughts = extra[0] if len(extra) > 0 else []
+            usage = extra[1] if len(extra) > 1 else None
+            for thought in thoughts:
+                self.thoughtReceived.emit(thought)
+            self.answerStarted.emit()
+            reply = parse_reply(_raw(reply_text, yaml_text))
+            if usage is not None:
+                reply.usage = usage
+            self.replyReady.emit(reply)
         self.finished.emit()
 
 
@@ -71,18 +86,27 @@ def panel(qapp, tmp_path, monkeypatch, isolated_settings):
     monkeypatch.setattr("slip.chat.panel.ChatWorker", FakeWorker)
     FakeWorker.script, FakeWorker.requests = [], []
     project = tmp_path / "project.slip"
-    document = {"yaml": BEFORE, "validation_results": [], "applied": []}
+    document = {"yaml": BEFORE, "validation_results": [], "applied": [], "actions_run": []}
 
     def apply_yaml(text):
         document["applied"].append(text)
         document["yaml"] = text
         return True
 
+    def run_action(layer_name, action_name):
+        """Stands in for the main window: only 'Main' has a 'detect' action."""
+        document["actions_run"].append((layer_name, action_name))
+        if (layer_name, action_name) != ("Main", "detect"):
+            raise ValueError(f"No layer named '{layer_name}' in the active output.")
+        document["yaml"] = document["yaml"].rstrip("\n") + "\n    angle: 1.04\n"
+        return "Rotation set to 1.04 deg."
+
     chat = ChatPanel()
     chat.bind_document(
         lambda: ChatContext("Main", document["yaml"], None, str(project)),
         lambda text: document["validation_results"].pop(0) if document["validation_results"] else [],
         apply_yaml,
+        run_action,
     )
     chat.document = document
     return chat
@@ -108,7 +132,17 @@ def test_parse_reply_reads_schema_fields():
     assert reply.yaml == AFTER.strip()
 
 
-@pytest.mark.parametrize("raw", ["not json", "[]", json.dumps({"yaml": ""})])
+def test_parse_reply_reads_actions():
+    reply = parse_reply(_raw("Leveling.", "", [{"layer": "Horizon", "action": "detect"}]))
+    assert reply.actions == [("Horizon", "detect")]
+    assert parse_reply(json.dumps({"reply": "Hi.", "yaml": ""})).actions == []
+
+
+@pytest.mark.parametrize("raw", [
+    "not json", "[]", json.dumps({"yaml": ""}),
+    json.dumps({"reply": "x", "yaml": "", "actions": "detect"}),
+    json.dumps({"reply": "x", "yaml": "", "actions": [{"layer": "Horizon"}]}),
+])
 def test_parse_reply_rejects_schema_violations(raw):
     with pytest.raises(ValueError):
         parse_reply(raw)
@@ -166,6 +200,91 @@ def test_request_includes_yaml_and_history_is_compact(panel):
     second = FakeWorker.requests[1]
     assert second[0] == {"role": "user", "parts": [{"text": "increase contrast"}]}
     assert AFTER.strip() in second[-1]["parts"][0]["text"]  # latest turn sees current YAML
+
+
+def test_suggestion_link_sends_its_message_and_hides_the_box(panel):
+    from slip.chat.panel import SUGGESTIONS
+
+    assert not panel.suggestion_box.isHidden()
+    FakeWorker.script = [("Colors boosted.", "")]
+    panel.suggestion_box.linkActivated.emit("0")
+    assert FakeWorker.requests[0][-1]["parts"][0]["text"].count(SUGGESTIONS[0][1]) == 1
+    assert panel.suggestion_box.isHidden()
+
+
+def _thinking_headers(chat):
+    from PySide6.QtWidgets import QToolButton
+
+    return [b.text() for b in chat.findChildren(QToolButton, "thinking_header") if not b.isHidden()]
+
+
+def test_thinking_indicator_keeps_thoughts_collapsed_after_reply(panel):
+    from PySide6.QtWidgets import QLabel
+
+    FakeWorker.script = [("Done.", "", ["**Planning**\n\nRaise contrast."])]
+    _send(panel, "increase contrast")
+    assert _thinking_headers(panel) == ["Thought for 0s"]
+    thoughts = panel.findChild(QLabel, "thinking_text")
+    assert thoughts.isHidden() and "Raise contrast." in thoughts.text()
+
+
+def test_thinking_indicator_without_thoughts_is_removed(panel, qapp):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    FakeWorker.script = [("Done.", "")]
+    _send(panel, "increase contrast")
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert _thinking_headers(panel) == []
+
+
+def test_usage_rows_report_context_and_session_totals(panel):
+    usage = TokenUsage(prompt=2_000, cached=500, thoughts=40, output=60, total=2_100,
+                       input_limit=10_000, output_limit=1_000)
+    FakeWorker.script = [("Done.", "", [], usage), ("Again.", "", [], usage)]
+    _send(panel, "one")
+    _send(panel, "two")
+    text = panel.usage_label.text()
+    assert "2,000 sent (500 cached), 40 thinking, 60 reply" in text
+    assert "8,000 tokens (20.0% used)" in text
+    assert "2 requests, 4,200 tokens" in text
+    assert panel.context_bar.value() == 200
+
+
+def test_token_usage_treats_missing_counts_as_zero():
+    class Metadata:
+        prompt_token_count, candidates_token_count, total_token_count = 13, 55, 68
+        thoughts_token_count = cached_content_token_count = None
+
+    assert token_usage(Metadata(), (100, 10)) == TokenUsage(13, 0, 0, 55, 68, 100, 10)
+
+
+def test_requested_action_runs_after_the_yaml_and_is_in_the_diff(panel, tmp_path):
+    FakeWorker.script = [
+        {"reply": "Added a horizon.", "yaml": AFTER, "actions": [{"layer": "Main", "action": "detect"}]}
+    ]
+    _send(panel, "fix the horizon")
+    assert panel.document["applied"] == [AFTER.strip()]  # YAML first, then the action
+    assert panel.document["actions_run"] == [("Main", "detect")]
+    assert _bubbles(panel)[-1] == "Added a horizon.\nRotation set to 1.04 deg."
+    (record_file,) = (tmp_path / ".saves").glob("*.yaml")
+    diff = yaml.safe_load(record_file.read_text(encoding="utf-8"))["diff"]
+    assert "+    contrast: 1.4" in diff and "+    angle: 1.04" in diff
+
+
+def test_action_alone_changes_the_document(panel):
+    FakeWorker.script = [{"reply": "Measuring.", "yaml": "", "actions": [{"layer": "Main", "action": "detect"}]}]
+    _send(panel, "level it")
+    assert panel.document["applied"] == []
+    assert "angle: 1.04" in panel.document["yaml"]
+
+
+def test_unknown_action_layer_shows_an_error(panel):
+    FakeWorker.script = [{"reply": "Leveling.", "yaml": "", "actions": [{"layer": "Sky", "action": "detect"}]}]
+    _send(panel, "level it")
+    assert _bubbles(panel)[-2:] == [
+        "Leveling.",
+        "Action 'detect' on 'Sky' failed: No layer named 'Sky' in the active output.",
+    ]
 
 
 def test_question_without_yaml_changes_nothing(panel):

@@ -286,6 +286,7 @@ class LayerHierarchy(QWidget):
     """Hierarchical Outliner panel observing backend LayerTree with primary/secondary selection support."""
     layerSelected = Signal(object)
     stateCommitted = Signal(str)
+    documentationRequested = Signal(object)  # layer class whose reference page to open
 
     def __init__(self, parent=None, layer_tree: LayerTree | None = None):
         super().__init__(parent)
@@ -747,6 +748,12 @@ class LayerHierarchy(QWidget):
         act_vis = menu.addAction(vis_label)
         act_vis.setShortcut(QKeySequence("V"))
         act_vis.triggered.connect(self.toggle_selected_visibility)
+
+        menu.addSeparator()
+
+        act_docs = menu.addAction("View Documentation")
+        act_docs.setShortcut(QKeySequence("F1"))
+        act_docs.triggered.connect(lambda: self.documentationRequested.emit(type(item.layer)))
 
         menu.addSeparator()
 

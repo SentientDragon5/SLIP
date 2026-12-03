@@ -16,17 +16,18 @@ from typing import Callable
 
 import yaml
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QBuffer, QIODevice, Signal
+from PySide6.QtCore import Qt, QSettings, QTimer, QBuffer, QIODevice, QElapsedTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QComboBox, QScrollArea, QSizePolicy, QApplication,
+    QProgressBar,
 )
 
 from slip.layers.reference import layer_catalog_text
 from slip.chat.api_key import load_api_key, save_api_key, delete_api_key, KeyringUnavailableError
 from slip.chat.worker import (
-    DEFAULT_MODEL, MODEL_OPTIONS, ChatReply, ChatWorker, model_turn, user_turn,
+    DEFAULT_MODEL, MODEL_OPTIONS, ChatReply, ChatWorker, TokenUsage, model_turn, user_turn,
 )
 from slip.ui.icons import get_icon
 from slip.ui.field_editors import Slider, DraggableSpinBox
@@ -40,6 +41,15 @@ from slip.ui.theme import (
 MAX_REPAIR_ATTEMPTS = 1     # times the model may fix YAML that failed validation
 MAX_HISTORY_TURNS = 20      # earlier turns resent for conversational context
 SAVES_DIR_NAME = ".saves"
+
+# Starter prompts shown while the chat is empty: (link text, message sent).
+SUGGESTIONS = (
+    ("Make the colors pop", "Make the colors pop."),
+    ("Fix the horizon", "Fix the horizon."),
+    ("Make a texture out of this image",
+     "Make a texture out of this image: a base texture cropped to 1024x1024, "
+     "then an output texture for each color channel."),
+)
 
 # QThreads must outlive the panel until their network call returns.
 _ACTIVE_WORKERS: list[ChatWorker] = []
@@ -238,6 +248,101 @@ def _icon_button(icon_name: str, tooltip: str, slot) -> QToolButton:
     return button
 
 
+class _ThinkingIndicator(QWidget):
+    """Live "what is happening" row for an in-flight request: the current phase with
+    elapsed seconds, plus the model's thought summaries when it sends them. When the
+    request ends it collapses to "Thought for Ns", and expands on click."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._thoughts: list[str] = []
+        self._phase = "Thinking"
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+
+        self.header = QToolButton()
+        self.header.setObjectName("thinking_header")
+        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.header.setAutoRaise(True)
+        self.header.setStyleSheet(
+            f"QToolButton {{ color:{COLOR_TEXT_SECONDARY}; font-size:11px; border:none; padding:0; }}"
+        )
+        self.header.clicked.connect(lambda: self.thoughts_label.setHidden(not self.thoughts_label.isHidden()))
+        layout.addWidget(self.header, 0, Qt.AlignLeft)
+
+        self.thoughts_label = QLabel()
+        self.thoughts_label.setObjectName("thinking_text")
+        self.thoughts_label.setTextFormat(Qt.TextFormat.MarkdownText)
+        self.thoughts_label.setWordWrap(True)
+        self.thoughts_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.thoughts_label.setStyleSheet(
+            f"QLabel {{ color:{COLOR_TEXT_MUTED}; font-size:11px; border-left:2px solid {COLOR_BORDER};"
+            " padding:2px 0 2px 8px; }"
+        )
+        self.thoughts_label.hide()
+        layout.addWidget(self.thoughts_label)
+
+        self._ticker = QTimer(self)
+        self._ticker.timeout.connect(self._render_header)
+        self._ticker.start(1000)
+        self._render_header()
+
+    @property
+    def has_thoughts(self) -> bool:
+        return bool(self._thoughts)
+
+    def _seconds(self) -> int:
+        return self._clock.elapsed() // 1000
+
+    def _render_header(self):
+        self.header.setIcon(get_icon("refresh", COLOR_TEXT_SECONDARY, 12))
+        self.header.setText(f"{self._phase}... {self._seconds()}s")
+
+    def set_phase(self, phase: str):
+        self._phase = phase
+        self._render_header()
+
+    def add_thought(self, text: str):
+        self._thoughts.append(text.strip())
+        self.thoughts_label.setText("\n\n".join(self._thoughts))
+        self.thoughts_label.show()
+
+    def finish(self):
+        """Stop the clock; keep a collapsed, expandable record of the thoughts."""
+        self._ticker.stop()
+        self.thoughts_label.hide()
+        self.header.setIcon(get_icon("chevron_right", COLOR_TEXT_SECONDARY, 12))
+        self.header.setText(f"Thought for {self._seconds()}s")
+        self.header.setToolTip("Show the model's thought summary")
+
+
+def _count(value: int | None) -> str:
+    return "unknown" if value is None else f"{value:,}"
+
+
+def usage_lines(last: TokenUsage | None, session_requests: int, session_tokens: int) -> dict[str, str]:
+    """Readable usage rows for the settings view."""
+    if last is None:
+        return {"Context window": "Send a message to see token usage."}
+    rows = {
+        "Context window": f"{_count(last.input_limit)} in, {_count(last.output_limit)} out",
+        "Last request": (
+            f"{last.prompt:,} sent ({last.cached:,} cached), "
+            f"{last.thoughts:,} thinking, {last.output:,} reply"
+        ),
+    }
+    if last.input_limit:
+        rows["Context left"] = (
+            f"{last.input_limit - last.prompt:,} tokens "
+            f"({100 * last.prompt / last.input_limit:.1f}% used)"
+        )
+    rows["This session"] = f"{session_requests} requests, {session_tokens:,} tokens"
+    return rows
+
+
 class ChatPanel(QWidget):
     """Dockable chat UI: setup, transcript, and settings views."""
 
@@ -251,6 +356,10 @@ class ChatPanel(QWidget):
         self._history: list[dict] = []
         self._pending: _PendingRequest | None = None
         self._worker: ChatWorker | None = None
+        self._thinking: _ThinkingIndicator | None = None
+        self._last_usage: TokenUsage | None = None
+        self._session_requests = 0
+        self._session_tokens = 0
 
         key_error = ""
         try:
@@ -279,11 +388,16 @@ class ChatPanel(QWidget):
         get_context: Callable[[], ChatContext],
         validate_yaml: Callable[[str], list[dict]],
         apply_yaml: Callable[[str], bool],
+        run_action: Callable[[str, str], str],
     ):
-        """Connect the panel to the host document (called once by the main window)."""
+        """Connect the panel to the host document (called once by the main window).
+
+        `run_action(layer_name, action_name)` runs a layer's declared action and
+        returns its summary, raising ValueError for an unknown layer or action."""
         self._get_context = get_context
         self._validate_yaml = validate_yaml
         self._apply_yaml = apply_yaml
+        self._run_action = run_action
 
     # ------------------------------------------------------------------
     # Views
@@ -332,6 +446,8 @@ class ChatPanel(QWidget):
         self._message_layout = QVBoxLayout(host)
         self._message_layout.setContentsMargins(2, 2, 2, 2)
         self._message_layout.setSpacing(8)
+        self.suggestion_box = self._build_suggestion_box()
+        self._message_layout.addWidget(self.suggestion_box)
         self._message_layout.addStretch(1)
         self.scroll.setWidget(host)
         layout.addWidget(self.scroll, 1)
@@ -346,6 +462,33 @@ class ChatPanel(QWidget):
         self.chat_status.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 11px;")
         layout.addWidget(self.chat_status)
         return view
+
+    def _build_suggestion_box(self) -> QLabel:
+        """Empty-chat intro; each suggestion is a link that sends its message."""
+        links = "".join(
+            f'<li><a href="{index}" style="color:{COLOR_HIGHLIGHT}; text-decoration:none;">'
+            f"{html.escape(label)}</a></li>"
+            for index, (label, _) in enumerate(SUGGESTIONS)
+        )
+        box = QLabel(
+            f'<b style="color:{COLOR_TEXT_PRIMARY};">Chat</b><br>'
+            "Use the assistant as an agent to edit the image, or ask it to describe the image. "
+            "Every change can be reverted.<br><br>"
+            f'Try:<ul style="margin-left:-20px;">{links}</ul>'
+        )
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setWordWrap(True)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        box.linkActivated.connect(lambda index: self._send_suggestion(SUGGESTIONS[int(index)][1]))
+        box.setStyleSheet(
+            f"QLabel {{ background:{COLOR_BG_PANEL}; border:1px solid {COLOR_BORDER};"
+            f" border-radius:8px; padding:10px 12px; color:{COLOR_TEXT_SECONDARY}; font-size:12px; }}"
+        )
+        return box
+
+    def _send_suggestion(self, message: str):
+        self.input_edit.setPlainText(message)
+        self._send()
 
     def _build_settings_view(self) -> QWidget:
         view = QWidget()
@@ -407,8 +550,47 @@ class ChatPanel(QWidget):
             lambda: self.max_saves_spin.setValue(defaults.max_saves),
         ))
 
+        usage_title = QLabel("Usage")
+        usage_title.setStyleSheet(f"color:{COLOR_TEXT_PRIMARY}; font-weight:600; padding-top:10px;")
+        layout.addWidget(usage_title)
+        self.context_bar = QProgressBar()
+        self.context_bar.setRange(0, 1000)
+        self.context_bar.setTextVisible(False)
+        self.context_bar.setFixedHeight(6)
+        self.context_bar.setToolTip("Share of the model's context window the last request used.")
+        layout.addWidget(self.context_bar)
+        self.usage_label = QLabel()
+        self.usage_label.setTextFormat(Qt.TextFormat.RichText)
+        self.usage_label.setWordWrap(True)
+        self.usage_label.setStyleSheet(f"color:{COLOR_TEXT_SECONDARY}; font-size:11px;")
+        layout.addWidget(self.usage_label)
+        quota_note = QLabel(
+            "Gemini does not report remaining quota or rate limits; see them in Google AI Studio."
+        )
+        quota_note.setWordWrap(True)
+        quota_note.setStyleSheet(f"color:{COLOR_TEXT_MUTED}; font-size:11px;")
+        layout.addWidget(quota_note)
+        self._refresh_usage()
+
         layout.addStretch(1)
         return view
+
+    def _record_usage(self, usage: TokenUsage):
+        self._last_usage = usage
+        self._session_requests += 1
+        self._session_tokens += usage.total
+        self._refresh_usage()
+
+    def _refresh_usage(self):
+        rows = usage_lines(self._last_usage, self._session_requests, self._session_tokens)
+        self.usage_label.setText("<table cellspacing='0' cellpadding='1'>" + "".join(
+            f"<tr><td style='color:{COLOR_TEXT_MUTED}; padding-right:8px;'>{html.escape(name)}</td>"
+            f"<td>{html.escape(value)}</td></tr>"
+            for name, value in rows.items()
+        ) + "</table>")
+        usage = self._last_usage
+        used = usage.prompt / usage.input_limit if usage and usage.input_limit else 0.0
+        self.context_bar.setValue(round(min(used, 1.0) * 1000))
 
     def _setting_row(self, label, editor, changed_signal, differs_from_default, reset) -> QWidget:
         """Inspector row whose reset arrow shows only while the value is non-default."""
@@ -480,6 +662,7 @@ class ChatPanel(QWidget):
     ) -> QWidget:
         """Append a bubble. `change` is (yaml_before, yaml_after) for a proposed edit and
         adds a diff toggle. `record` (file, data) marks it applied and adds a revert toggle."""
+        self.suggestion_box.hide()
         wrapper = QWidget()
         column = QVBoxLayout(wrapper)
         column.setContentsMargins(0, 0, 0, 0)
@@ -580,21 +763,35 @@ class ChatPanel(QWidget):
         )
         self.input_edit.clear()
         self._add_message("user", message)
-        self._start_worker(f"Waiting for {self.settings.model}...")
+        self._thinking = _ThinkingIndicator()
+        self._message_layout.insertWidget(self._message_layout.count() - 1, self._thinking)
+        self._start_worker("Thinking")
 
-    def _start_worker(self, status: str):
+    def _start_worker(self, phase: str):
         contents = self._history[-MAX_HISTORY_TURNS:] + self._pending.turns
         worker = ChatWorker(self._key, self.settings.model, contents)
+        worker.thoughtReceived.connect(self._thinking.add_thought)
+        worker.answerStarted.connect(lambda: self._thinking.set_phase("Writing the reply"))
         worker.replyReady.connect(self._on_reply)
         worker.requestFailed.connect(self._on_failure)
         _ACTIVE_WORKERS.append(worker)
         worker.finished.connect(lambda w=worker: (_ACTIVE_WORKERS.remove(w), w.deleteLater()))
         self._worker = worker
-        self.chat_status.setText(status)
+        self._thinking.set_phase(phase)
         worker.start()
+
+    def _end_thinking(self):
+        """Collapse the indicator; drop it when there are no thoughts to look back at."""
+        if self._thinking is None:
+            return
+        self._thinking.finish()
+        if not self._thinking.has_thoughts:
+            self._thinking.deleteLater()
+        self._thinking = None
 
     def _on_reply(self, reply: ChatReply):
         self._worker = None
+        self._record_usage(reply.usage)
         request = self._pending
         changed = bool(reply.yaml) and reply.yaml != request.yaml_before.strip()
 
@@ -610,7 +807,7 @@ class ChatPanel(QWidget):
                         "Return the corrected complete YAML in the same JSON format."
                     ),
                 ]
-                self._start_worker("Fixing validation errors...")
+                self._start_worker("Fixing validation errors")
                 return
             if errors:
                 self._finish(request, reply)
@@ -623,18 +820,23 @@ class ChatPanel(QWidget):
                 return
 
         self._finish(request, reply)
-        if not changed:
-            self._add_message("assistant", reply.text)
-            return
-        change = (request.yaml_before, reply.yaml)
-        if not self._apply_yaml(reply.yaml):
-            self._add_message("assistant", reply.text, change=change)
+        if changed and not self._apply_yaml(reply.yaml):
+            self._add_message("assistant", reply.text, change=(request.yaml_before, reply.yaml))
             self._add_message("error", "The document rejected the YAML; see the Text Editor for details.")
             return
+        summaries, action_error = self._run_actions(reply.actions)
+        reply_text = "\n".join([reply.text, *summaries])
+        yaml_after = self._get_context().yaml_text if (changed or reply.actions) else request.yaml_before
+        if yaml_after.strip() == request.yaml_before.strip():
+            self._add_message("assistant", reply_text)
+            if action_error:
+                self._add_message("error", action_error)
+            return
+        change = (request.yaml_before, yaml_after)
         record = {
             "time": datetime.now().isoformat(timespec="seconds"),
             "request": request.message,
-            "reply": reply.text,
+            "reply": reply_text,
             "applied": True,
             "diff": "\n".join(yaml_diff_lines(*change)) + "\n",
         }
@@ -643,18 +845,33 @@ class ChatPanel(QWidget):
             record_path = create_change_record(request.project_path, record, self.settings.max_saves)
         except OSError as e:
             self._add_message("error", f"Could not write the change record: {e}")
-        self._add_message("assistant", reply.text, change=change, record=(record_path, record))
+        self._add_message("assistant", reply_text, change=change, record=(record_path, record))
+        if action_error:
+            self._add_message("error", action_error)
         self.chat_status.setText("Edit applied.")
+
+    def _run_actions(self, actions: list[tuple[str, str]]) -> tuple[list[str], str]:
+        """Run the requested layer actions in order; stop at the first failure.
+        Returns (summaries, error message or "")."""
+        summaries = []
+        for layer_name, action_name in actions:
+            try:
+                summaries.append(self._run_action(layer_name, action_name))
+            except ValueError as e:
+                return summaries, f"Action '{action_name}' on '{layer_name}' failed: {e}"
+        return summaries, ""
 
     def _finish(self, request: _PendingRequest, reply: ChatReply):
         """Record the exchange in history (prompt text only, not the bulky YAML/image)."""
         self._history += [user_turn(request.message), model_turn(reply.raw)]
         self._pending = None
+        self._end_thinking()
         self.chat_status.setText("")
 
     def _on_failure(self, message: str):
         self._worker = None
         self._pending = None
+        self._end_thinking()
         self.chat_status.setText("")
         self._add_message("error", message)
 
@@ -662,7 +879,8 @@ class ChatPanel(QWidget):
         """Detach from an in-flight request so closing never waits on the network."""
         self._commit_settings()
         if self._worker is not None:
-            self._worker.replyReady.disconnect()
-            self._worker.requestFailed.disconnect()
+            for signal in (self._worker.thoughtReceived, self._worker.answerStarted,
+                           self._worker.replyReady, self._worker.requestFailed):
+                signal.disconnect()
             self._worker = None
         self._pending = None

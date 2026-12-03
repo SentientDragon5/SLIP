@@ -22,10 +22,6 @@
   - [x] Layer-based cropping: Place as a layer in hierarchy to redefine final output canvas dimensions.
   - [x] Canvas rendering: Crop leveled as new active canvas bounds.
   - [x] Out-of-bounds canvas indicator: When selecting layers below the crop, display full uncropped source with a darkened overlay outside a crisp white canvas boundary rectangle.
-- [ ] Composition Guides as Non-Rendering Layers:
-  - [ ] Convert composition guides into top-level, non-rendering guide layers.
-  - [ ] Remove legacy hardcoded guide menu actions.
-  - [ ] Rule-of-thirds visual guideline overlay and alignment markers.
 - [x] Composition Guides as Non-Rendering Layers:
   - [x] Convert composition guides into top-level, non-rendering guide layers.
   - [x] Remove legacy hardcoded guide menu actions.
@@ -101,6 +97,7 @@ An output texture is a collection of layers with inputs (the current layer tree)
 - [ ] Variables Tab (Refactored Texture Picker):
   - [ ] Group by variable types: `Floats`, `Ints`, `Bools`, `Curves`, `Texture2D`, `Texture1D`, `Gradient`.
   - [ ] Parameter anchoring (bind layer attributes/masks to shared project variables).
+  - [ ] variables are referenceable in fields with `$variable`
 - [ ] Layer Parenting & Modifiers:
   - [ ] Hierarchical parenting transforms for vector and shape layers.
   - [ ] `ArrayModifierLayer` (linear and 2D grid replication with offset/scale steps).
@@ -191,7 +188,12 @@ bug
   kind, default, range, step, choices, label, description); keys a class reads itself are `YAML_FIELDS`.
 - [x] Simple layers' inspectors are generated from it (`inspector_property_rows`); descriptions are label tooltips.
 - [x] YAML validation checks unknown keys, value types, ranges and choices.
-- [x] Chat catalog, `docs/layers.md` and the Layer Reference dock all come from `slip/layers/reference.py`.
+- [x] Chat catalog, `docs/layers/` (Godot-style class pages) and the Layer Reference dock all come from `slip/layers/reference.py`.
 - [x] Layer Reference dock (searchable), description under the inspector header, F1 / Help menu
   (YAML editor: the layer entry under the cursor; elsewhere: the selected layer).
-- [ ] Copy `docs/layers.md` into project folders next to `agents.md` once projects are folders (section 5).
+- [ ] Copy `docs/layers/` into project folders next to `agents.md` once projects are folders (section 5).
+
+
+I think that fixing a horizon should be a layer. it should put a guide down that is level, but can be moved vertically. there should be a slider to rotate the below images, and crop (so it should probably inherit from crop layer) so that there is not transparent space.
+
+the https://github.com/SentientDragon5/SLIP/blob/main/docs/layers.md is not very good. we want to do something like https://docs.godotengine.org/en/stable/classes/class_sprite2d.html#class-sprite2d

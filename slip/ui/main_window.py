@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
 from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name
+from slip.core.layer_actions import run_layer_action
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_TEXT_MUTED, BUTTON_STYLE, ICON_BUTTON_STYLE
@@ -44,6 +45,10 @@ class DocumentSnapshotCommand(QUndoCommand):
         self.restore_fn(self.new_state)
 
 
+# Bump when the default dock layout changes, so stale saved layouts are ignored once.
+LAYOUT_STATE_VERSION = 2
+
+
 class SlipMainWindow(QMainWindow):
     """Main application window connecting LayerTree backend with Canvas, Variables, Outliner, Inspector, and Text Editor."""
 
@@ -68,9 +73,13 @@ class SlipMainWindow(QMainWindow):
         self._undo_debounce_timer.setSingleShot(True)
         self._undo_debounce_timer.timeout.connect(lambda: self.commit_undo("Modify Layer"))
 
-        # Workspace Viewport
+        # Workspace Viewport. The canvas is a dock like every other panel (see
+        # _init_docks), so documents such as the Layer Reference can tab beside it.
+        # QMainWindow requires a central widget; a hidden placeholder lets docks fill.
         self.canvas = CanvasView(self, layer_tree=self.layer_tree)
-        self.setCentralWidget(self.canvas)
+        placeholder = QWidget(self)
+        self.setCentralWidget(placeholder)
+        placeholder.hide()
 
         # Document File State & Dirty Tracking
         self.current_project_path: str | None = None
@@ -87,6 +96,7 @@ class SlipMainWindow(QMainWindow):
         self.undo_stack.cleanChanged.connect(self._on_undo_clean_changed)
         self.layer_tree.selection_changed.connect(self._on_tree_selection_changed)
         self.layer_hierarchy.stateCommitted.connect(self.commit_undo)
+        self.layer_hierarchy.documentationRequested.connect(self._open_layer_reference)
         self.text_editor.stateCommitted.connect(self.commit_undo)
         self.inspector.layerModified.connect(self._on_inspector_layer_modified)
         self.inspector.imageImportRequested.connect(self._on_image_import_requested)
@@ -94,7 +104,8 @@ class SlipMainWindow(QMainWindow):
         self.variables_panel.outputTextureSelected.connect(self._on_output_texture_selected)
 
         self.chat.bind_document(
-            self._chat_context, self.layer_tree.validate_yaml, self.text_editor.set_yaml_text
+            self._chat_context, self.layer_tree.validate_yaml, self.text_editor.set_yaml_text,
+            self.run_named_layer_action,
         )
 
         self.layer_tree.document_resized.connect(lambda *_: self.inspector.refresh())
@@ -121,7 +132,7 @@ class SlipMainWindow(QMainWindow):
         if saved_geometry:
             self.restoreGeometry(saved_geometry)
         if saved_state:
-            self.restoreState(saved_state)
+            self.restoreState(saved_state, LAYOUT_STATE_VERSION)
 
     def _update_status_bar_last_action(self, index=0):
         if self.undo_stack.canUndo():
@@ -511,7 +522,7 @@ class SlipMainWindow(QMainWindow):
         """Intercept window close to protect unsaved work and persist local layout."""
         if self._maybe_save_changes():
             self.chat.shutdown()
-            self.settings.setValue("window/state", self.saveState())
+            self.settings.setValue("window/state", self.saveState(LAYOUT_STATE_VERSION))
             self.settings.setValue("window/geometry", self.saveGeometry())
             event.accept()
         else:
@@ -769,6 +780,10 @@ class SlipMainWindow(QMainWindow):
         self.texture_picker = self.variables_panel
         dock_variables = self._add_dock("Variables", "Dock_Variables", self.variables_panel, Qt.LeftDockWidgetArea, min_w=240)
 
+        # Canvas, right of Variables. Closable; reopen it from the Window menu.
+        self.dock_canvas = self._add_dock("Canvas", "Dock_Canvas", self.canvas, Qt.LeftDockWidgetArea)
+        self.splitDockWidget(dock_variables, self.dock_canvas, Qt.Horizontal)
+
         # 1. Layer Hierarchy (Outliner)
         self.layer_hierarchy = LayerHierarchy(self, layer_tree=self.layer_tree)
         self.layer_viewer = self.layer_hierarchy
@@ -777,11 +792,11 @@ class SlipMainWindow(QMainWindow):
         # 2. Inspector (Layers, Output Textures & Images)
         self.inspector = Inspector(self)
         self.layer_inspector = self.inspector
-        dock_inspector = self._add_dock("Inspector", "Dock_Inspector", self.inspector, Qt.RightDockWidgetArea, min_w=260)
+        dock_inspector = self._add_dock("Inspector", "Dock_Inspector", self.inspector, Qt.RightDockWidgetArea, min_w=200)
 
         # 3. YAML Text Editor
         self.text_editor = LayerTextEditor(self.layer_tree, self)
-        dock_text_editor = self._add_dock("Text Editor", "Dock_TextEditor", self.text_editor, Qt.RightDockWidgetArea, min_w=260)
+        dock_text_editor = self._add_dock("Text Editor", "Dock_TextEditor", self.text_editor, Qt.RightDockWidgetArea, min_w=200)
 
         # Tabify Inspector and Text Editor together
         self.tabifyDockWidget(dock_inspector, dock_text_editor)
@@ -804,49 +819,73 @@ class SlipMainWindow(QMainWindow):
         self.resizeDocks([dock_chat], [220], Qt.Vertical)
         dock_chat.hide()
 
-        # 6. Layer Reference (generated from layer metadata), opened with F1.
+        # 6. Layer Reference (generated from layer metadata); opens tabbed beside the Canvas.
         self.layer_reference = LayerReferencePanel(self)
         self.dock_layer_reference = self._add_dock(
-            "Layer Reference", "Dock_LayerReference", self.layer_reference, Qt.RightDockWidgetArea, min_w=260
+            "Layer Reference", "Dock_LayerReference", self.layer_reference, Qt.LeftDockWidgetArea
         )
-        self.tabifyDockWidget(dock_text_editor, self.dock_layer_reference)
         self.dock_layer_reference.hide()
-        dock_inspector.raise_()
 
-        self.resizeDocks([dock_variables, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
+        self.resizeDocks(
+            [dock_variables, self.dock_canvas, dock_hierarchy], [260, 760, 260], Qt.Horizontal
+        )
 
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
         self._update_dock_titlebars()
 
     def _show_layer_reference(self):
-        """F1: open the reference page for what the user is looking at.
-
-        In the YAML editor that is the layer entry under the cursor; elsewhere the
-        primary selected layer; otherwise the common-properties overview.
-        """
+        """F1: open the reference at what the user is looking at: in the YAML editor
+        the layer entry under the cursor, elsewhere the primary selected layer,
+        otherwise the base Layer page."""
         editor = self.text_editor.editor
-        primary = getattr(self.layer_tree, "primary_layer", None)
+        layer_type = None
         if editor.hasFocus():
-            lines = editor.toPlainText().splitlines()
-            layer_type = layer_type_at_line(lines, editor.textCursor().blockNumber())
-            if layer_type:
-                self.layer_reference.show_layer_type(layer_type)
-            else:
-                self.layer_reference.show_overview()
-        elif primary is not None:
-            self.layer_reference.show_layer(type(primary))
-        else:
-            self.layer_reference.show_overview()
-        self.dock_layer_reference.show()
+            layer_type = layer_type_at_line(editor.toPlainText().splitlines(), editor.textCursor().blockNumber())
+        primary = getattr(self.layer_tree, "primary_layer", None)
+        self._open_layer_reference(type(primary) if primary is not None else None)
+        if layer_type:
+            self.layer_reference.show_layer_type(layer_type)
+
+    def _open_layer_reference(self, layer_class=None):
+        """Show and raise the Layer Reference dock, at `layer_class` when given. A closed
+        reference reopens tabbed beside the Canvas (Qt does not keep hidden docks
+        in tab groups across saved layouts, so this is done on open)."""
+        if layer_class is not None:
+            self.layer_reference.show_layer(layer_class)
+        dock = self.dock_layer_reference
+        if dock.isHidden() and not self.dock_canvas.isHidden() and not self.dock_canvas.isFloating():
+            self.tabifyDockWidget(self.dock_canvas, dock)
+        dock.show()
         self.dock_layer_reference.raise_()
+
+    def run_layer_action(self, layer, action_name: str) -> str:
+        """Run a layer's declared Action (inspector button or chat), record undo,
+        refresh the canvas, inspector and YAML, and return the action's summary."""
+        summary = run_layer_action(self.layer_tree, layer, action_name)
+        label = next(action.label for action in layer.ACTIONS if action.name == action_name)
+        self.commit_undo(f"{label} ({layer.name})")
+        self.canvas.render_composite(immediate=True)
+        self.inspector.set_layers(list(self.layer_tree.selected_layers) or [layer], primary=layer)
+        self.text_editor._sync_from_backend()
+        self.status_bar.showMessage(summary, 8000)
+        return summary
+
+    def run_named_layer_action(self, layer_name: str, action_name: str) -> str:
+        """Chat entry point: the layer is named in the active output's YAML."""
+        layer = next((l for l in self.layer_tree.all_layers() if l.name == layer_name), None)
+        if layer is None:
+            raise ValueError(f"No layer named '{layer_name}' in the active output.")
+        return self.run_layer_action(layer, action_name)
 
     def _chat_context(self) -> ChatContext:
         """Snapshot what the chat assistant sees: active output, its YAML, and preview."""
         out = self.layer_tree.active_output
         return ChatContext(
             output_name=out.name if out is not None else "",
-            yaml_text=self.text_editor.editor.toPlainText(),
+            # The document itself, not the editor text: the editor skips backend
+            # syncs while focused, and layer actions change the document directly.
+            yaml_text=self.layer_tree.to_yaml(),
             image=getattr(self.canvas, "_last_composite_img", None),
             project_path=self.current_project_path,
         )
@@ -879,6 +918,10 @@ class SlipMainWindow(QMainWindow):
         finally:
             self._updating_docks = False
 
+    def _on_dock_visibility_changed(self, _visible: bool):
+        """Opening or closing a tab changes which docks need their own title bar."""
+        self._update_dock_titlebars()
+
     def _add_dock(self, title: str, obj_name: str, widget, area: Qt.DockWidgetArea, min_w=0) -> QDockWidget:
         dock = QDockWidget(title, self)
         dock.setObjectName(obj_name)
@@ -893,6 +936,7 @@ class SlipMainWindow(QMainWindow):
         dock._empty_titlebar = QWidget()
         dock.setTitleBarWidget(dock._tab_titlebar)
         dock.topLevelChanged.connect(lambda _: self._update_dock_titlebars())
+        dock.visibilityChanged.connect(self._on_dock_visibility_changed)
         self.addDockWidget(area, dock)
         self.win_menu.addAction(dock.toggleViewAction())
         return dock

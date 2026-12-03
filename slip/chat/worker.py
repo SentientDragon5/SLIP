@@ -1,12 +1,15 @@
-"""Gemini request worker: one structured-output generate_content call per turn.
+"""Gemini request worker: one streamed, structured-output request per turn.
 
 The model must answer with JSON matching RESPONSE_SCHEMA: a short prose reply and
 either the complete new project YAML or an empty string. The schema is enforced
 by the API, so the reply never needs to be scraped out of free text.
+
+The response is streamed so the panel can show progress: thought summaries (only
+thinking models send them; Flash-Lite does not) and the first answer text.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QThread, Signal
 
@@ -32,6 +35,13 @@ Answer with JSON containing:
   exact new values, or answer the question. No markdown, no YAML, no emojis.
 - "yaml": the COMPLETE new project YAML when the request needs a change, or an
   empty string when nothing should change (questions, clarifications).
+- "actions": layer actions for SLIP to run after applying "yaml", in order, as
+  {"layer": <layer name>, "action": <action name>}; [] when none are needed.
+
+Actions: some layer types list actions that compute values from the image, such
+as measuring a horizon's tilt or framing a crop. When a request needs a value an
+action computes, never guess it: add the layer in "yaml" (or use an existing one)
+and request the action. SLIP runs it and reports the result to the user.
 
 YAML rules:
 - Start from the current YAML and change only what the request needs. Keep every
@@ -50,9 +60,29 @@ RESPONSE_SCHEMA = {
     "properties": {
         "reply": {"type": "string"},
         "yaml": {"type": "string"},
+        "actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"layer": {"type": "string"}, "action": {"type": "string"}},
+                "required": ["layer", "action"],
+            },
+        },
     },
-    "required": ["reply", "yaml"],
+    "required": ["reply", "yaml", "actions"],
 }
+
+
+@dataclass(frozen=True)
+class TokenUsage:
+    """Token counts the API reports for one request, plus the model's limits."""
+    prompt: int = 0    # everything sent: instructions, history, YAML, image
+    cached: int = 0    # part of `prompt` served from the API's cache
+    thoughts: int = 0  # thinking tokens (billed as output)
+    output: int = 0    # answer tokens
+    total: int = 0
+    input_limit: int | None = None   # context window
+    output_limit: int | None = None
 
 
 @dataclass
@@ -60,6 +90,8 @@ class ChatReply:
     text: str
     yaml: str  # "" when the model proposes no document change
     raw: str   # exact model JSON, kept so the conversation history is faithful
+    actions: list[tuple[str, str]] = field(default_factory=list)  # (layer name, action name)
+    usage: TokenUsage = field(default_factory=TokenUsage)
 
 
 def parse_reply(raw: str) -> ChatReply:
@@ -70,10 +102,36 @@ def parse_reply(raw: str) -> ChatReply:
         raise ValueError(f"The model did not return valid JSON: {e}") from e
     if not isinstance(data, dict):
         raise ValueError("The model's JSON answer is not an object.")
-    text, yaml_text = data.get("reply"), data.get("yaml", "")
+    text, yaml_text, actions = data.get("reply"), data.get("yaml", ""), data.get("actions", [])
     if not isinstance(text, str) or not isinstance(yaml_text, str):
         raise ValueError("The model's JSON answer is missing 'reply' or 'yaml' strings.")
-    return ChatReply(text.strip(), yaml_text.strip(), raw)
+    if not isinstance(actions, list) or not all(
+        isinstance(step, dict) and isinstance(step.get("layer"), str) and isinstance(step.get("action"), str)
+        for step in actions
+    ):
+        raise ValueError("The model's 'actions' must be a list of {layer, action} strings.")
+    steps = [(step["layer"], step["action"]) for step in actions]
+    return ChatReply(text.strip(), yaml_text.strip(), raw, steps)
+
+
+def token_usage(metadata, limits: tuple[int | None, int | None]) -> TokenUsage:
+    """TokenUsage from the SDK's usage_metadata (fields may be None)."""
+    def count(name: str) -> int:
+        return getattr(metadata, name, None) or 0
+
+    return TokenUsage(
+        prompt=count("prompt_token_count"),
+        cached=count("cached_content_token_count"),
+        thoughts=count("thoughts_token_count"),
+        output=count("candidates_token_count"),
+        total=count("total_token_count"),
+        input_limit=limits[0],
+        output_limit=limits[1],
+    )
+
+
+# Model token limits never change during a session: fetched once per model.
+_MODEL_LIMITS: dict[str, tuple[int | None, int | None]] = {}
 
 
 def user_turn(text: str, image_png: bytes | None = None) -> dict:
@@ -106,9 +164,11 @@ def describe_api_error(error: Exception, model: str) -> str:
 
 
 class ChatWorker(QThread):
-    """Run one generate_content request off the GUI thread."""
+    """Stream one generate_content request off the GUI thread."""
 
-    replyReady = Signal(object)  # ChatReply
+    thoughtReceived = Signal(str)  # a thought summary chunk (markdown)
+    answerStarted = Signal()       # first answer text arrived: thinking is over
+    replyReady = Signal(object)    # ChatReply
     requestFailed = Signal(str)
 
     def __init__(self, api_key: str, model: str, contents: list[dict], parent=None):
@@ -126,16 +186,36 @@ class ChatWorker(QThread):
                 api_key=self._api_key,
                 http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
             )
-            response = client.models.generate_content(
+            if self._model not in _MODEL_LIMITS:
+                info = client.models.get(model=self._model)
+                _MODEL_LIMITS[self._model] = (info.input_token_limit, info.output_token_limit)
+
+            answer_parts: list[str] = []
+            usage_metadata = None
+            for chunk in client.models.generate_content_stream(
                 model=self._model,
                 contents=self._contents,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_INSTRUCTION,
                     response_mime_type="application/json",
                     response_json_schema=RESPONSE_SCHEMA,
+                    thinking_config=types.ThinkingConfig(include_thoughts=True),
                 ),
-            )
-            reply = parse_reply(response.text or "")
+            ):
+                usage_metadata = chunk.usage_metadata or usage_metadata
+                content = chunk.candidates[0].content if chunk.candidates else None
+                for part in (content.parts or []) if content else []:
+                    if not part.text:
+                        continue
+                    if part.thought:
+                        self.thoughtReceived.emit(part.text)
+                    else:
+                        if not answer_parts:
+                            self.answerStarted.emit()
+                        answer_parts.append(part.text)
+
+            reply = parse_reply("".join(answer_parts))
+            reply.usage = token_usage(usage_metadata, _MODEL_LIMITS[self._model])
         except ValueError as e:
             self.requestFailed.emit(str(e))
             return

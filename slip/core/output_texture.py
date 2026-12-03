@@ -5,6 +5,7 @@ from dataclasses import replace
 from PySide6.QtGui import QColor, QImage
 from slip.layers.base_layer import BaseLayer
 from slip.layers.group_layer import GroupLayer
+from slip.layers.crop_layer import CropLayer
 from slip.core.texture_format import TextureFormat
 
 # Layer types whose full-strength effect renders single-channel (grayscale) output.
@@ -147,42 +148,22 @@ class OutputTexture:
                 changed = True
         return changed
 
-    def get_visible_crop(self) -> BaseLayer | None:
-        """First visible, fully-effective Crop layer in this output, or None."""
+    def get_visible_crop(self) -> CropLayer | None:
+        """First visible, fully-effective crop (Crop or Horizon) in this output, or None."""
         for l in self.all_layers():
-            if (
-                getattr(l, "LAYER_TYPE", None) == "Crop"
-                and getattr(l, "visible", True)
-                and getattr(l, "opacity", 1.0) > 0
-            ):
-                return l
-        return None
-
-    def get_visible_horizon(self) -> BaseLayer | None:
-        """First visible Horizon guide that levels the output, or None."""
-        for l in self.all_layers():
-            if (
-                getattr(l, "LAYER_TYPE", None) == "Horizon"
-                and getattr(l, "visible", True)
-                and getattr(l, "opacity", 1.0) > 0
-                and getattr(l, "apply_to_output", True)
-            ):
+            if isinstance(l, CropLayer) and l.visible and l.opacity > 0:
                 return l
         return None
 
     def get_effective_dimensions(self) -> tuple[int, int]:
         """Dimensions of this output's rendered result.
 
-        Crop defines the output window (top priority); otherwise a visible
-        Horizon guide rotates the output and expands its bounding box.
+        A visible crop (Crop or Horizon) defines the output window.
         """
         crop = self.get_visible_crop()
         if crop is not None:
-            crop_w, crop_h = crop.get_window_size()
+            crop_w, crop_h = crop.get_window_size(int(self.width), int(self.height))
             return max(1, int(round(crop_w))), max(1, int(round(crop_h)))
-        horizon = self.get_visible_horizon()
-        if horizon is not None:
-            return horizon.get_output_size(int(self.width), int(self.height))
         return int(self.width), int(self.height)
 
     def is_grayscale_stack(self) -> bool:

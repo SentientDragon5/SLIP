@@ -1,20 +1,24 @@
 """
-SLIP Crop Overlay Tests: exposed-rect clipping and grayscale cache behavior.
+SLIP Crop Overlay Tests: the crop acts as a step in the layer stack.
 
-The overlay used to re-rasterize the full-resolution document on every repaint
-(pan lag on large documents) and rebuilt its grayscale copy per frame.
+Below the crop the outside of the frame is dimmed for context; at the crop and
+above (or with nothing selected) everything outside the frame is hidden.
 """
 
 import numpy as np
 import pytest
 from PySide6.QtCore import QRectF
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter
 from PySide6.QtWidgets import QStyleOptionGraphicsItem
 
+from slip.layers.crop_layer import CropLayer
+from slip.layers.import_layer import ImportLayer
 from slip.ui.crop_overlay import CropOverlayItem
 
 DOC = 64
-CROP_W = CROP_H = 32  # crop covers the left half of the document
+CROP_W = CROP_H = 32  # crop covers the left half of the document (centered vertically)
+BACKGROUND = QColor(20, 21, 25)
+SENTINEL = (3, 2, 1)  # BGR of the untouched target
 
 
 class FakeLayerTree:
@@ -26,114 +30,68 @@ class FakeLayerTree:
         return self._layers
 
 
-class FakeCropLayer:
-    LAYER_TYPE = "Crop"
-    visible = True
-    x = -DOC / 4.0  # left half
-    y = 0.0
-    width = CROP_W
-    height = CROP_H
-    scale_x = 1.0
-    scale_y = 1.0
-    rotation = 0.0
-    dim_opacity = 0.4
+class FakeCropLayer(CropLayer):
+    """A real crop covering the left half of the document."""
 
-    def get_crop_rect(self, source_w: int, source_h: int) -> tuple[float, float, float, float]:
-        # Mirror of CropLayer.get_crop_rect(): centered doc-space framing.
-        cw = max(1.0, self.width * self.scale_x)
-        ch = max(1.0, self.height * self.scale_y)
-        cx = source_w / 2.0 + self.x
-        cy = source_h / 2.0 + self.y
-        return (cx - cw / 2.0, cy - ch / 2.0, cw, ch)
+    def __init__(self):
+        super().__init__(width=CROP_W, height=CROP_H)
+        self.x = -DOC / 4.0
 
 
 class FakeCanvasView:
-    def __init__(self, composite):
+    def __init__(self, layers, selected):
         # Item coordinates are scene coordinates: the document is centered at origin.
         self._doc_rect = QRectF(-DOC / 2.0, -DOC / 2.0, DOC, DOC)
-        self.layer_tree = FakeLayerTree([FakeCropLayer()], [FakeCropLayer()])
+        self.layer_tree = FakeLayerTree(layers, selected)
         self.canvas_width = DOC
         self.canvas_height = DOC
-        self._last_composite_img = composite
+
+    def backgroundBrush(self):
+        return QBrush(BACKGROUND)
 
 
-def make_gradient_composite() -> QImage:
-    """Opaque doc-sized composite: every pixel unique red/blue gradient."""
-    img = QImage(DOC, DOC, QImage.Format_ARGB32_Premultiplied)
-    arr = np.frombuffer(img.bits(), dtype=np.uint8).reshape(DOC, DOC, 4)
-    arr[:, :, 0] = np.arange(DOC, dtype=np.uint8)[None, :]  # B = x
-    arr[:, :, 1] = 0                                        # G = 0
-    arr[:, :, 2] = np.arange(DOC, dtype=np.uint8)[:, None]  # R = y
-    arr[:, :, 3] = 255
-    return img
-
-
-def render_paint(item: CropOverlayItem, exposed: QRectF) -> QImage:
-    """Run item.paint() clipped to `exposed` into a fresh image.
-
-    `exposed` is in item coordinates; the painter is offset so item coords map
-    onto image pixels (item (0,0) -> pixel center offset by DOC/2).
-    """
+def render_paint(item: CropOverlayItem) -> np.ndarray:
+    """Run item.paint() over a sentinel image; item (0,0) maps to the image center."""
     target = QImage(DOC, DOC, QImage.Format_ARGB32_Premultiplied)
-    target.fill(QColor(1, 2, 3))  # sentinel: anything unpainted keeps this
+    target.fill(QColor(*reversed(SENTINEL)))
     painter = QPainter(target)
     painter.translate(DOC / 2.0, DOC / 2.0)
-    option = QStyleOptionGraphicsItem()
-    option.exposedRect = exposed
-    item.paint(painter, option, None)
+    item.paint(painter, QStyleOptionGraphicsItem(), None)
     painter.end()
-    arr = np.frombuffer(target.constBits(), dtype=np.uint8).reshape(DOC, DOC, 4)
-    return target, arr
+    return np.frombuffer(target.constBits(), dtype=np.uint8).reshape(DOC, DOC, 4).copy()
 
 
-@pytest.fixture
-def overlay(qapp):
-    view = FakeCanvasView(make_gradient_composite())
-    return CropOverlayItem(view)
+INSIDE, OUTSIDE = (32, 8), (32, 56)  # (row, column): left half is the crop, right half is outside
 
 
-def test_gray_cache_reuses_same_composite_object(overlay):
-    source = overlay.canvas_view._last_composite_img
-    first = overlay._get_grayscale_bleed_image(source, darken_factor=0.6)
-    second = overlay._get_grayscale_bleed_image(source, darken_factor=0.6)
-    assert first is second  # no 98 MB rebuild between repaints of the same frame
+def overlay_with_selection(selected_position: str):
+    crop = FakeCropLayer()
+    raster = ImportLayer(image=QImage(8, 8, QImage.Format_ARGB32_Premultiplied))
+    above = ImportLayer(image=QImage(8, 8, QImage.Format_ARGB32_Premultiplied))
+    layers = [above, crop, raster]  # index 0 is the top of the stack
+    selected = {"above": [above], "crop": [crop], "below": [raster], "none": []}[selected_position]
+    return CropOverlayItem(FakeCanvasView(layers, selected))
 
 
-def test_gray_cache_invalidates_on_new_composite(overlay):
-    first = overlay._get_grayscale_bleed_image(overlay.canvas_view._last_composite_img)
-    overlay.canvas_view._last_composite_img = make_gradient_composite()  # next frame
-    second = overlay._get_grayscale_bleed_image(overlay.canvas_view._last_composite_img)
-    assert first is not second
+def test_layer_below_the_crop_dims_the_outside_for_context(qapp):
+    pixels = render_paint(overlay_with_selection("below"))
+    assert tuple(pixels[INSIDE][:3]) == SENTINEL               # inside the frame untouched
+    outside = pixels[OUTSIDE][:3]
+    assert tuple(outside) != SENTINEL and tuple(outside) != (25, 21, 20)  # dimmed, still see-through
 
 
-def test_gray_pixels_are_darkened_luminance(overlay):
-    gray = overlay._get_grayscale_bleed_image(overlay.canvas_view._last_composite_img)
-    arr = np.frombuffer(gray.constBits(), dtype=np.uint8).reshape(DOC, DOC, 4)
-    src = np.frombuffer(overlay.canvas_view._last_composite_img.constBits(), dtype=np.uint8).reshape(DOC, DOC, 4)
-    expected = (0.299 * src[5, 10, 2].astype(np.float32) * 0.6).round()  # darken_factor 0.6
-    assert arr[5, 10, 0] == expected
-    assert arr[5, 10, 3] == 255  # alpha preserved
+@pytest.mark.parametrize("selected_position", ["crop", "above", "none"])
+def test_at_or_above_the_crop_only_the_frame_shows(qapp, selected_position):
+    pixels = render_paint(overlay_with_selection(selected_position))
+    assert tuple(pixels[INSIDE][:3]) == SENTINEL
+    assert tuple(pixels[OUTSIDE][:3]) == (25, 21, 20)  # BGR of the canvas background, opaque
 
 
-def test_paint_clips_to_exposed_rect(overlay):
-    """Only the exposed region is rasterized; the rest keeps its sentinel pixels."""
-    exposed = QRectF(16, -DOC / 2.0, 16, DOC)  # right strip in item coords, outside the portal
-    _, arr = render_paint(overlay, exposed)
-
-    # Inside the exposed strip: gray bleed (darkened luminance of the composite).
-    sample = arr[8, 56]  # pixel (56,8) -> item (24,-24), inside the strip
-    assert sample[3] == 255 and not np.array_equal(sample[:3], [3, 2, 1])
-    # Outside the exposed rect: sentinel untouched -> clipping worked.
-    assert np.array_equal(arr[8, 8][:3], [3, 2, 1])
-
-
-def test_paint_renders_color_portal_inside_crop(overlay):
-    """Within the exposed rect, the crop window shows the full-color composite."""
-    exposed = QRectF(-DOC / 2.0, -16.0, 16, 16)  # inside the crop window
-    _, arr = render_paint(overlay, exposed)
-
-    src = np.frombuffer(overlay.canvas_view._last_composite_img.constBits(), dtype=np.uint8).reshape(DOC, DOC, 4)
-    np.testing.assert_array_equal(arr[24, 8], src[24, 8])  # portal: exact composite color
+def test_overlay_shows_whenever_a_crop_is_visible(qapp):
+    for position in ("below", "crop", "above", "none"):
+        overlay = overlay_with_selection(position)
+        overlay.update_overlay()
+        assert overlay.isVisible(), position
 
 
 # --- Active crop selection ------------------------------------------------
@@ -170,31 +128,30 @@ def overlay_over(view, layers, gizmo_layer):
 
 
 def test_active_crop_follows_gizmo_target():
-    """With several crops, the overlay frames the gizmo's bound layer, not the topmost."""
+    """With several crops, the overlay frames the selected crop, not the topmost."""
     big = make_crop("big", 516)
     small = make_crop("small", 441)
-    view = FakeCanvasView(make_gradient_composite())
+    view = FakeCanvasView([], [])
     overlay = overlay_over(view, [big, small], small)
     assert overlay.get_active_crop() is small
 
 
 def test_active_crop_falls_back_to_topmost_visible():
-    """No gizmo target (e.g. a raster selected): frame the topmost visible crop."""
+    """A non-crop selected (e.g. a raster): frame the topmost visible crop."""
     big = make_crop("big", 516)
     small = make_crop("small", 441)
-    raster = make_crop("raster-not-a-crop", 0)
-    raster.LAYER_TYPE = "Import Layer"
-    view = FakeCanvasView(make_gradient_composite())
+    raster = ImportLayer(image=QImage(8, 8, QImage.Format_ARGB32_Premultiplied))
+    view = FakeCanvasView([], [])
     overlay = overlay_over(view, [big, small, raster], raster)
     assert overlay.get_active_crop() is big
 
 
 def test_active_crop_skips_hidden_gizmo_target():
-    """An invisible gizmo target must not hijack the overlay; fall back to topmost."""
+    """An invisible selected crop must not hijack the overlay; fall back to topmost."""
     big = make_crop("big", 516)
     hidden = make_crop("hidden", 100)
     hidden.visible = False
-    view = FakeCanvasView(make_gradient_composite())
+    view = FakeCanvasView([], [])
     overlay = overlay_over(view, [big, hidden], hidden)
     assert overlay.get_active_crop() is big
 
@@ -210,8 +167,6 @@ def test_framed_rect_matches_gizmo_rect_across_scale_changes(qapp):
     disagree, the crop border and the dashed gizmo rect visibly diverge.
     """
     from slip.core.layer_tree import LayerTree
-    from slip.layers.crop_layer import CropLayer
-    from slip.layers.import_layer import ImportLayer
     from slip.ui.canvas import CanvasView
     from helpers import make_solid_image
 
@@ -245,6 +200,39 @@ def test_framed_rect_matches_gizmo_rect_across_scale_changes(qapp):
             gizmo_scene = view.gizmo.mapRectToScene(gizmo_local)
             assert framed.topLeft() == gizmo_scene.topLeft(), f"top-left drift at scale={scale}, size={size}"
             assert framed.size() == gizmo_scene.size(), f"size drift at scale={scale}, size={size}"
+    finally:
+        view._shutdown_render_thread()
+        view.close()
+
+
+def test_real_canvas_keeps_the_image_inside_the_frame_while_dimming_outside(qapp):
+    """Painted by the real view: the frame shows the photo, the outside is dimmed."""
+    import time
+
+    from slip.core.layer_tree import LayerTree
+    from slip.ui.canvas import CanvasView
+    from helpers import make_solid_image
+
+    tree = LayerTree(200, 100)
+    photo = ImportLayer(image=make_solid_image(200, 100, (200, 200, 200, 255)), name="photo")
+    tree.add_layer(photo)
+    tree.add_layer(CropLayer(name="Crop", width=60, height=60))
+    view = CanvasView(layer_tree=tree)
+    view.resize(400, 300)
+    view.bind_layer_tree(tree)
+    tree.set_selection([photo])
+    view.show()
+    try:
+        deadline = time.time() + 2.0
+        while getattr(view, "_last_composite_img", None) is None and time.time() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        view.recenter()
+        frame = view.viewport().grab().toImage()
+        inside = view.mapFromScene(-15, 15)  # off the gizmo pivot
+        outside = view.mapFromScene(80, 0)
+        assert frame.pixelColor(inside).lightness() > 180  # the photo, untouched
+        assert frame.pixelColor(outside).lightness() < 150  # dimmed context
     finally:
         view._shutdown_render_thread()
         view.close()

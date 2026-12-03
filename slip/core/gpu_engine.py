@@ -225,8 +225,10 @@ class GpuRenderer:
         if shader_file:
             return self._render_adjustment(view, shader_file, accumulated)
 
+        if layer_type == "Horizon" and abs(getattr(view, "angle", 0.0)) > 1e-4:
+            raise UnsupportedLayerError("Horizon rotation has no shader port")
         if layer_type in ("Crop", "Horizon"):
-            return accumulated  # guide/boundary layers are output-boundary transforms (CPU no-op too)
+            return accumulated  # output-boundary crops (CPU no-op too)
 
         if layer_type == "Render Texture":
             nested_spec = getattr(view, "nested_spec", None)

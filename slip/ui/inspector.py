@@ -375,7 +375,6 @@ class Inspector(QWidget):
         self.output_section_widget.hide()
         self.image_section_widget.hide()
         self.scroll_area.hide()
-        self.setMinimumWidth(260)
 
     def sizeHint(self) -> QSize:
         return QSize(280, 440)

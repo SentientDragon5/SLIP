@@ -17,6 +17,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter, QColor, QPixmap, QBrush
 from slip.core.render_spec import RenderSpec
 from slip.layers.base_layer import BaseLayer
+from slip.layers.crop_layer import CropLayer
 from slip.core.texture_format import (
     TextureFormat,
     final_qimage_format,
@@ -166,11 +167,11 @@ class SlipRenderer:
         # Composite bottom-to-top; always-on-top layers render last (never occluded).
         composite_run(views)
 
-        # Apply output CropLayer if requested (e.g. during export)
+        # Apply the output crop (Crop or Horizon) if requested (e.g. during export)
         if apply_output_crop:
             crop_views = [
                 v for v in views
-                if getattr(v, 'LAYER_TYPE', None) == 'Crop'
+                if isinstance(v, CropLayer)
                 and getattr(v, 'visible', True)
                 and getattr(v, 'opacity', 1.0) > 0.0
             ]
@@ -185,22 +186,6 @@ class SlipRenderer:
                 elif hasattr(active_crop, 'apply_crop'):
                     cropped = active_crop.apply_crop(target)
                     target = cropped if cropped is not target else target
-
-            # A visible Horizon guide overrides the output rotation, levelling
-            # the final composite just as Crop overrides the output bounds.
-            horizons = [
-                v for v in views
-                if getattr(v, "LAYER_TYPE", None) == "Horizon"
-                and getattr(v, "visible", True)
-                and getattr(v, "opacity", 1.0) > 0.0
-                and getattr(v, "apply_to_output", True)
-                and abs(getattr(v, "angle", 0.0)) > 1e-4
-            ]
-            if horizons:
-                if float_stage is not None:
-                    flush_stage()
-                    float_stage = None
-                target = horizons[0].apply_horizon(target)
 
         if float_stage is not None:
             return float_stage

@@ -2,8 +2,9 @@
 
 Each layer class lists its properties in `PROPERTIES` (attributes serialized by
 the generic YAML path) and, when it reads extra YAML keys itself, `YAML_FIELDS`.
+Operations that compute values from the image are `Action`s in `ACTIONS`.
 The inspector, YAML validation, the chat assistant's catalog, the Layer
-Reference dock and docs/layers.md are all generated from these declarations.
+Reference dock and docs/layers/ are all generated from these declarations.
 """
 
 import re
@@ -17,6 +18,21 @@ _HDR_COLOR = re.compile(r"^Color\s*\(.*\)$", re.IGNORECASE)
 
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+@dataclass(frozen=True)
+class Action:
+    """An algorithmic operation a layer offers, declared once in the class's ACTIONS.
+
+    It becomes an inspector button, an entry in the docs, and a step the chat
+    assistant can request instead of guessing the values it computes. The layer
+    method of the same name receives the image composited below the layer and
+    returns a one-line summary of what it changed.
+    """
+
+    name: str
+    label: str
+    description: str
 
 
 @dataclass(frozen=True)

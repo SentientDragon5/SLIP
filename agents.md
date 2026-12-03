@@ -45,7 +45,8 @@ Don't build the application unless directly told to.
 ### **Layer properties are declared once**
 - Every serialized layer attribute is a `Prop` in the class's `PROPERTIES` (`slip/layers/properties.py`), with a description, default and range. Keys a class parses itself (e.g. `position`) go in `YAML_FIELDS`.
 - Layers whose inspector is plain numbers/colors/bools/choices need no `create_inspector_widget`: `BaseLayer` generates it from `PROPERTIES`. Override only for custom layouts.
-- After changing any `Prop`, regenerate the reference: `python -m slip.layers.reference` (a test fails while `docs/layers.md` is stale).
+- Operations that compute values from the image (e.g. Horizon `detect`, Crop `recommend`) are an `Action` in the class's `ACTIONS`, with a method of the same name taking the image below and returning a one-line summary. That one declaration is the inspector button, the docs entry, and a step the chat assistant requests instead of guessing.
+- After changing any `Prop`, regenerate the reference: `python -m slip.layers.reference` (a test fails while `docs/layers/` is stale).
 
 ### **Dockable Window Management**
 - Use clean, snappy dock options (`AllowNestedDocks | AllowTabbedDocks`).

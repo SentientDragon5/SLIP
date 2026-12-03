@@ -61,7 +61,10 @@ class TransformGizmoItem(QGraphicsItem):
             self.update_geometry()
             return
 
-        self.layer = layer if isinstance(layer, TransformLayer) and layer.is_valid else None
+        self.layer = (
+            layer if isinstance(layer, TransformLayer) and layer.is_valid
+            and getattr(type(layer), "SHOW_TRANSFORM_GIZMO", True) else None
+        )
         if self.layer:
             self.setVisible(self.layer.visible)
             self.update_geometry()

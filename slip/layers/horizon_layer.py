@@ -1,172 +1,200 @@
 """
-SLIP Auto Horizon Layer: detects a horizon and exposes it as a guide.
+SLIP Horizon Layer: levels the layers below it and crops away the empty corners.
 
-Like CropLayer, this layer does not paint into the composite. It owns a guide
-(the detected horizon line) and can override the output transform at the export
-boundary: the final composite is rotated to level the detected horizon. The
-guide is drawn on the canvas and can be used for snapping/alignment.
+A Crop that rotates. In the stack it rotates the composite of every layer below
+it about the document center, so the canvas shows the leveled image live. Its
+crop window is level and, with auto crop on, the largest rectangle of the
+document's aspect ratio that fits inside the rotated image, so the exported
+output has no transparent corners. A level guide line (dragged vertically on the
+canvas) is the reference to line the horizon up against.
 """
 
 import math
 
 import numpy as np
-from PySide6.QtCore import Qt, QPointF
-from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QCheckBox, QPushButton, QLabel,
-)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from slip.layers.base_layer import BaseLayer
-from slip.ui.field_editors import DraggableDoubleSpinBox
-from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
-from slip.layers.properties import Prop
+from slip.layers.crop_layer import CropLayer
+from slip.layers.properties import Action, Prop
+from slip.ui.inspector_widgets import inspector_action_buttons, inspector_header, inspector_property_rows
+
+MAX_LEVEL_ANGLE = 45.0
 
 
-def detect_horizon_angle(img: QImage, max_width: int = 256) -> tuple[float, float]:
-    """Estimate the dominant near-horizontal edge angle in degrees.
+DETECT_MAX_TILT = 15.0  # degrees searched either way
+DETECT_COARSE_STEP = 0.5
+DETECT_FINE_STEP = 0.02
 
-    Returns (angle, confidence). For each column the strongest vertical-gradient
-    band marks the horizon; a least-squares fit of its y position recovers the
-    tilt. Vectorized NumPy on a small preview copy keeps large documents cheap.
+
+def _line_strengths(vertical_gradient: np.ndarray, angles_deg: np.ndarray) -> np.ndarray:
+    """For each angle, the strongest straight line at that angle: the signed vertical
+    gradient summed along every parallel line (a Hough projection), largest |sum|.
+
+    A horizon is one long edge with the same sign everywhere (sky to sea), so it sums
+    up; rocks and waves have short edges of both signs that cancel out."""
+    height, width = vertical_gradient.shape
+    rows, columns = np.mgrid[0:height, 0:width]
+    centered_columns = (columns - width / 2.0).ravel()
+    row_values = rows.ravel().astype(np.float64)
+    weights = vertical_gradient.ravel()
+    padding = int(math.ceil(width * math.tan(math.radians(np.abs(angles_deg).max())) / 2.0)) + 2
+    strengths = np.empty(len(angles_deg))
+    for index, angle in enumerate(angles_deg):
+        line_index = np.rint(row_values - centered_columns * math.tan(math.radians(angle))).astype(np.int64)
+        sums = np.bincount(line_index + padding, weights=weights, minlength=height + 2 * padding)
+        strengths[index] = np.abs(sums).max()
+    return strengths
+
+
+def detect_horizon_angle(img: QImage, max_width: int = 512) -> tuple[float, float]:
+    """Tilt of the image's strongest long straight near-horizontal edge, in degrees.
+
+    Returns (angle, confidence). Positive angles mean the line descends to the right
+    (y grows downward), so rotating by -angle levels it. Searches +-DETECT_MAX_TILT
+    coarsely, then refines around the best angle. Confidence is how much the best
+    angle stands out from the typical one (0 when nothing does).
     """
     if img is None or img.isNull() or img.width() <= 1 or img.height() <= 1:
         return 0.0, 0.0
 
-    scale = min(1.0, float(max_width) / max(1, img.width()))
-    sw = max(2, int(round(img.width() * scale)))
-    sh = max(2, int(round(img.height() * scale)))
-    small = img.scaled(sw, sh, Qt.KeepAspectRatio, Qt.FastTransformation)
-    arr = np.frombuffer(small.constBits(), dtype=np.uint8).reshape(sh, sw, 4)
-    lum = (
-        0.299 * arr[:, :, 2].astype(np.float32)
-        + 0.587 * arr[:, :, 1].astype(np.float32)
-        + 0.114 * arr[:, :, 0].astype(np.float32)
-    ) / 255.0
-
-    gy, _ = np.gradient(lum)
-    # Per column, locate the strongest near-horizontal edge by the centroid of
-    # vertical-gradient energy. Fitting y(x) recovers tilts that local gradient
-    # orientation misses on aliased (stair-stepped) lines.
-    energy = np.abs(gy) ** 2
-    row_weights = energy.sum(axis=0)
-    valid = row_weights > 1e-3
-    xs = np.arange(sw, dtype=np.float64)[valid]
-    if xs.size < max(4, sw // 8):
-        return 0.0, 0.0
-    ys = (energy * np.arange(sh, dtype=np.float64)[:, None]).sum(axis=0) / (
-        row_weights + 1e-9
+    small = img.scaledToWidth(min(max_width, img.width()), Qt.SmoothTransformation).convertToFormat(
+        QImage.Format_ARGB32
     )
-    ys = ys[valid]
-    slope, _ = np.polyfit(xs, ys, 1)
-    angle = math.degrees(math.atan(float(slope)))
-    confidence = min(1.0, float(xs.size) / float(sw))
-    return float(angle), float(confidence)
+    width, height = small.width(), small.height()
+    pixels = np.frombuffer(small.constBits(), dtype=np.uint8).reshape(height, small.bytesPerLine())
+    pixels = pixels[:, : width * 4].reshape(height, width, 4).astype(np.float32)
+    luminance = (0.299 * pixels[:, :, 2] + 0.587 * pixels[:, :, 1] + 0.114 * pixels[:, :, 0]) / 255.0
+    vertical_gradient = np.gradient(luminance, axis=0)
+
+    coarse_angles = np.arange(-DETECT_MAX_TILT, DETECT_MAX_TILT + 1e-9, DETECT_COARSE_STEP)
+    coarse_strengths = _line_strengths(vertical_gradient, coarse_angles)
+    if coarse_strengths.max() < 1e-6:
+        return 0.0, 0.0
+    best_coarse = coarse_angles[coarse_strengths.argmax()]
+    fine_angles = np.arange(best_coarse - DETECT_COARSE_STEP, best_coarse + DETECT_COARSE_STEP + 1e-9,
+                            DETECT_FINE_STEP)
+    best_angle = float(fine_angles[_line_strengths(vertical_gradient, fine_angles).argmax()])
+    confidence = 1.0 - float(np.median(coarse_strengths) / coarse_strengths.max())
+    return round(best_angle, 2), max(0.0, min(1.0, confidence))
 
 
-class HorizonLayer(BaseLayer):
-    """Non-rendering guide layer that can level the final output composite."""
+def inscribed_size(width: float, height: float, angle_deg: float) -> tuple[float, float]:
+    """Largest centered, axis-aligned rectangle with the aspect of `width` x `height`
+    that fits inside that rectangle rotated by `angle_deg`."""
+    rad = math.radians(angle_deg)
+    c, s = abs(math.cos(rad)), abs(math.sin(rad))
+    k = min(width / (width * c + height * s), height / (width * s + height * c))
+    return width * k, height * k
+
+
+class HorizonLayer(CropLayer):
+    """Rotates the layers below it to level the horizon and crops away the empty corners."""
 
     LAYER_TYPE = "Horizon"
     CLI_FLAG = "--add_horizon"
     MENU_PARENT = ("&Layer",)
-    MENU_LABEL = "&Auto Horizon Guide"
+    MENU_LABEL = "&Horizon"
     MENU_SHORTCUT = None
     ICON_NAME = "layer_horizon"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><path d="M2 12h20"/><path d="M4 6l4 6"/><path d="M16 18l4-6"/></svg>'
+    SHOW_TRANSFORM_GIZMO = False  # the frame follows the rotation; the guide is the handle
+
+    ACTIONS = (
+        Action("detect", "Detect from Preview",
+               "Measure the horizon in the image below and set the rotation that levels it. "
+               "Use this instead of guessing the angle."),
+    )
     PROPERTIES = (
-        Prop("angle", "float", 0.0, "Horizon tilt in degrees; the output is rotated by this to level it.",
-             min=-90.0, max=90.0, suffix=" deg"),
-        Prop("manual", "bool", False, "Keep the set angle instead of updating it from detection."),
-        Prop("guide_visible", "bool", True, "Show the horizon guide line on the canvas."),
-        Prop("apply_to_output", "bool", True, "Level the output (overrides the output rotation)."),
+        Prop("angle", "float", 0.0,
+             "Degrees to rotate the layers below (positive is clockwise) so the horizon is level.",
+             min=-MAX_LEVEL_ANGLE, max=MAX_LEVEL_ANGLE, step=0.1, suffix=" deg", label="Rotation",
+             slider=True, section="Horizon"),
+        Prop("auto_crop", "bool", True,
+             "Crop to the largest rectangle of the document's aspect ratio inside the rotated "
+             "image, so the output has no transparent corners.",
+             check_text="Crop away empty corners"),
+        Prop("guide_y", "float", 0.0,
+             "Vertical offset of the level guide from the center, in pixels. Drag it on the canvas.",
+             suffix=" px", label="Guide Offset"),
+        Prop("guide_visible", "bool", True, "Show the level guide line on the canvas.",
+             check_text="Show guide"),
         Prop("guide_color", "color", "#4C8BF5", "Color of the guide line."),
     )
-    always_on_top = False
 
-    def __init__(
-        self,
-        name: str = "Horizon",
-        angle: float = 0.0,
-        manual: bool = False,
-        guide_visible: bool = True,
-        apply_to_output: bool = True,
-        guide_color: str = "#4C8BF5",
-    ):
+    def __init__(self, name: str = "Horizon", angle: float = 0.0):
         super().__init__(name=name)
         self.angle = float(angle)
-        self.manual = bool(manual)
-        self.guide_visible = bool(guide_visible)
-        self.apply_to_output = bool(apply_to_output)
-        self.guide_color = str(guide_color)
+        self.auto_crop = True
+        self.guide_y = 0.0
+        self.guide_visible = True
+        self.guide_color = QColor("#4C8BF5")
         self.confidence = 0.0
 
     @classmethod
-    def create_layer(cls, parent=None) -> "HorizonLayer":
+    def create_layer(cls, parent_widget=None) -> "HorizonLayer":
         return cls()
 
-    def apply(self, target: QImage) -> QImage:
-        """No in-frame paint; the guide is an overlay and an output-boundary transform."""
-        return target
-
     # ------------------------------------------------------------------
-    # Guide geometry
+    # Rendering: rotate everything below, crop at the output boundary
     # ------------------------------------------------------------------
 
-    def get_guide_line(self, width: int, height: int, length_scale: float = 1.5):
-        """Return the horizon line endpoints in top-left document coordinates."""
-        cx, cy = width / 2.0, height / 2.0
-        half = max(width, height) * length_scale / 2.0
-        rad = math.radians(self.angle)
-        dx, dy = math.cos(rad) * half, math.sin(rad) * half
-        return QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy)
-
-    def get_level_angle(self) -> float:
-        """Rotation applied at the output boundary (0 when disabled)."""
-        if not self.visible or self.opacity <= 0.0 or not self.apply_to_output:
-            return 0.0
-        return float(self.angle)
-
-    def get_output_size(self, width: int, height: int) -> tuple[int, int]:
-        """Bounding dimensions after levelling, mirroring apply_horizon()."""
-        rad = math.radians(self.get_level_angle())
-        c, s = abs(math.cos(rad)), abs(math.sin(rad))
-        return (
-            max(1, int(math.ceil(width * c + height * s))),
-            max(1, int(math.ceil(width * s + height * c))),
-        )
-
-    def apply_horizon(self, source: QImage) -> QImage:
-        """Rotate the composite about its centre to level the detected horizon."""
-        angle = self.get_level_angle()
-        if abs(angle) < 1e-4:
-            return source
-        sw, sh = source.width(), source.height()
-        if sw <= 0 or sh <= 0:
-            return source
-        out_w, out_h = self.get_output_size(sw, sh)
-        result = QImage(out_w, out_h, QImage.Format_ARGB32_Premultiplied)
-        result.fill(Qt.transparent)
-        painter = QPainter(result)
+    def render(self, target: QImage, render_child_fn=None):
+        """Rotate the composite so far about the document center, in place."""
+        if abs(self.angle) < 1e-4 or target.width() <= 0 or target.height() <= 0:
+            return
+        source = target.copy()
+        target.fill(Qt.transparent)
+        painter = QPainter(target)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.translate(out_w / 2.0, out_h / 2.0)
-        painter.rotate(-angle)
-        painter.drawImage(-sw / 2.0, -sh / 2.0, source)
+        painter.translate(target.width() / 2.0, target.height() / 2.0)
+        painter.rotate(self.angle)
+        painter.translate(-target.width() / 2.0, -target.height() / 2.0)
+        painter.drawImage(0, 0, source)
         painter.end()
-        return result
+
+    def get_window_size(self, doc_width: int, doc_height: int) -> tuple[float, float]:
+        """The level crop window: the empty-corner-free rectangle, or the whole document."""
+        if not self.auto_crop:
+            return float(max(1, doc_width)), float(max(1, doc_height))
+        width, height = inscribed_size(float(doc_width), float(doc_height), self.angle)
+        return float(max(1, math.floor(width))), float(max(1, math.floor(height)))
+
+    def get_guide_y(self, doc_width: int, doc_height: int) -> float:
+        """Guide height in top-left document coordinates, kept inside the crop window."""
+        _width, window_height = self.get_window_size(doc_width, doc_height)
+        half = window_height / 2.0
+        return doc_height / 2.0 + max(-half, min(half, self.guide_y))
 
     # ------------------------------------------------------------------
     # Detection
     # ------------------------------------------------------------------
 
-    def detect(self, image: QImage) -> float:
-        """Run detection and store the result unless the angle is manually locked."""
-        angle, confidence = detect_horizon_angle(image)
-        self.confidence = confidence
-        if not self.manual and abs(angle - self.angle) > 1e-3:
-            self.angle = angle
-            self.changed.emit()
-        return angle
+    def detect(self, image_below: QImage) -> str:
+        """Action: set the rotation that levels the strongest long near-horizontal
+        edge in `image_below` (the composite under this layer, before leveling)."""
+        tilt, self.confidence = detect_horizon_angle(image_below)
+        self.angle = max(-MAX_LEVEL_ANGLE, min(MAX_LEVEL_ANGLE, -tilt))
+        self.changed.emit()
+        return f"Detected a {tilt:+.2f} deg horizon; rotation set to {self.angle:.2f} deg ({self.confidence:.0%} confidence)."
+
+    # ------------------------------------------------------------------
+    # Serialization: only Horizon's own keys (the crop window is derived)
+    # ------------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        d["type"] = "horizon"
+        for derived_key in ("width", "height"):
+            d.pop(derived_key, None)
+        return d
+
+    def clone(self) -> "HorizonLayer":
+        new_layer = super().clone()
+        new_layer.confidence = self.confidence
+        return new_layer
 
     # ------------------------------------------------------------------
     # Inspector
@@ -177,84 +205,19 @@ class HorizonLayer(BaseLayer):
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        layout.addWidget(inspector_header("Horizon Guide"))
-
-        angle_spin = DraggableDoubleSpinBox(minimum=-90.0, maximum=90.0, decimals=2, suffix=" deg")
-        angle_spin.setValue(self.angle)
-        angle_reset = make_reset_btn(
-            lambda: (angle_spin.setValue(0.0), self._set_angle(0.0)), "Reset Horizon Angle"
-        )
-        angle_reset.setVisible(abs(self.angle) > 1e-3)
-        angle_spin.valueChanged.connect(self._set_angle)
-        layout.addWidget(inspector_row("Angle", angle_spin, angle_reset))
-
-        detect_btn = QPushButton("Detect from Preview")
-        detect_btn.clicked.connect(lambda: self._detect_from_preview(widget))
-        layout.addWidget(detect_btn)
-
-        self.confidence_lbl = QLabel(
+        layout.addWidget(inspector_property_rows(self, HorizonLayer.PROPERTIES, widget))
+        layout.addWidget(inspector_action_buttons(self, widget))
+        confidence_label = QLabel(
             f"Confidence: {self.confidence:.0%}" if self.confidence else "Not detected yet"
         )
-        self.confidence_lbl.setStyleSheet("color: #8E94A5; font-size: 10px;")
-        layout.addWidget(self.confidence_lbl)
+        confidence_label.setStyleSheet("color: #8E94A5; font-size: 10px;")
+        layout.addWidget(confidence_label)
 
-        def check_row(cb, default: bool, label: str):
-            reset = make_reset_btn(lambda: cb.setChecked(default), f"Reset {label}")
-            reset.setVisible(cb.isChecked() != default)
-            cb.toggled.connect(lambda state: reset.setVisible(bool(state) != default))
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(6)
-            row_layout.addWidget(cb, 1)
-            row_layout.addWidget(reset)
-            return row
-
-        manual_cb = QCheckBox("Manual angle (do not auto-update)")
-        manual_cb.setChecked(self.manual)
-        manual_cb.toggled.connect(self._set_manual)
-        layout.addWidget(check_row(manual_cb, False, "Manual angle"))
-
-        guide_cb = QCheckBox("Show guide on canvas")
-        guide_cb.setChecked(self.guide_visible)
-        guide_cb.toggled.connect(self._set_guide_visible)
-        layout.addWidget(check_row(guide_cb, True, "Guide visibility"))
-
-        output_cb = QCheckBox("Level output (override output rotation)")
-        output_cb.setChecked(self.apply_to_output)
-        output_cb.toggled.connect(self._set_apply_to_output)
-        layout.addWidget(check_row(output_cb, True, "Output leveling"))
-
-        hint = QLabel("Levels the final composite like Crop redefines its bounds.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #8E94A5; font-size: 10px;")
-        layout.addWidget(hint)
+        layout.addWidget(inspector_header("Crop"))
+        layout.addWidget(inspector_property_rows(
+            self, (self.field_spec("dim_opacity"),), widget
+        ))
         return widget
 
-    def _set_angle(self, value):
-        self.angle = float(value)
-        self.changed.emit()
-
-    def _set_manual(self, value):
-        self.manual = bool(value)
-        self.changed.emit()
-
-    def _set_guide_visible(self, value):
-        self.guide_visible = bool(value)
-        self.changed.emit()
-
-    def _set_apply_to_output(self, value):
-        self.apply_to_output = bool(value)
-        self.changed.emit()
-
-    def _detect_from_preview(self, widget):
-        win = widget.window()
-        canvas = getattr(win, "canvas", None)
-        img = getattr(canvas, "_last_composite_img", None)
-        if img is None or img.isNull():
-            return
-        self.detect(img)
-        self.confidence_lbl.setText(f"Confidence: {self.confidence:.0%}")
-
     def __repr__(self) -> str:
-        return f"<HorizonLayer '{self.name}' angle={self.angle:.2f} manual={self.manual}>"
+        return f"<HorizonLayer '{self.name}' angle={self.angle:.2f}>"

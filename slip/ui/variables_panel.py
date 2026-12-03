@@ -1262,22 +1262,39 @@ class VariablesPanel(QWidget):
             "",
             "Image Files (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*.*)"
         )
+        self.add_texture_variables([p for p in paths if os.path.isfile(p)], group_name or "Textures")
+
+    def add_texture_variables(self, paths: list[str], group_name: str = "Textures"):
+        """Register image files as texture variables. The project's first image also
+        becomes the content of an output texture sized to it."""
         last_norm = None
-        for p in paths:
-            if os.path.isfile(p):
-                norm = os.path.abspath(p)
-                if self.layer_tree.active_output is None:
-                    self.layer_tree.ensure_active_output(is_canvas_established=True)
-                self.layer_tree.set_texture_group(norm, group_name or "Textures")
-                self.layer_tree.set_fake_user(norm, True)
-                ImageLoader.instance().load_async(norm)
-                last_norm = norm
-                self._commit_undo(f"Add Texture Variable ({os.path.basename(norm)})")
+        for path in paths:
+            norm = os.path.abspath(path)
+            if not self._place_first_image(norm) and self.layer_tree.active_output is None:
+                self.layer_tree.ensure_active_output(is_canvas_established=True)
+            self.layer_tree.set_texture_group(norm, group_name)
+            self.layer_tree.set_fake_user(norm, True)
+            ImageLoader.instance().load_async(norm)
+            last_norm = norm
+            self._commit_undo(f"Add Texture Variable ({os.path.basename(norm)})")
         if last_norm:
             self._selected_path = last_norm
             self._selected_output = None
             self.refresh()
             self.textureSelected.emit(last_norm)
+
+    def _place_first_image(self, path: str) -> bool:
+        """When the project has no images and no layers yet, put `path` into an output
+        texture (the empty active one, or a new one) sized to the image."""
+        output = self.layer_tree.active_output
+        if self.layer_tree.texture_variable_groups or (output is not None and output.layers):
+            return False
+        layer = ImportLayer.from_file(path)
+        if layer is None:
+            return False
+        self.layer_tree.add_layer(layer)
+        self.layer_tree.set_canvas_size(layer.width, layer.height)
+        return True
 
     def _commit_undo(self, description: str):
         main_win = self.window()
@@ -1303,24 +1320,11 @@ class VariablesPanel(QWidget):
 
     def dropEvent(self, event):
         if event.mimeData().hasUrls():
-            last_norm = None
-            for url in event.mimeData().urls():
-                if url.isLocalFile():
-                    path = url.toLocalFile()
-                    ext = os.path.splitext(path)[1].lower()
-                    if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") and os.path.isfile(path):
-                        norm = os.path.abspath(path)
-                        if self.layer_tree.active_output is None:
-                            self.layer_tree.ensure_active_output(is_canvas_established=True)
-                        self.layer_tree.set_texture_group(norm, "Textures")
-                        self.layer_tree.set_fake_user(norm, True)
-                        ImageLoader.instance().load_async(norm)
-                        last_norm = norm
-                        self._commit_undo(f"Add Texture Variable ({os.path.basename(norm)})")
-            if last_norm:
-                self._selected_path = last_norm
-                self._selected_output = None
-                self.refresh()
-                self.textureSelected.emit(last_norm)
+            self.add_texture_variables([
+                url.toLocalFile() for url in event.mimeData().urls()
+                if url.isLocalFile()
+                and os.path.splitext(url.toLocalFile())[1].lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+                and os.path.isfile(url.toLocalFile())
+            ])
             event.acceptProposedAction()
 

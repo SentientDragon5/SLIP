@@ -3,7 +3,7 @@ import time
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage, QPainter, QColor
 
-from slip.layers.properties import Prop
+from slip.layers.properties import Action, Prop
 
 
 BLEND_MODES = {
@@ -92,18 +92,30 @@ class BaseLayer(QObject):
         return cls()
 
     def create_inspector_widget(self, parent=None):
-        """Inspector controls generated from PROPERTIES; override for custom layouts."""
+        """Inspector controls generated from PROPERTIES and ACTIONS; override for custom layouts."""
         specs = self.property_specs()
-        if not specs:
+        if not specs and not self.ACTIONS:
             return None
-        from slip.ui.inspector_widgets import inspector_property_rows
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+        from slip.ui.inspector_widgets import inspector_action_buttons, inspector_property_rows
 
-        return inspector_property_rows(self, specs, parent)
+        widget = QWidget(parent)
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        if specs:
+            layout.addWidget(inspector_property_rows(self, specs, widget))
+        if self.ACTIONS:
+            layout.addWidget(inspector_action_buttons(self, widget))
+        return widget
 
     # Attributes serialized by the generic YAML path (see slip.layers.properties).
     PROPERTIES: tuple[Prop, ...] = ()
     # YAML keys a subclass reads with its own code (e.g. 'position'), not attributes.
     YAML_FIELDS: tuple[Prop, ...] = ()
+    # Operations computed from the image below (see slip.layers.properties.Action).
+    # Unlike PROPERTIES, a subclass's ACTIONS replace its parent's.
+    ACTIONS: tuple[Action, ...] = ()
 
     def apply(self, img):
         """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""

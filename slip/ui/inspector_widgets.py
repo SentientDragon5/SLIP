@@ -2,11 +2,11 @@
 SLIP Inspector Widgets: Standardized UI components for layer inspectors.
 """
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QCheckBox, QMenu, QApplication
+    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel,
+    QPushButton, QCheckBox, QMenu, QApplication, QAbstractSpinBox
 )
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
@@ -122,28 +122,63 @@ def _show_property_menu(label: QLabel, field: QWidget, reset_btn: QPushButton | 
         _property_reset(field, reset_btn)
 
 
+ROW_LABEL_WIDTH = 68
+ROW_SPACING = 6
+SPIN_MIN_WIDTH = 48
+
+
+class _InspectorRow(QWidget):
+    """Label beside its field; when the panel is too narrow for both, the label
+    moves above the field so the inspector never needs a horizontal scrollbar."""
+
+    def __init__(self, label: QLabel, value_box: QWidget):
+        super().__init__()
+        self._label, self._value_box = label, value_box
+        self._layout = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self._layout.setContentsMargins(0, 2, 0, 2)
+        self._layout.setSpacing(ROW_SPACING)
+        self._layout.addWidget(label)
+        self._layout.addWidget(value_box, 1)
+
+    def _side_by_side_width(self) -> int:
+        return ROW_LABEL_WIDTH + ROW_SPACING + self._value_box.minimumSizeHint().width()
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        return QSize(max(ROW_LABEL_WIDTH, self._value_box.minimumSizeHint().width()), hint.height())
+
+    def resizeEvent(self, event):
+        direction = (QBoxLayout.LeftToRight if event.size().width() >= self._side_by_side_width()
+                     else QBoxLayout.TopToBottom)
+        if self._layout.direction() != direction:
+            self._layout.setDirection(direction)
+        super().resizeEvent(event)
+
+
 def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None, tooltip: str = "") -> QWidget:
     """Standard inspector row with fixed label, field widget, and optional reset button.
 
     The label hosts a Godot-style property context menu (Copy/Cut/Paste/Reset) and
-    shows `tooltip` (the property's description) on hover.
+    shows `tooltip` (the property's description) on hover. Narrow panels stack the
+    label above the field.
     """
-    row = QWidget()
-    rl = QHBoxLayout(row)
-    rl.setContentsMargins(0, 2, 0, 2)
-    rl.setSpacing(6)
-
     lbl = QLabel(label)
-    lbl.setFixedWidth(68)
+    lbl.setFixedWidth(ROW_LABEL_WIDTH)
     lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
     lbl.setStyleSheet("color: #8E95A5; font-size: 11px; padding-top: 3px;")
     lbl.setContextMenuPolicy(Qt.CustomContextMenu)
     lbl.customContextMenuRequested.connect(lambda pos, l=lbl, f=field, r=reset_btn: _show_property_menu(l, f, r))
     if tooltip:
         lbl.setToolTip(tooltip)
-    rl.addWidget(lbl)
-    rl.addWidget(field, 1)
 
+    if isinstance(field, QAbstractSpinBox):
+        # Spin boxes size themselves for their widest possible value; let them shrink.
+        field.setMinimumWidth(min(field.minimumSizeHint().width(), SPIN_MIN_WIDTH))
+    value_box = QWidget()
+    vl = QHBoxLayout(value_box)
+    vl.setContentsMargins(0, 0, 0, 0)
+    vl.setSpacing(ROW_SPACING)
+    vl.addWidget(field, 1)
     rc = QWidget()
     rc.setFixedWidth(18)
     rcl = QVBoxLayout(rc)
@@ -151,8 +186,35 @@ def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None, too
     rcl.setSpacing(0)
     if reset_btn:
         rcl.addWidget(reset_btn, 0, Qt.AlignTop | Qt.AlignCenter)
-    rl.addWidget(rc)
-    return row
+    vl.addWidget(rc)
+    return _InspectorRow(lbl, value_box)
+
+
+class _ClickableLabel(QLabel):
+    clicked = Signal()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+
+def wrapping_checkbox(text: str) -> tuple[QCheckBox, QWidget]:
+    """A checkbox whose text wraps instead of forcing the panel wider.
+
+    Returns (checkbox, widget to place); clicking the text toggles the box."""
+    checkbox = QCheckBox()
+    text_label = _ClickableLabel(text)
+    text_label.setWordWrap(True)
+    text_label.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px;")
+    text_label.clicked.connect(checkbox.toggle)
+    box = QWidget()
+    layout = QHBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    layout.addWidget(checkbox, 0, Qt.AlignTop)
+    layout.addWidget(text_label, 1)
+    return checkbox, box
 
 
 def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
@@ -230,10 +292,9 @@ def inspector_color_row(label: str, get_color: callable, set_color: callable,
 
 def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False,
                            tooltip: str = "") -> QWidget:
-    """Create a checkbox inspector row."""
-    cb = QCheckBox(text)
+    """Create a checkbox inspector row (the text wraps in narrow panels)."""
+    cb, cb_box = wrapping_checkbox(text)
     cb.setChecked(bool(get_val()))
-    cb.setStyleSheet("color: #EDEFF4; font-size: 11px;")
 
     reset = make_reset_btn(lambda: (cb.setChecked(default_val), set_val(default_val)), f"Reset {label}")
     reset.setVisible(get_val() != default_val)
@@ -243,7 +304,7 @@ def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: ca
         set_val(checked)
 
     cb.toggled.connect(on_toggle)
-    return inspector_row(label, cb, reset, tooltip)
+    return inspector_row(label, cb_box, reset, tooltip)
 
 
 def inspector_choice_row(label: str, choices, get_val: callable, set_val: callable, default_val: str,
@@ -264,6 +325,23 @@ def inspector_choice_row(label: str, choices, get_val: callable, set_val: callab
 
     combo.currentTextChanged.connect(on_change)
     return inspector_row(label, combo, reset, tooltip)
+
+
+def inspector_action_buttons(layer, parent: QWidget = None) -> QWidget:
+    """One button per declared layer Action. The main window runs it (on the image
+    below the layer), records undo and rebuilds this inspector."""
+    widget = QWidget(parent)
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 2, 0, 2)
+    layout.setSpacing(4)
+    for action in layer.ACTIONS:
+        button = QPushButton(action.label)
+        button.setToolTip(action.description)
+        button.clicked.connect(
+            lambda _checked=False, name=action.name: widget.window().run_layer_action(layer, name)
+        )
+        layout.addWidget(button)
+    return widget
 
 
 def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
