@@ -107,8 +107,39 @@ class RenderSpec:
         if getattr(layer, "LAYER_TYPE", None) == "Render Texture":
             target_name = getattr(layer, "output_name", "")
             nested = cls._build_spec_for_output(resolver.get(target_name), resolver, resolving)
+            overrides = getattr(layer, "overrides", None)
+            if nested is not None and overrides:
+                nested = cls._apply_overrides(nested, overrides)
             snap = replace(snap, state={**snap.state, "nested_spec": nested})
         return snap
+
+    @classmethod
+    def _apply_overrides(cls, spec: "RenderSpec", overrides: dict) -> "RenderSpec":
+        """Apply Godot-style prefab overrides to a nested spec's layer snapshots.
+
+        Overrides are keyed by layer name and only touch properties the snapshot
+        actually has, so a renamed/removed property is ignored rather than
+        silently corrupting the render state.
+        """
+        def apply_to_snapshots(snapshots):
+            result = []
+            for snap in snapshots:
+                state = dict(snap.state)
+                props = overrides.get(snap.state.get("name"), {})
+                for key, value in props.items():
+                    if key not in state:
+                        continue
+                    original = state[key]
+                    if isinstance(original, QColor) and isinstance(value, str):
+                        value = QColor(value)
+                    state[key] = value
+                children = apply_to_snapshots(snap.children) if snap.children else snap.children
+                if children:
+                    state["layers"] = children
+                result.append(replace(snap, state=state, children=children))
+            return tuple(result)
+
+        return replace(spec, layers=apply_to_snapshots(spec.layers))
 
     @classmethod
     def _build_spec_for_output(cls, output_tex, resolver: dict, resolving: set[str]) -> "RenderSpec | None":

@@ -36,6 +36,12 @@ Don't build the application unless directly told to.
   - Do NOT display bulky up/down stepper arrows.
   - Support horizontal mouse-locked click-and-drag scrubbing.
 
+### **Where to check for field styling (before adding a control)**
+- Reuse `slip/ui/field_editors/`: `Vector2Edit` for ANY paired W/H or X/Y (red X, green Y, aspect link), `Slider` for normalized floats, `DraggableDoubleSpinBox` for single numbers. Never hand-roll two spinboxes for dimensions.
+- Wrap rows with `inspector_row()` / `make_reset_btn()` from `slip/ui/inspector_widgets.py`. Every editable field needs a defined default and a reset arrow shown ONLY when it differs from that default (generated defaults count, e.g. Crop's document-frame size).
+- Fill bars adjust with the wheel only when focused; hovering must never change a value.
+- Before writing a new field, copy the pattern from an existing layer inspector (`crop_layer.py`, `guides_layer.py`) or `inspector.py`.
+
 ### **Dockable Window Management**
 - Use clean, snappy dock options (`AllowNestedDocks | AllowTabbedDocks`).
 - Avoid sluggish animations (`AnimatedDocks`) and multi-window grouping locks (`GroupedDragging`).

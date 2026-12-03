@@ -41,6 +41,8 @@ class LayerTree(LayerYamlMixin, QObject):
 
         self.output_textures: list[OutputTexture] = []
         self._active_output: OutputTexture | None = None
+        # Project-level default format; each output stores only overrides of it.
+        self.default_texture_format: TextureFormat = TextureFormat()
 
         self.variable_groups: list[dict] = [{"name": "Textures", "expanded": True}]
         self.texture_variable_groups: dict[str, str] = {}
@@ -60,9 +62,16 @@ class LayerTree(LayerYamlMixin, QObject):
                 group="Outputs",
                 is_canvas_established=True,
             )
+            initial_out.set_default_format(self.default_texture_format)
             self.output_textures.append(initial_out)
             self._active_output = initial_out
             self.ensure_variable_group("Outputs")
+
+    def set_default_texture_format(self, fmt: TextureFormat):
+        """Set the project default output format and rebase every output onto it."""
+        self.default_texture_format = fmt
+        for out in self.output_textures:
+            out.set_default_format(fmt)
 
     # -------------------------------------------------------------------------
     # Active Output Texture Delegation Properties
@@ -184,6 +193,7 @@ class LayerTree(LayerYamlMixin, QObject):
                 group="Outputs",
                 is_canvas_established=is_canvas_established or self._is_canvas_established,
             )
+            out.set_default_format(self.default_texture_format)
             self._fallback_layers = []
             self.output_textures.append(out)
             self._active_output = out
@@ -215,6 +225,7 @@ class LayerTree(LayerYamlMixin, QObject):
             group=group or "Textures",
             is_canvas_established=True,
         )
+        out.set_default_format(self.default_texture_format)
         self.output_textures.append(out)
         if select or self._active_output is None:
             self.set_active_output(out)

@@ -33,6 +33,22 @@ IndentedYamlDumper.add_representer(
 )
 
 
+def layer_dicts_from_yaml(raw_layers) -> list:
+    """Normalize an output's `layers` (a list, or a mapping keyed by layer name) to a list."""
+    if isinstance(raw_layers, list):
+        return raw_layers
+    if not isinstance(raw_layers, dict):
+        return []
+    layer_dicts = []
+    for key, value in raw_layers.items():
+        if isinstance(value, dict):
+            layer_dict = dict(value)
+            layer_dict.setdefault("name", str(key))
+            layer_dict.setdefault("type", str(key).split()[0].lower())
+            layer_dicts.append(layer_dict)
+    return layer_dicts
+
+
 class LayerYamlMixin:
     """YAML serialization / validation / reconciliation methods for LayerTree."""
 
@@ -75,6 +91,10 @@ class LayerYamlMixin:
                 items.append(tex_entry)
 
             data[gname] = items
+
+        default_fmt = self.default_texture_format.to_dict()
+        if default_fmt:
+            data["defaults"] = {"texture_format": default_fmt}
 
         return data
 
@@ -268,7 +288,15 @@ class LayerYamlMixin:
             new_fake_users: set[str] = set()
             new_tex_groups: dict[str, str] = {}
 
+            # Project-level defaults are metadata, not a variable group.
+            default_fmt = self.default_texture_format
+            defaults_data = data.get("defaults")
+            if isinstance(defaults_data, dict) and isinstance(defaults_data.get("texture_format"), dict):
+                default_fmt = TextureFormat.from_dict(defaults_data["texture_format"])
+
             for gname_raw, group_val in data.items():
+                if str(gname_raw) == "defaults":
+                    continue
                 gname = str(gname_raw).strip() or "Textures"
                 expanded = old_expanded.get(gname, True)
                 items_list = []
@@ -318,17 +346,7 @@ class LayerYamlMixin:
                                 topology_altered = True
 
                         old_layers = matched_out.layers if matched_out else []
-                        raw_layers = item.get("layers", [])
-                        layer_dicts = []
-                        if isinstance(raw_layers, list):
-                            layer_dicts = raw_layers
-                        elif isinstance(raw_layers, dict):
-                            for lk, lv in raw_layers.items():
-                                if isinstance(lv, dict):
-                                    ld = dict(lv)
-                                    ld.setdefault("name", str(lk))
-                                    ld.setdefault("type", str(lk).split()[0].lower())
-                                    layer_dicts.append(ld)
+                        layer_dicts = layer_dicts_from_yaml(item.get("layers", []))
 
                         reconciled_layers, l_topo, l_prop = self._reconcile_layer_list(layer_dicts, old_layers)
                         if l_topo:
@@ -441,13 +459,27 @@ class LayerYamlMixin:
                 self.document_bg_changed.emit(self.bg_color)
             if self.export_path != old_exp or self._active_output is not old_active:
                 self.export_path_changed.emit(self.export_path)
+        # Rebase every output's overrides onto the document default.
+        self.set_default_texture_format(default_fmt)
         self.variables_changed.emit()
         self.topology_changed.emit()
         self.selection_changed.emit(self.selected_layers)
         return topology_altered, property_altered
 
+    def validate_yaml(self, yaml_text: str) -> list[dict]:
+        """Return syntax/semantic errors for YAML text without touching the document."""
+        errors, _ = self._parse_and_validate_yaml(yaml_text)
+        return errors
+
     def apply_yaml(self, yaml_text: str) -> tuple[bool, list[dict]]:
         """Parse, validate, and reconcile YAML text directly into LayerTree internal structure in-place."""
+        errors, data = self._parse_and_validate_yaml(yaml_text)
+        if errors:
+            return False, errors
+        return self._reconcile_yaml_dict(data)
+
+    def _parse_and_validate_yaml(self, yaml_text: str) -> tuple[list[dict], dict | None]:
+        """Parse YAML and run semantic validation; returns (errors, parsed_root)."""
         lines = yaml_text.splitlines()
 
         # 1. Parse YAML syntax
@@ -479,11 +511,11 @@ class LayerYamlMixin:
                 "snippet": snippet,
                 "message": str(e),
             }
-            return False, [err_dict]
+            return [err_dict], None
 
         if not isinstance(data, dict):
             first_line = lines[0] if lines else None
-            return False, [{
+            return [{
                 "type": "validation",
                 "line": 1,
                 "column": 1,
@@ -491,13 +523,13 @@ class LayerYamlMixin:
                 "context": "Top-level structure",
                 "snippet": first_line,
                 "message": "Expected a YAML dictionary at the root.",
-            }]
+            }], None
 
         # 2. Logical Semantic Validation
-        validation_errors = self._validate_yaml_dict(data, yaml_text, lines)
-        if validation_errors:
-            return False, validation_errors
+        return self._validate_yaml_dict(data, yaml_text, lines), data
 
+    def _reconcile_yaml_dict(self, data: dict) -> tuple[bool, list[dict]]:
+        """Reconcile an already-validated YAML root into the document in-place."""
         if not self._is_legacy_format(data):
             try:
                 topo_changed, prop_changed = self._from_hierarchical_dict(data)
@@ -626,71 +658,78 @@ class LayerYamlMixin:
                     return idx + 1, pos + 1
             return 1, 1
 
-        from slip.layers import discover_layer_types
-        valid_layer_types = {
-            "solid", "base", "base_layer", "solid_layer",
-            "image", "import", "import_layer", "image_layer",
-            "transform", "transform_layer",
-            "group", "group_layer", "folder",
-            "exposure", "exposure_layer",
-            "colorize", "colorize_layer", "color_adjust",
-            "saturation", "saturation_layer", "hsl",
-            "remove_background", "remove_bg", "removebackgroundlayer",
-        }
-        for cls in discover_layer_types():
-            lt = getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_")
-            if lt:
-                valid_layer_types.add(lt)
-            valid_layer_types.add(cls.__name__.lower())
+        from slip.layers import discover_layer_types, layer_class_for_type
+        layer_classes = discover_layer_types()
+        available_types = ", ".join(
+            getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_") for cls in layer_classes
+        )
+
+        def validation_error(line, column, problem, context, message):
+            return {
+                "type": "validation",
+                "line": line,
+                "column": column,
+                "problem": problem,
+                "context": context,
+                "snippet": lines[line - 1] if line and 1 <= line <= len(lines) else None,
+                "message": message,
+            }
 
         def validate_layers_list(layers_list: list):
             for i, layer_item in enumerate(layers_list):
                 if not isinstance(layer_item, dict):
-                    errors.append({
-                        "type": "validation",
-                        "line": None,
-                        "column": None,
-                        "problem": f"Layer #{i + 1} must be a mapping of layer properties.",
-                        "context": "Layer specifications",
-                        "snippet": None,
-                        "message": f"Layer #{i + 1} is not a dictionary.",
-                    })
+                    errors.append(validation_error(
+                        None, None,
+                        f"Layer #{i + 1} must be a mapping of layer properties.",
+                        "Layer specifications",
+                        f"Layer #{i + 1} is not a dictionary.",
+                    ))
+                    continue
+                if "type" not in layer_item:
                     continue
 
-                if "type" in layer_item:
-                    raw_type = str(layer_item["type"])
-                    norm_type = raw_type.lower().replace(" ", "_")
-                    if norm_type not in valid_layer_types:
-                        l, c = find_loc(raw_type)
-                        errors.append({
-                            "type": "validation",
-                            "line": l,
-                            "column": c,
-                            "problem": f"Unknown layer type '{raw_type}'.",
-                            "context": "Available: import, exposure, colorize, saturation, remove_background, color_grading, tint, brightness_contrast, invert, vignette, guides, group",
-                            "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                            "message": f"Unrecognized layer type: {raw_type}",
-                        })
+                raw_type = str(layer_item["type"])
+                layer_class = layer_class_for_type(raw_type, layer_classes)
+                layer_name = str(layer_item.get("name", raw_type))
+                layer_line, _ = find_loc(layer_name)
+                if layer_class is None:
+                    l, c = find_loc(raw_type, layer_line)
+                    errors.append(validation_error(
+                        l, c, f"Unknown layer type '{raw_type}'.",
+                        f"Available: {available_types}",
+                        f"Unrecognized layer type: {raw_type}",
+                    ))
+                    continue
 
-                if str(layer_item.get("type", "")).lower() in ("group", "group_layer", "folder"):
-                    if "layers" in layer_item:
-                        if not isinstance(layer_item["layers"], list):
-                            l, c = find_loc(layer_item.get("name", "group"))
-                            errors.append({
-                                "type": "validation",
-                                "line": l,
-                                "column": c,
-                                "problem": f"Group '{layer_item.get('name', 'group')}' 'layers' must be a list of child layers.",
-                                "context": "Nested group layers",
-                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                                "message": "Group layers property is not a list.",
-                            })
-                        else:
-                            validate_layers_list(layer_item["layers"])
+                allowed_keys = layer_class.yaml_keys()
+                for key in layer_item:
+                    if str(key) in allowed_keys:
+                        continue
+                    l, c = find_loc(str(key), layer_line)
+                    errors.append(validation_error(
+                        l, c,
+                        f"Layer '{layer_name}' ({raw_type}) has no property '{key}'.",
+                        "Allowed: " + ", ".join(sorted(allowed_keys)),
+                        f"Unknown property: {key}",
+                    ))
+
+                if issubclass(layer_class, GroupLayer) and "layers" in layer_item:
+                    if isinstance(layer_item["layers"], list):
+                        validate_layers_list(layer_item["layers"])
+                    else:
+                        l, c = find_loc(layer_name)
+                        errors.append(validation_error(
+                            l, c,
+                            f"Group '{layer_name}' 'layers' must be a list of child layers.",
+                            "Nested group layers",
+                            "Group layers property is not a list.",
+                        ))
 
         if not self._is_legacy_format(data):
             valid_var_types = {"output_texture", "output", "texture", "input_texture", "image"}
             for gname, gval in data.items():
+                if str(gname) == "defaults":
+                    continue
                 if not isinstance(gval, (list, dict)):
                     l, c = find_loc(str(gname))
                     errors.append({
@@ -765,8 +804,8 @@ class LayerYamlMixin:
                                 "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                                 "message": "Invalid 'layers' format.",
                             })
-                        elif isinstance(item["layers"], list):
-                            validate_layers_list(item["layers"])
+                        else:
+                            validate_layers_list(layer_dicts_from_yaml(item["layers"]))
             return errors
 
         # Check legacy document section

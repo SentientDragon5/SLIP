@@ -111,6 +111,7 @@ class VariableCardBase(QFrame):
         super().__init__(parent)
         self.is_selected = False
         self._drag_start_pos = None
+        self._dragging = False
         self.setFixedHeight(height)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -170,7 +171,7 @@ class VariableCardBase(QFrame):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._drag_start_pos = event.pos()
-            self._emit_selected()
+            self._dragging = False
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -178,11 +179,22 @@ class VariableCardBase(QFrame):
             return
         if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
             return
+        self._dragging = True
         drag = QDrag(self)
         drag.setMimeData(self._drag_mime_data())
         if self.thumb_lbl.pixmap():
             drag.setPixmap(self.thumb_lbl.pixmap())
         drag.exec(self._drag_drop_actions())
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._drag_start_pos is not None:
+            # Only a press+release inside the card selects it. Dragging the card
+            # as a prefab (or releasing outside) must not change the view.
+            if not self._dragging and self.rect().contains(event.pos()):
+                self._emit_selected()
+            self._drag_start_pos = None
+            self._dragging = False
+        super().mouseReleaseEvent(event)
 
     def _add_move_to_group_menu(self, menu: QMenu, payload, current_group: str | None):
         lt = self.layer_tree
@@ -202,6 +214,8 @@ class OutputTextureCardWidget(VariableCardBase):
     """Interactive card widget representing an Output Texture (a composite layer tree workspace)."""
 
     selected = Signal(object)
+    openRequested = Signal(object)
+    addAsLayerRequested = Signal(object)
     deleteRequested = Signal(object)
     duplicateRequested = Signal(object)
     renameRequested = Signal(object, str)
@@ -233,6 +247,15 @@ class OutputTextureCardWidget(VariableCardBase):
         self.name_lbl = QLabel(output_tex.name, self)
         self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; font-weight: 700; border: none; background: transparent;")
         top_row.addWidget(self.name_lbl, 1)
+
+        self.add_layer_btn = QPushButton(self)
+        self.add_layer_btn.setFixedSize(18, 18)
+        self.add_layer_btn.setCursor(Qt.PointingHandCursor)
+        self.add_layer_btn.setIcon(get_icon("plus", COLOR_TEXT_MUTED, 12))
+        self.add_layer_btn.setToolTip("Add Output Texture as a Layer (prefab instance)")
+        self.add_layer_btn.setStyleSheet(ICON_BUTTON_STYLE)
+        self.add_layer_btn.clicked.connect(lambda: self.addAsLayerRequested.emit(self.output_tex))
+        top_row.addWidget(self.add_layer_btn)
 
         self.del_btn = QPushButton(self)
         self.del_btn.setFixedSize(18, 18)
@@ -361,9 +384,15 @@ class OutputTextureCardWidget(VariableCardBase):
         mime.setData(MIME_VARIABLE_ITEM, f"output:{self.output_tex.name}".encode("utf-8"))
         return mime
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.openRequested.emit(self.output_tex)
+        super().mouseDoubleClickEvent(event)
+
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        menu.addAction("View Output Texture", lambda: self.selected.emit(self.output_tex))
+        menu.addAction("View Output Texture", lambda: self.openRequested.emit(self.output_tex))
+        menu.addAction("Add as Layer (Prefab)", lambda: self.addAsLayerRequested.emit(self.output_tex))
         menu.addAction("Rename Output Texture...", self._prompt_rename)
         menu.addAction("Duplicate Output Texture", lambda: self.duplicateRequested.emit(self.output_tex))
         menu.addAction("Export Output Texture...", lambda: self.exportRequested.emit(self.output_tex))
@@ -1017,6 +1046,8 @@ class VariablesPanel(QWidget):
                     out_card = OutputTextureCardWidget(out_tex, is_active=is_active, layer_tree=self.layer_tree)
                     out_card.set_selected(self._selected_output is out_tex or (self._selected_output is None and self._selected_path is None and is_active))
                     out_card.selected.connect(self._on_output_card_selected)
+                    out_card.openRequested.connect(self._on_output_open_requested)
+                    out_card.addAsLayerRequested.connect(self._on_output_add_as_layer)
                     out_card.deleteRequested.connect(self._on_output_delete_requested)
                     out_card.duplicateRequested.connect(self._on_output_duplicate_requested)
                     out_card.renameRequested.connect(self._on_output_rename_requested)
@@ -1104,6 +1135,15 @@ class VariablesPanel(QWidget):
         self.outputTextureSelected.emit(out)
 
     def _on_output_card_selected(self, output_tex: OutputTexture):
+        """Single click selects/inspects; it must not switch the canvas view."""
+        self._selected_output = output_tex
+        self._selected_path = None
+        for card in self._output_cards:
+            card.set_selected(card.output_tex is output_tex)
+        self.outputTextureSelected.emit(output_tex)
+
+    def _on_output_open_requested(self, output_tex: OutputTexture):
+        """Double click (or the View action) opens the output in the canvas."""
         self._selected_output = output_tex
         self._selected_path = None
         if self.layer_tree.active_output is not output_tex:
@@ -1111,6 +1151,17 @@ class VariablesPanel(QWidget):
         else:
             self.refresh()
         self.outputTextureSelected.emit(output_tex)
+
+    def _on_output_add_as_layer(self, output_tex: OutputTexture):
+        """Instance an output texture as a live prefab layer in the active output."""
+        from slip.layers.output_texture_layer import OutputTextureLayer
+
+        layer = OutputTextureLayer(output_name=output_tex.name)
+        main_win = self.window()
+        if hasattr(main_win, "add_layer"):
+            main_win.add_layer(layer)
+        else:
+            self.layer_tree.add_layer(layer)
 
     def _on_output_delete_requested(self, output_tex: OutputTexture):
         name = output_tex.name

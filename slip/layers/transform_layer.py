@@ -16,6 +16,7 @@ from slip.ui.inspector_widgets import (
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
     LAYER_PROPERTIES = ("x", "y", "scale_x", "scale_y", "rotation")
+    YAML_KEYS = ("position", "scale")
 
     def __init__(self, name: str = "Transform Layer"):
         super().__init__(name=name)

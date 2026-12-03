@@ -82,6 +82,9 @@ class BaseLayer(QObject):
         return None
 
     LAYER_PROPERTIES = ()
+    # YAML keys a subclass reads besides its LAYER_PROPERTIES (e.g. 'position').
+    YAML_KEYS = ()
+    COMMON_YAML_KEYS = ("name", "type", "visible", "opacity", "blend_mode")
 
     def apply(self, img):
         """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""
@@ -120,6 +123,14 @@ class BaseLayer(QObject):
                 if p not in props:
                     props.append(p)
         return tuple(props)
+
+    @classmethod
+    def yaml_keys(cls) -> frozenset:
+        """Every key a YAML entry for this layer class may contain."""
+        keys = set(cls.COMMON_YAML_KEYS) | set(cls._get_all_properties())
+        for base in cls.__mro__:
+            keys.update(getattr(base, "YAML_KEYS", ()))
+        return frozenset(keys)
 
     def clone(self) -> "BaseLayer":
         """Create a deep copy of this layer without copying Qt signal bindings."""

@@ -211,6 +211,18 @@ class GuidesLayer(BaseLayer):
 
         layout.addWidget(inspector_header("Composition Guides"))
 
+        def check_row(cb, default: bool, label: str):
+            reset = make_reset_btn(lambda: cb.setChecked(default), f"Reset {label}")
+            reset.setVisible(cb.isChecked() != default)
+            cb.toggled.connect(lambda state: reset.setVisible(bool(state) != default))
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+            row_layout.addWidget(cb, 1)
+            row_layout.addWidget(reset)
+            return row
+
         # Rule of Thirds
         cb_thirds = QCheckBox("Rule of Thirds")
         cb_thirds.setChecked(self.show_rule_of_thirds)
@@ -218,7 +230,7 @@ class GuidesLayer(BaseLayer):
             self.show_rule_of_thirds = val
             self.changed.emit()
         cb_thirds.toggled.connect(on_thirds)
-        layout.addWidget(cb_thirds)
+        layout.addWidget(check_row(cb_thirds, True, "Rule of Thirds"))
 
         cb_points = QCheckBox("Thirds Focal Points")
         cb_points.setChecked(self.show_third_points)
@@ -226,7 +238,7 @@ class GuidesLayer(BaseLayer):
             self.show_third_points = val
             self.changed.emit()
         cb_points.toggled.connect(on_points)
-        layout.addWidget(cb_points)
+        layout.addWidget(check_row(cb_points, True, "Thirds focal points"))
 
         # Golden Ratio
         cb_phi = QCheckBox("Golden Ratio (Phi Grid)")
@@ -235,7 +247,7 @@ class GuidesLayer(BaseLayer):
             self.show_golden_ratio = val
             self.changed.emit()
         cb_phi.toggled.connect(on_phi)
-        layout.addWidget(cb_phi)
+        layout.addWidget(check_row(cb_phi, False, "Golden Ratio"))
 
         # Golden Spiral
         cb_spiral = QCheckBox("Golden Spiral (Fibonacci)")
@@ -244,7 +256,7 @@ class GuidesLayer(BaseLayer):
             self.show_golden_spiral = val
             self.changed.emit()
         cb_spiral.toggled.connect(on_spiral)
-        layout.addWidget(cb_spiral)
+        layout.addWidget(check_row(cb_spiral, False, "Golden Spiral"))
 
         # Spiral Orientation
         spiral_combo = QComboBox()
@@ -254,7 +266,14 @@ class GuidesLayer(BaseLayer):
             self.spiral_orientation = val
             self.changed.emit()
         spiral_combo.currentTextChanged.connect(on_spiral_ori)
-        layout.addWidget(inspector_row("Spiral Origin", spiral_combo))
+        spiral_reset = make_reset_btn(
+            lambda: spiral_combo.setCurrentText("Top-Left"), "Reset spiral origin"
+        )
+        spiral_reset.setVisible(spiral_combo.currentText() != "Top-Left")
+        spiral_combo.currentTextChanged.connect(
+            lambda text: spiral_reset.setVisible(text != "Top-Left")
+        )
+        layout.addWidget(inspector_row("Spiral Origin", spiral_combo, spiral_reset))
 
         # Diagonals & Center Cross
         cb_center = QCheckBox("Center Cross")
@@ -263,7 +282,7 @@ class GuidesLayer(BaseLayer):
             self.show_center_cross = val
             self.changed.emit()
         cb_center.toggled.connect(on_center)
-        layout.addWidget(cb_center)
+        layout.addWidget(check_row(cb_center, False, "Center Cross"))
 
         cb_diag = QCheckBox("Harmonic Diagonals")
         cb_diag.setChecked(self.show_diagonals)
@@ -271,7 +290,7 @@ class GuidesLayer(BaseLayer):
             self.show_diagonals = val
             self.changed.emit()
         cb_diag.toggled.connect(on_diag)
-        layout.addWidget(cb_diag)
+        layout.addWidget(check_row(cb_diag, False, "Harmonic diagonals"))
 
         cb_arm = QCheckBox("Harmonic Armature")
         cb_arm.setChecked(self.show_harmonic_armature)
@@ -279,7 +298,7 @@ class GuidesLayer(BaseLayer):
             self.show_harmonic_armature = val
             self.changed.emit()
         cb_arm.toggled.connect(on_arm)
-        layout.addWidget(cb_arm)
+        layout.addWidget(check_row(cb_arm, False, "Harmonic armature"))
 
         layout.addWidget(inspector_header("Guide Style"))
 
@@ -291,7 +310,14 @@ class GuidesLayer(BaseLayer):
             self.line_style = val
             self.changed.emit()
         style_combo.currentTextChanged.connect(on_style)
-        layout.addWidget(inspector_row("Line Style", style_combo))
+        style_reset = make_reset_btn(
+            lambda: style_combo.setCurrentText("Solid"), "Reset line style"
+        )
+        style_reset.setVisible(style_combo.currentText() != "Solid")
+        style_combo.currentTextChanged.connect(
+            lambda text: style_reset.setVisible(text != "Solid")
+        )
+        layout.addWidget(inspector_row("Line Style", style_combo, style_reset))
 
         # Line Width
         width_spin = QSpinBox()
@@ -301,7 +327,10 @@ class GuidesLayer(BaseLayer):
             self.line_width = val
             self.changed.emit()
         width_spin.valueChanged.connect(on_width)
-        layout.addWidget(inspector_row("Line Width", width_spin))
+        width_reset = make_reset_btn(lambda: width_spin.setValue(1), "Reset line width")
+        width_reset.setVisible(width_spin.value() != 1)
+        width_spin.valueChanged.connect(lambda value: width_reset.setVisible(value != 1))
+        layout.addWidget(inspector_row("Line Width", width_spin, width_reset))
 
         # Color
         color_btn = QPushButton(self.guide_color)
@@ -322,11 +351,23 @@ class GuidesLayer(BaseLayer):
                 lum = (qc.red() * 299 + qc.green() * 587 + qc.blue() * 114) / 1000
                 fg = "#000000" if lum > 128 else "#FFFFFF"
                 color_btn.setStyleSheet(f"background-color: {self.guide_color}; color: {fg}; font-weight: bold; border-radius: 3px;")
+                color_reset.setVisible(self.guide_color.upper() != "#4A9EFF")
                 self.changed.emit()
 
             dlg.colorChanged.connect(on_c)
             dlg.exec()
         color_btn.clicked.connect(on_pick_color)
-        layout.addWidget(inspector_row("Color", color_btn))
+
+        def reset_color():
+            self.guide_color = "#4A9EFF"
+            color_btn.setText(self.guide_color)
+            color_btn.setStyleSheet(
+                f"background-color: {self.guide_color}; color: #000000; font-weight: bold; border-radius: 3px;"
+            )
+            self.changed.emit()
+
+        color_reset = make_reset_btn(reset_color, "Reset guide color")
+        color_reset.setVisible(self.guide_color.upper() != "#4A9EFF")
+        layout.addWidget(inspector_row("Color", color_btn, color_reset))
 
         return w

@@ -18,10 +18,11 @@ from PySide6.QtWidgets import (
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.core.layer_tree import OutputTexture
-from slip.core.texture_format import TextureFormat, CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
+from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
 from slip.ui.field_editors.slider import Slider
 from slip.ui.field_editors.spinbox import DraggableSpinBox
+from slip.ui.field_editors.vector_edit import Vector2Edit
 from slip.ui.icons import get_pixmap, get_layer_pixmap
 from slip.ui.variables_panel import render_thumbnail
 from slip.ui.theme import (
@@ -191,19 +192,14 @@ class Inspector(QWidget):
 
         ol.addWidget(inspector_header("Canvas Dimensions"))
 
-        self.out_w_spin = DraggableSpinBox()
-        self.out_w_spin.setRange(1, 65536)
-        self.out_w_spin.setValue(512)
-        self.out_w_spin.setSuffix(" px")
-        self.out_w_spin.valueChanged.connect(self._on_out_size_changed)
-        ol.addWidget(inspector_row("Width", self.out_w_spin))
-
-        self.out_h_spin = DraggableSpinBox()
-        self.out_h_spin.setRange(1, 65536)
-        self.out_h_spin.setValue(512)
-        self.out_h_spin.setSuffix(" px")
-        self.out_h_spin.valueChanged.connect(self._on_out_size_changed)
-        ol.addWidget(inspector_row("Height", self.out_h_spin))
+        # Standard Vector2Edit: W (red) stacked over H (green) with the aspect link.
+        self.out_size_edit = Vector2Edit(
+            suffix=" px", single_step=1.0, has_link=True,
+            min_val=1.0, max_val=65536.0, x_label="W", y_label="H"
+        )
+        self.out_size_edit.set_values(512.0, 512.0)
+        self.out_size_edit.valueChanged.connect(self._on_out_size_changed)
+        ol.addWidget(inspector_row("Size", self.out_size_edit))
 
         ol.addWidget(inspector_header("Background"))
 
@@ -227,19 +223,28 @@ class Inspector(QWidget):
         self.out_channels_combo.setFixedHeight(24)
         self.out_channels_combo.addItems(CHANNELS_OPTIONS)
         self.out_channels_combo.currentTextChanged.connect(self._on_out_channels_changed)
-        ol.addWidget(inspector_row("Channels", self.out_channels_combo))
+        self.out_channels_reset = make_reset_btn(
+            lambda: self._reset_format_field("channels"), "Reset Channels"
+        )
+        ol.addWidget(inspector_row("Channels", self.out_channels_combo, self.out_channels_reset))
 
         self.out_bitdepth_combo = QComboBox()
         self.out_bitdepth_combo.setFixedHeight(24)
         self.out_bitdepth_combo.addItems(BIT_DEPTH_LABELS)
         self.out_bitdepth_combo.currentTextChanged.connect(self._on_out_bitdepth_changed)
-        ol.addWidget(inspector_row("Bit Depth", self.out_bitdepth_combo))
+        self.out_bitdepth_reset = make_reset_btn(
+            lambda: self._reset_format_field("bit_depth"), "Reset Bit Depth"
+        )
+        ol.addWidget(inspector_row("Bit Depth", self.out_bitdepth_combo, self.out_bitdepth_reset))
 
         self.out_colorspace_combo = QComboBox()
         self.out_colorspace_combo.setFixedHeight(24)
         self.out_colorspace_combo.addItems(COLOR_SPACE_OPTIONS)
         self.out_colorspace_combo.currentTextChanged.connect(self._on_out_colorspace_changed)
-        ol.addWidget(inspector_row("Color Space", self.out_colorspace_combo))
+        self.out_colorspace_reset = make_reset_btn(
+            lambda: self._reset_format_field("color_space"), "Reset Color Space"
+        )
+        ol.addWidget(inspector_row("Color Space", self.out_colorspace_combo, self.out_colorspace_reset))
 
         self.out_format_warn = QLabel()
         self.out_format_warn.setPixmap(get_pixmap("warning", "#E5A640", 14))
@@ -526,20 +531,15 @@ class Inspector(QWidget):
 
             if crop_layer is not None:
                 # A visible Crop layer overrides the canvas dimensions: pin the fields.
-                self.out_w_spin.setValue(eff_w)
-                self.out_h_spin.setValue(eff_h)
-                crop_note = f"Overridden by Crop layer ({crop_layer.name})"
-                self.out_w_spin.setEnabled(False)
-                self.out_h_spin.setEnabled(False)
-                self.out_w_spin.setToolTip(crop_note)
-                self.out_h_spin.setToolTip(crop_note)
+                self.out_size_edit.set_values(float(eff_w), float(eff_h))
+                self.out_size_edit.setEnabled(False)
+                self.out_size_edit.setToolTip(
+                    f"Overridden by Crop layer ({crop_layer.name})"
+                )
             else:
-                self.out_w_spin.setValue(output_tex.width)
-                self.out_h_spin.setValue(output_tex.height)
-                self.out_w_spin.setEnabled(True)
-                self.out_h_spin.setEnabled(True)
-                self.out_w_spin.setToolTip("")
-                self.out_h_spin.setToolTip("")
+                self.out_size_edit.set_values(float(output_tex.width), float(output_tex.height))
+                self.out_size_edit.setEnabled(True)
+                self.out_size_edit.setToolTip("")
 
             is_trans = (output_tex.bg_color is None)
             self.out_trans_check.setChecked(is_trans)
@@ -569,12 +569,22 @@ class Inspector(QWidget):
             self.out_channels_combo.setCurrentText(fmt.channels)
             self.out_channels_combo.setEnabled(True)
             self.out_channels_combo.setToolTip(
+                f"Default: {output_tex.get_default_format().describe()}. "
                 "R requires a grayscale stack (Heightmap or Saturation 0)"
             )
             self.out_bitdepth_combo.setCurrentText(
                 next(label for label, depth in BIT_DEPTH_LABELS.items() if depth == fmt.bit_depth)
             )
+            self.out_bitdepth_combo.setToolTip(
+                f"Default: {output_tex.get_default_format().bit_depth}-bit"
+            )
             self.out_colorspace_combo.setCurrentText(fmt.color_space)
+            self.out_colorspace_combo.setToolTip(
+                f"Default: {output_tex.get_default_format().color_space}"
+            )
+            self.out_channels_reset.setVisible("channels" in output_tex.format_overrides)
+            self.out_bitdepth_reset.setVisible("bit_depth" in output_tex.format_overrides)
+            self.out_colorspace_reset.setVisible("color_space" in output_tex.format_overrides)
 
             self.scroll_area.show()
         finally:
@@ -584,8 +594,8 @@ class Inspector(QWidget):
     def _on_out_size_changed(self):
         if self._updating or not self._current_output_tex:
             return
-        w = self.out_w_spin.value()
-        h = self.out_h_spin.value()
+        w = int(round(self.out_size_edit.spin_x.value()))
+        h = int(round(self.out_size_edit.spin_y.value()))
         self._current_output_tex.width = w
         self._current_output_tex.height = h
         # Manual edits pin the dimensions against live canvas auto-sizing.
@@ -647,18 +657,55 @@ class Inspector(QWidget):
         self._apply_out_format(color_space=text)
 
     def _apply_out_format(self, channels: str | None = None, bit_depth: int | None = None, color_space: str | None = None):
-        """Commit a manual format change and refresh observers/previews."""
+        """Commit format overrides (relative to the LayerTree default) and refresh."""
         out = self._current_output_tex
-        old = out.texture_format
-        out.texture_format = TextureFormat(
-            channels=channels if channels is not None else old.channels,
-            bit_depth=bit_depth if bit_depth is not None else old.bit_depth,
-            color_space=color_space if color_space is not None else old.color_space,
-        )
+        if channels is not None:
+            out.set_format_override("channels", channels)
+        if bit_depth is not None:
+            out.set_format_override("bit_depth", bit_depth)
+        if color_space is not None:
+            out.set_format_override("color_space", color_space)
+        self._sync_format_overrides_ui(out)
+
+    def _reset_format_field(self, field: str):
+        """Clear one override so the value falls back to the LayerTree default."""
+        out = self._current_output_tex
+        if self._updating or not out:
+            return
+        out.reset_format_override(field)
+        self._sync_format_overrides_ui(out)
+        self._commit_output_format_change(out)
+
+    def _sync_format_overrides_ui(self, out: OutputTexture):
+        fmt = out.texture_format
         effective = out.get_effective_format()
-        self.out_format_warn.setVisible(effective.channels != out.texture_format.channels)
-        self.out_format_effective_lbl.setText(f"Effective: {effective.describe()}")
+        overridden = effective.channels != fmt.channels
+        self.out_format_warn.setVisible(overridden)
+        self.out_format_warn.setToolTip(
+            "Overridden by grayscale layer stack (R)" if overridden else "Manual format"
+        )
+        self.out_format_effective_lbl.setText(
+            f"Effective: {effective.describe()}"
+            + (" (stack override)" if overridden else "")
+        )
+        default = out.get_default_format()
+        self._updating = True
+        try:
+            self.out_channels_combo.setCurrentText(fmt.channels)
+            self.out_bitdepth_combo.setCurrentText(
+                next(label for label, depth in BIT_DEPTH_LABELS.items() if depth == fmt.bit_depth)
+            )
+            self.out_colorspace_combo.setCurrentText(fmt.color_space)
+        finally:
+            self._updating = False
+        self.out_channels_reset.setVisible("channels" in out.format_overrides)
+        self.out_bitdepth_reset.setVisible("bit_depth" in out.format_overrides)
+        self.out_colorspace_reset.setVisible("color_space" in out.format_overrides)
+        self.out_channels_combo.setToolTip(f"Default: {default.describe()}.")
         out.preview_image = None
+        self._commit_output_format_change(out)
+
+    def _commit_output_format_change(self, out: OutputTexture):
         win = self.window()
         layer_tree = getattr(win, "layer_tree", None)
         if layer_tree is not None:

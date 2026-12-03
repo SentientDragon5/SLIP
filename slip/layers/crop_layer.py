@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QComboBox, QPushButton
 )
 from slip.layers.transform_layer import TransformLayer
+from slip.core.auto_crop import recommend_crop
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_row, make_reset_btn
 )
@@ -41,6 +42,7 @@ class CropLayer(TransformLayer):
         "x", "y", "scale_x", "scale_y", "rotation",
         "aspect_preset", "dim_opacity"
     )
+    YAML_KEYS = ("width", "height")
 
     def __init__(self, name: str = "Crop", width: int = 0, height: int = 0):
         super().__init__(name=name)
@@ -160,9 +162,18 @@ class CropLayer(TransformLayer):
             self.set_aspect_preset(text)
             # Preset drives the size link state: Freeform unlocks, ratios lock
             size_edit.set_locked(text != "Freeform")
+            aspect_reset.setVisible(text != "Freeform")
 
         aspect_combo.currentTextChanged.connect(on_aspect_changed)
-        layout.addWidget(inspector_row("Aspect Ratio", aspect_combo))
+
+        def reset_aspect():
+            aspect_combo.setCurrentText("Freeform")
+            self.set_aspect_preset("Freeform")
+            size_edit.set_locked(False)
+
+        aspect_reset = make_reset_btn(reset_aspect, "Reset Aspect Ratio to Freeform")
+        aspect_reset.setVisible(self.aspect_preset != "Freeform")
+        layout.addWidget(inspector_row("Aspect Ratio", aspect_combo, aspect_reset))
 
         # Crop Size: editable pixel dimensions with aspect-ratio lock
         size_edit = Vector2Edit(
@@ -199,6 +210,11 @@ class CropLayer(TransformLayer):
         size_edit.valueChanged.connect(lambda *_: update_reset_visibility())
         layout.addWidget(inspector_row("Size", size_edit, size_reset))
 
+        recommend_btn = QPushButton("Recommend from Preview")
+        recommend_btn.setToolTip("Frame the visually interesting content automatically")
+        recommend_btn.clicked.connect(lambda: self._apply_recommended_crop(widget))
+        layout.addWidget(recommend_btn)
+
         # Real-time synchronization when gizmo, presets, or undo change the crop size
         def sync_size():
             if getattr(widget, "_internal_updating", False):
@@ -229,6 +245,25 @@ class CropLayer(TransformLayer):
             layout.addWidget(transform_widget)
 
         return widget
+
+    def _apply_recommended_crop(self, widget):
+        """Frame the current composite's content with the auto-crop recommendation."""
+        win = widget.window()
+        canvas = getattr(win, "canvas", None)
+        img = getattr(canvas, "_last_composite_img", None)
+        if img is None or img.isNull():
+            return
+        tree = getattr(win, "layer_tree", None)
+        doc_w = tree.width if tree is not None else img.width()
+        doc_h = tree.height if tree is not None else img.height()
+        ratio = next((r for name, r in ASPECT_RATIO_PRESETS if name == self.aspect_preset), None)
+        rec = recommend_crop(img, aspect=ratio)
+        self.set_size(rec.width, rec.height)
+        self.set_scale(1.0, 1.0)
+        self.set_position(
+            rec.left + rec.width / 2.0 - doc_w / 2.0,
+            rec.top + rec.height / 2.0 - doc_h / 2.0,
+        )
 
     def clone(self) -> "CropLayer":
         new_l = super().clone()

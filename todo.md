@@ -93,9 +93,9 @@
 ## 6. Variables System, Graph Engine & Outputs Tab
 Lets change the current "texture picker" into a variables tab. lets add buttons at the top for add new variable (drop down of each type of variable, foldable group) like a shader editor. Textures should auto be added to the variables in a "Textures" group. currently the only variable type should be textures. the project should start with an output texture that is the current workspace
 An output texture is a collection of layers with inputs (the current layer tree). there should always be a currently selected output texture, which is in view, if there is no current output texture then show the welcome screen
-- [ ] Dedicated Outputs Tab (New Pane):
-  - [ ] Create dedicated dockable pane for project output targets.
-  - [ ] Support flexible output formats (primarily output textures as PNG, multi-pass albedo/roughness/metallic maps, data exports).
+- [x] Dedicated Outputs Tab (New Pane):
+  - [x] Create dedicated dockable pane for project output targets.
+  - [x] Support flexible output formats (primarily output textures as PNG, multi-pass albedo/roughness/metallic maps, data exports).
   - [ ] Per-output destination paths, format settings, and batch-render trigger controls.
   - [ ] Canvas settings integrated into main root output texture inspector.
 - [ ] Variables Tab (Refactored Texture Picker):
@@ -174,3 +174,38 @@ lets add a chat window, where an api can be used to chat with an LLM.
 - once that is in, the chat window should be its own separate module that i could easily remove or change later.
 - use from google import genai. research what model is best for this project. the goal is to be editng the YAML
 - we need to pay special care to formatting and validation.
+
+fixes to chat window
+- default to below the variables tab instead.
+- the window layout and what is being shown should be saved locally (not in project file)
+- the context that should be given should include the current output and the yaml.
+- add a settings icon in the top right, that when clicked makes the chat window show the settings including the field for the api key (with a reset button to clear it), other settings include what max size of image to send to llm, and by how much to re scale when sending to api. add a dropdown for the model, and any other must needed settings.
+- in the chat window, each message should save a cache of the yaml (saved in the project folder as in the .saves folder) add a setting for max saves (default to somethning high like 16) and put a "revert undo" button (like the rest of the gui does revert to default). the revertion can be temporary so that it can be reapplied.
+- 
+
+bug
+- change it so that when clicking on an output image should be reletively instantaneous if this is the first time clicking on it.
+- when clicking on an output image, only change to the image if the mouse up is over the button (ex i click to drag the output image onto the tree as a prefab, or i double clickthe output image to view that layertree, ex click once to select, click twice to open, the inspector should show the inspection of the item (ouput image))
+## 8. Layer Reference Docs (for users and the LLM)
+- [ ] Declare each layer property once, with its metadata, on the layer class.
+  - Today a property's range, step and default are typed inline in each inspector call
+    (e.g. `inspector_spin_row("Amount", -1.0, 1.0, 0.05, 0.6, ...)` in `vignette_layer.py`),
+    so the 0.6 default is written twice and nothing outside the inspector knows the range.
+  - Replace that with a `PROPERTIES` declaration per class: name, label, kind (float/int/bool/
+    color/enum), default, min/max/step, enum options, and a one-line description. The class
+    docstring becomes the layer's description.
+- [ ] Everything else reads that one declaration (no hand-written docs to drift out of date):
+  - Inspector rows are generated from it (removes the duplicated ranges/defaults).
+  - YAML validation also checks value ranges, types and enum options, not just key names.
+  - The chat's `layer_catalog()` sends descriptions and ranges, so the model knows what a
+    value means and its scale (e.g. contrast is -1..1, not 0..100).
+  - Godot-style in-editor help: a searchable "Layer Reference" dock, the layer's description
+    in its inspector header, property descriptions as tooltips on inspector labels, and
+    F1 on a layer or a YAML key to open its page.
+  - A generated `docs/layers.md` (and a copy in project folders next to `agents.md`), so
+    external agents such as Claude Code editing a project folder get the same reference.
+- No MCP server or skill needed: the in-app chat already puts the catalog in each prompt,
+  and outside agents only need the generated markdown. Consider MCP only if an external
+  agent should drive the running app later.
+  - we want the docs to be viewable from gh pages. how do we best do this?
+  - we want as identical format to gh pages in the application (offline) how do we best do this?

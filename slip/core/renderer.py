@@ -186,6 +186,22 @@ class SlipRenderer:
                     cropped = active_crop.apply_crop(target)
                     target = cropped if cropped is not target else target
 
+            # A visible Horizon guide overrides the output rotation, levelling
+            # the final composite just as Crop overrides the output bounds.
+            horizons = [
+                v for v in views
+                if getattr(v, "LAYER_TYPE", None) == "Horizon"
+                and getattr(v, "visible", True)
+                and getattr(v, "opacity", 1.0) > 0.0
+                and getattr(v, "apply_to_output", True)
+                and abs(getattr(v, "angle", 0.0)) > 1e-4
+            ]
+            if horizons:
+                if float_stage is not None:
+                    flush_stage()
+                    float_stage = None
+                target = horizons[0].apply_horizon(target)
+
         if float_stage is not None:
             return float_stage
         return target

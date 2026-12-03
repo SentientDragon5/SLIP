@@ -71,6 +71,7 @@ class Slider(QWidget):
         self.setFixedHeight(actual_height)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.SizeHorCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         # Inline edit on double-click
         self.line_edit = QLineEdit(self)
@@ -237,6 +238,7 @@ class Slider(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.setFocus()
             self._is_dragging = True
             pos = event.position() if hasattr(event, "position") else event.pos()
             self._drag_start_x = pos.x()
@@ -270,6 +272,11 @@ class Slider(QWidget):
             event.accept()
 
     def wheelEvent(self, event: QWheelEvent):
+        # Hovering must not change the value: the wheel only adjusts a focused
+        # fill bar. Clicking (or double-clicking) gives it focus.
+        if not (self.hasFocus() or self.line_edit.hasFocus()):
+            event.ignore()
+            return
         delta = event.angleDelta().y()
         if delta != 0:
             step_unit = self._step if self._step > 0 else (1.0 if self._decimals == 0 else 0.05)

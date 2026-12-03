@@ -18,6 +18,18 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 - **License**: BSD 3-Clause License
 - **Usage**: High-performance vectorized numerical operations, 256-level lookup table (LUT) processing for real-time exposure, offset, and gamma color transformations.
 
+### Google Gemini API (`google-genai`)
+- **Author/Maintainer**: Google LLC
+- **Website**: [https://ai.google.dev/](https://ai.google.dev/)
+- **License**: Apache 2.0 (client library); API use subject to Google's terms
+- **Usage**: Optional `slip/chat/` panel sends the project YAML to `gemini-3.8-flash` for editing suggestions. The panel is isolated and can be removed without affecting the rest of SLIP.
+
+### keyring
+- **Author/Maintainer**: The keyring developers
+- **Website**: [https://github.com/jaraco/keyring](https://github.com/jaraco/keyring)
+- **License**: MIT License
+- **Usage**: Stores the Gemini API key in the OS-native credential manager (Windows Credential Manager, macOS Keychain, Secret Service).
+
 ---
 
 ## Iconography & Visual Assets

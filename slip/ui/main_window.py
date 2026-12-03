@@ -20,6 +20,7 @@ from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
 from slip.ui.console_panel import ConsolePanel
+from slip.chat import ChatContext, ChatPanel
 
 
 class DocumentSnapshotCommand(QUndoCommand):
@@ -91,6 +92,10 @@ class SlipMainWindow(QMainWindow):
         self.variables_panel.textureSelected.connect(self._on_texture_selected)
         self.variables_panel.outputTextureSelected.connect(self._on_output_texture_selected)
 
+        self.chat.bind_document(
+            self._chat_context, self.layer_tree.validate_yaml, self.text_editor.set_yaml_text
+        )
+
         self.layer_tree.document_resized.connect(lambda *_: self.inspector.refresh())
         self.layer_tree.document_bg_changed.connect(lambda *_: self.inspector.refresh())
         self.layer_tree.output_preview_updated.connect(lambda *_: self.inspector.refresh())
@@ -110,6 +115,12 @@ class SlipMainWindow(QMainWindow):
         self.status_bar.parseStatusClicked.connect(self.text_editor.reveal_problems_or_jump)
 
         self._default_state = self.saveState()
+        saved_state = self.settings.value("window/state")
+        saved_geometry = self.settings.value("window/geometry")
+        if saved_geometry:
+            self.restoreGeometry(saved_geometry)
+        if saved_state:
+            self.restoreState(saved_state)
 
     def _update_status_bar_last_action(self, index=0):
         if self.undo_stack.canUndo():
@@ -496,8 +507,11 @@ class SlipMainWindow(QMainWindow):
         return True
 
     def closeEvent(self, event):
-        """Intercept window close to protect unsaved work."""
+        """Intercept window close to protect unsaved work and persist local layout."""
         if self._maybe_save_changes():
+            self.chat.shutdown()
+            self.settings.setValue("window/state", self.saveState())
+            self.settings.setValue("window/geometry", self.saveGeometry())
             event.accept()
         else:
             event.ignore()
@@ -660,6 +674,25 @@ class SlipMainWindow(QMainWindow):
         self.act_snap.setShortcut(QKeySequence("Ctrl+Shift+;"))
         self.act_snap.toggled.connect(self._toggle_snapping)
 
+        # Before/After comparison: bypass modes and presentation modes.
+        self.view_menu.addSeparator()
+        self.act_bypass_all = self.view_menu.addAction(
+            "&Bypass All Edits (Raw Source)", self._toggle_bypass_all, "Ctrl+B"
+        )
+        self.act_bypass_all.setCheckable(True)
+        self.act_bypass_active = self.view_menu.addAction(
+            "Bypass &Active Layer", self._toggle_bypass_active, "Ctrl+Shift+B"
+        )
+        self.act_bypass_active.setCheckable(True)
+        self.act_split = self.view_menu.addAction(
+            "&Split Comparison", lambda: self._set_comparison_mode("split")
+        )
+        self.act_split.setCheckable(True)
+        self.act_onion = self.view_menu.addAction(
+            "&Onion Skin", lambda: self._set_comparison_mode("onion")
+        )
+        self.act_onion.setCheckable(True)
+
         # GPU compositing is on by default (Phase 4 benchmarks: 1.8x-44x vs CPU
         # at 1080p-8K, parity green on AMD and NVIDIA); CPU stays the oracle and
         # the automatic fallback.
@@ -679,6 +712,20 @@ class SlipMainWindow(QMainWindow):
             self.canvas.snapping_engine.enabled = checked
             if not checked and hasattr(self.canvas, "snap_indicator"):
                 self.canvas.snap_indicator.clear()
+
+    def _toggle_bypass_all(self, checked: bool):
+        self.canvas.set_bypass_all(checked)
+
+    def _toggle_bypass_active(self, checked: bool):
+        self.canvas.set_bypass_active(checked)
+
+    def _set_comparison_mode(self, mode: str):
+        """Toggle split/onion presentation; selecting the active one turns it off."""
+        current = self.canvas.comparison_state.mode
+        new_mode = "off" if current == mode else mode
+        self.act_split.setChecked(new_mode == "split")
+        self.act_onion.setChecked(new_mode == "onion")
+        self.canvas.set_comparison_mode(new_mode)
 
     def _toggle_gpu_renderer(self, checked: bool):
         self.settings.setValue("renderer/use_gpu", bool(checked))
@@ -743,11 +790,29 @@ class SlipMainWindow(QMainWindow):
         self.resizeDocks([dock_console], [160], Qt.Vertical)
         dock_console.hide()
 
+        # 5. Gemini chat (standalone slip.chat package), hidden until requested.
+        self.chat = ChatPanel(self)
+        # Docked directly below the Variables panel (left column), hidden by default.
+        dock_chat = self._add_dock("Chat", "Dock_Chat", self.chat, Qt.LeftDockWidgetArea, min_w=240)
+        self.splitDockWidget(dock_variables, dock_chat, Qt.Vertical)
+        self.resizeDocks([dock_chat], [220], Qt.Vertical)
+        dock_chat.hide()
+
         self.resizeDocks([dock_variables, dock_hierarchy, dock_inspector], [260, 260, 260], Qt.Horizontal)
 
         self.win_menu.addSeparator()
         self.win_menu.addAction("Reset Layout", lambda: self.restoreState(self._default_state))
         self._update_dock_titlebars()
+
+    def _chat_context(self) -> ChatContext:
+        """Snapshot what the chat assistant sees: active output, its YAML, and preview."""
+        out = self.layer_tree.active_output
+        return ChatContext(
+            output_name=out.name if out is not None else "",
+            yaml_text=self.text_editor.editor.toPlainText(),
+            image=getattr(self.canvas, "_last_composite_img", None),
+            project_path=self.current_project_path,
+        )
 
     def showEvent(self, event):
         super().showEvent(event)

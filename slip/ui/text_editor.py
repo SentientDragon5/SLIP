@@ -779,12 +779,33 @@ class LayerTextEditor(QWidget):
             line = (pm.line + 1) if pm else None
             self.parseStatusChanged.emit(False, 1)
 
-    def _apply_text_to_backend(self):
+    def set_yaml_text(self, text: str) -> bool:
+        """Replace editor content with externally supplied, validated YAML and apply it.
+
+        Used by the chat panel: nothing reaches the document unless PyYAML first
+        parses the complete replacement into a mapping or list. Returns True when
+        the document accepted the text, False when parsing or validation rejected it.
+        """
+        try:
+            parsed = yaml.safe_load(text)
+        except yaml.YAMLError:
+            return False
+        if not isinstance(parsed, (dict, list)):
+            return False
+
+        self._is_syncing_from_backend = True
+        try:
+            self.editor.setPlainText(text)
+        finally:
+            self._is_syncing_from_backend = False
+        return self._apply_text_to_backend()
+
+    def _apply_text_to_backend(self) -> bool:
         """Apply current text to backend LayerTree via diff-aware reconciliation."""
         self._debounce_timer.stop()
         text = self.editor.toPlainText().strip()
         if not text:
-            return
+            return False
 
         ok, errors = self.layer_tree.apply_yaml(text)
         if ok:
@@ -792,6 +813,7 @@ class LayerTextEditor(QWidget):
             self.editor.clear_error_line()
             self._set_status_ok()
             self.stateCommitted.emit("Edit YAML")
+            return True
         else:
             if isinstance(errors, dict):
                 errors = [errors]
@@ -804,6 +826,7 @@ class LayerTextEditor(QWidget):
             if errors and errors[0].get("line"):
                 self.editor.set_error_line(errors[0]["line"])
             self._set_status_error(errors)
+            return False
 
     def _set_status_ok(self):
         self.status_lbl.setText("Synced")

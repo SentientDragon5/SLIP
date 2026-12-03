@@ -12,11 +12,13 @@ from slip.layers.saturation_layer import SaturationLayer
 from slip.layers.colorize_layer import ColorizeLayer
 from slip.layers.remove_background_layer import RemoveBackgroundLayer
 from slip.layers.color_grading_layer import ColorGradingLayer
+from slip.layers.skin_tone_layer import SkinToneLayer
 from slip.layers.tint_layer import TintLayer
 from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
 from slip.layers.invert_layer import InvertLayer
 from slip.layers.vignette_layer import VignetteLayer
 from slip.layers.guides_layer import GuidesLayer
+from slip.layers.horizon_layer import HorizonLayer
 from slip.layers.crop_layer import CropLayer
 from slip.layers.black_point_layer import BlackPointLayer
 from slip.layers.normal_map_layer import NormalMapLayer
@@ -35,11 +37,13 @@ BUILTIN_LAYER_CLASSES = [
     ColorizeLayer,
     RemoveBackgroundLayer,
     ColorGradingLayer,
+    SkinToneLayer,
     TintLayer,
     BrightnessContrastLayer,
     InvertLayer,
     VignetteLayer,
     GuidesLayer,
+    HorizonLayer,
     BlackPointLayer,
     NormalMapLayer,
     HeightmapLayer,
@@ -78,6 +82,29 @@ def get_layer_class_for_file(file_path: str, layer_classes: list[type[BaseLayer]
     return None
 
 
+def layer_class_for_type(type_name: str, layer_classes: list[type[BaseLayer]] = None) -> type[BaseLayer] | None:
+    """Resolve a YAML layer `type` string to its layer class, or None if unknown."""
+    if layer_classes is None:
+        layer_classes = discover_layer_types()
+
+    type_str = str(type_name).lower().replace(" ", "_")
+    if type_str in ("group", "group_layer", "folder"):
+        return GroupLayer
+    if type_str in ("image", "import", "import_layer", "image_layer"):
+        return ImportLayer
+    if type_str in ("transform", "transform_layer"):
+        return TransformLayer
+    if type_str in ("solid", "base", "base_layer", "solid_layer"):
+        return BaseLayer
+    for cls in layer_classes:
+        cand1 = getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_")
+        cand2 = cls.__name__.lower()
+        cand3 = cand2.replace("layer", "")
+        if type_str in (cand1, cand2, cand3):
+            return cls
+    return None
+
+
 def create_layer_from_dict(d: dict, layer_classes: list[type[BaseLayer]] = None) -> BaseLayer | None:
     """Instantiate a concrete layer or group hierarchy from a serialized dictionary."""
     if not isinstance(d, dict):
@@ -87,26 +114,7 @@ def create_layer_from_dict(d: dict, layer_classes: list[type[BaseLayer]] = None)
         layer_classes = discover_layer_types()
 
     type_str = str(d.get("type", "")).lower().replace(" ", "_")
-
-    # Match class
-    target_cls = None
-    if type_str in ("group", "group_layer", "folder"):
-        target_cls = GroupLayer
-    elif type_str in ("image", "import", "import_layer", "image_layer"):
-        target_cls = ImportLayer
-    elif type_str in ("transform", "transform_layer"):
-        target_cls = TransformLayer
-    elif type_str in ("solid", "base", "base_layer", "solid_layer"):
-        target_cls = BaseLayer
-    else:
-        for cls in layer_classes:
-            cand1 = getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_")
-            cand2 = cls.__name__.lower()
-            cand3 = cand2.replace("layer", "")
-            if type_str in (cand1, cand2, cand3):
-                target_cls = cls
-                break
-
+    target_cls = layer_class_for_type(type_str, layer_classes)
     if target_cls is None:
         raise ValueError(
             f"Unknown layer type '{type_str}' in serialized layer data "

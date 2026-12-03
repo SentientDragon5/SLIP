@@ -225,8 +225,8 @@ class GpuRenderer:
         if shader_file:
             return self._render_adjustment(view, shader_file, accumulated)
 
-        if layer_type == "Crop":
-            return accumulated  # no in-frame rendering (CPU renderer no-op too)
+        if layer_type in ("Crop", "Horizon"):
+            return accumulated  # guide/boundary layers are output-boundary transforms (CPU no-op too)
 
         if layer_type == "Render Texture":
             nested_spec = getattr(view, "nested_spec", None)
@@ -491,6 +491,25 @@ class GpuRenderer:
         program["u_opacity"].value = float(view.opacity)
         return {"u_strength", "u_invert", "u_opacity"}
 
+    def _bind_skin_tone(self, program, view, size) -> set[str] | None:
+        if (
+            not getattr(view, "visible", True) or float(view.opacity) <= 0.0
+            or float(view.strength) <= 0.0
+            or (abs(float(view.saturation)) < 1e-4 and abs(float(view.warmth)) < 1e-4)
+        ):
+            return None  # mirrors SkinToneLayer._is_noop()
+        program["u_hue_center"].value = float(view.hue_center)
+        program["u_hue_range"].value = max(1.0, float(view.hue_range))
+        program["u_min_saturation"].value = max(0.0, float(view.min_saturation))
+        program["u_saturation"].value = float(view.saturation)
+        program["u_warmth"].value = float(view.warmth)
+        program["u_strength"].value = float(view.strength)
+        program["u_opacity"].value = float(view.opacity)
+        return {
+            "u_hue_center", "u_hue_range", "u_min_saturation", "u_saturation",
+            "u_warmth", "u_strength", "u_opacity",
+        }
+
     def _bind_upscale(self, program, view, size) -> set[str] | None:
         if abs(view.scale_x - 1.0) <= 1e-6 and abs(view.scale_y - 1.0) <= 1e-6:
             return None  # CPU UpscaleLayer.render() no-op at identity scale
@@ -650,4 +669,5 @@ _UNIFORM_BINDERS = {
     "Heightmap": GpuRenderer._bind_heightmap,
     "Normal Map": GpuRenderer._bind_normal_map,
     "Upscale": GpuRenderer._bind_upscale,
+    "Skin Tone": GpuRenderer._bind_skin_tone,
 }

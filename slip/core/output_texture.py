@@ -1,5 +1,7 @@
 """SLIP Output Texture: a named layer-tree composition with canvas & export settings."""
 
+from dataclasses import replace
+
 from PySide6.QtGui import QColor, QImage
 from slip.layers.base_layer import BaseLayer
 from slip.layers.group_layer import GroupLayer
@@ -7,6 +9,9 @@ from slip.core.texture_format import TextureFormat
 
 # Layer types whose full-strength effect renders single-channel (grayscale) output.
 GRAYSCALE_LAYER_TYPES = frozenset({"Heightmap"})
+
+# Fields a project can override on top of the LayerTree's default output format.
+FORMAT_FIELDS = ("channels", "bit_depth", "color_space")
 
 
 class OutputTexture:
@@ -35,8 +40,53 @@ class OutputTexture:
         self.is_canvas_established: bool = bool(is_canvas_established)
         self.exports: bool = bool(exports)
         self.dims_manual: bool = bool(dims_manual)
-        self.texture_format: TextureFormat = TextureFormat()
+        # Document-level default (owned by LayerTree) plus only the fields the
+        # user explicitly overrode. This keeps YAML to a minimal override map.
+        self._default_format = TextureFormat()
+        self.format_overrides: dict[str, object] = {}
         self.preview_image: QImage | None = None
+
+    @property
+    def texture_format(self) -> TextureFormat:
+        """Declared format: LayerTree default with this output's overrides applied."""
+        return replace(self._default_format, **self.format_overrides)
+
+    @texture_format.setter
+    def texture_format(self, fmt: TextureFormat):
+        """Legacy assignment: record each field that differs from the default."""
+        self.set_overrides_from_format(fmt)
+
+    def get_default_format(self) -> TextureFormat:
+        return self._default_format
+
+    def set_default_format(self, fmt: TextureFormat):
+        """Adopt a new document default, dropping overrides that now match it."""
+        self._default_format = fmt
+        self.format_overrides = {
+            k: v for k, v in self.format_overrides.items()
+            if v != getattr(fmt, k)
+        }
+
+    def set_format_override(self, field: str, value):
+        """Override one format field; setting it back to the default clears it."""
+        if field not in FORMAT_FIELDS:
+            raise ValueError(f"Unknown format field {field!r}")
+        # Validate through TextureFormat before storing.
+        replace(self._default_format, **{**self.format_overrides, field: value})
+        if value == getattr(self._default_format, field):
+            self.format_overrides.pop(field, None)
+        else:
+            self.format_overrides[field] = value
+
+    def reset_format_override(self, field: str):
+        self.format_overrides.pop(field, None)
+
+    def set_overrides_from_format(self, fmt: TextureFormat):
+        """Record every field of `fmt` that differs from the document default."""
+        self.format_overrides = {
+            k: getattr(fmt, k) for k in FORMAT_FIELDS
+            if getattr(fmt, k) != getattr(self._default_format, k)
+        }
 
     def all_layers(self) -> list[BaseLayer]:
         """Return a flat list of all layers in this output texture."""
@@ -67,9 +117,8 @@ class OutputTexture:
             d["exports"] = False
         if self.dims_manual:
             d["dims_manual"] = True
-        fmt_dict = self.texture_format.to_dict()
-        if fmt_dict:
-            d["format"] = fmt_dict
+        if self.format_overrides:
+            d["format"] = dict(self.format_overrides)
         if self.layers:
             d["layers"] = [l.to_dict() for l in self.layers]
         return d
@@ -88,9 +137,13 @@ class OutputTexture:
                 self.dims_manual = val
                 changed = True
         if "format" in data:
-            new_fmt = TextureFormat.from_dict(data["format"])
-            if new_fmt != self.texture_format:
-                self.texture_format = new_fmt
+            fmt_data = data["format"]
+            new_fmt = TextureFormat.from_dict(fmt_data)
+            before = dict(self.format_overrides)
+            for field in FORMAT_FIELDS:
+                if field in fmt_data:
+                    self.set_format_override(field, getattr(new_fmt, field))
+            if self.format_overrides != before:
                 changed = True
         return changed
 
@@ -105,12 +158,31 @@ class OutputTexture:
                 return l
         return None
 
+    def get_visible_horizon(self) -> BaseLayer | None:
+        """First visible Horizon guide that levels the output, or None."""
+        for l in self.all_layers():
+            if (
+                getattr(l, "LAYER_TYPE", None) == "Horizon"
+                and getattr(l, "visible", True)
+                and getattr(l, "opacity", 1.0) > 0
+                and getattr(l, "apply_to_output", True)
+            ):
+                return l
+        return None
+
     def get_effective_dimensions(self) -> tuple[int, int]:
-        """Dimensions of this output's rendered result: crop window size when a visible crop exists, else canvas size."""
+        """Dimensions of this output's rendered result.
+
+        Crop defines the output window (top priority); otherwise a visible
+        Horizon guide rotates the output and expands its bounding box.
+        """
         crop = self.get_visible_crop()
         if crop is not None:
             crop_w, crop_h = crop.get_window_size()
             return max(1, int(round(crop_w))), max(1, int(round(crop_h)))
+        horizon = self.get_visible_horizon()
+        if horizon is not None:
+            return horizon.get_output_size(int(self.width), int(self.height))
         return int(self.width), int(self.height)
 
     def is_grayscale_stack(self) -> bool:

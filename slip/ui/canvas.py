@@ -14,6 +14,8 @@ from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
 from slip.ui.crop_overlay import CropOverlayItem
+from slip.ui.horizon_overlay import HorizonOverlayItem
+from slip.ui.comparison import ComparisonState, ComparisonItem, comparison_layers
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
 from slip.ui.status_bar import SlipStatusBar
 
@@ -216,6 +218,16 @@ class CanvasView(QGraphicsView):
         self.crop_overlay = CropOverlayItem(self)
         self.scene().addItem(self.crop_overlay)
 
+        self.horizon_overlay = HorizonOverlayItem(self)
+        self.scene().addItem(self.horizon_overlay)
+
+        # Before/After comparison (bypass modes + split/onion presentation).
+        self.comparison_state = ComparisonState()
+        self.comparison_item = ComparisonItem()
+        self.scene().addItem(self.comparison_item)
+        self._comparison_thread = None
+        self._comparison_request_id = 0
+
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
@@ -265,8 +277,15 @@ class CanvasView(QGraphicsView):
         if layer_tree.active_output is not None and layer_tree.width > 0 and layer_tree.height > 0:
             self.set_canvas_size(layer_tree.width, layer_tree.height, recenter=True)
         if hasattr(self, "crop_overlay"):
-            self.crop_overlay.update_overlay()
+            self._update_canvas_overlays()
         self.render_composite(immediate=True)
+
+    def _update_canvas_overlays(self):
+        """Refresh all guide/boundary overlays together (crop window and horizon)."""
+        if hasattr(self, "crop_overlay"):
+            self.crop_overlay.update_overlay()
+        if hasattr(self, "horizon_overlay"):
+            self.horizon_overlay.update_overlay()
 
     def _on_active_output_changed(self, active_output):
         """Switch canvas view to the newly selected OutputTexture, or show Welcome Screen if None."""
@@ -278,6 +297,7 @@ class CanvasView(QGraphicsView):
 
         self.bg_color = active_output.bg_color
         self.set_canvas_size(active_output.width, active_output.height, recenter=True)
+        self._update_canvas_overlays()
         self._update_empty_state()
 
     def _on_selection_changed(self, selected: list):
@@ -286,7 +306,7 @@ class CanvasView(QGraphicsView):
             self.snap_indicator.clear()
         self.gizmo.set_target_layer(target)
         if hasattr(self, "crop_overlay"):
-            self.crop_overlay.update_overlay()
+            self._update_canvas_overlays()
 
     def _on_tree_changed(self):
         # Tree hierarchy changes (add, remove, reorder)
@@ -306,13 +326,14 @@ class CanvasView(QGraphicsView):
         if self.gizmo.layer and (node is None or node == self.gizmo.layer):
             self.gizmo.update_geometry()
         if hasattr(self, "crop_overlay"):
-            self.crop_overlay.update_overlay()
+            self._update_canvas_overlays()
 
         self.request_render(delay_ms=self._throttle_interval_ms)
 
     def _on_doc_resized(self, w: int, h: int):
         should_recenter = not self._has_initial_centered
         self.set_canvas_size(w, h, recenter=should_recenter)
+        self._update_canvas_overlays()
 
     def _on_doc_bg_changed(self, color: QColor | None):
         self.set_canvas_bg(color)
@@ -368,10 +389,18 @@ class CanvasView(QGraphicsView):
         if self.layer_tree and self.layer_tree.active_output is None:
             return
 
+        root_layers = self.layer_tree.root_layers if self.layer_tree else []
         self._render_request_id += 1
+        self._render_thread.submit(
+            self._build_composite_spec(root_layers), self._render_request_id
+        )
+        if self._comparison_active():
+            self._submit_comparison_request(root_layers)
+
+    def _build_composite_spec(self, layers) -> RenderSpec:
         active_output = self.layer_tree.active_output if self.layer_tree else None
-        spec = RenderSpec.from_layers(
-            self.layer_tree.root_layers if self.layer_tree else [],
+        return RenderSpec.from_layers(
+            layers,
             self.canvas_width,
             self.canvas_height,
             self.bg_color,
@@ -379,7 +408,58 @@ class CanvasView(QGraphicsView):
             outputs=self.layer_tree.output_textures if self.layer_tree else None,
             owner_output=active_output.name if active_output is not None else None,
         )
-        self._render_thread.submit(spec, self._render_request_id)
+
+    def _comparison_active(self) -> bool:
+        state = self.comparison_state
+        return state.mode != "off" or state.bypass_all or state.bypass_active
+
+    def _ensure_comparison_thread(self):
+        if self._comparison_thread is None:
+            from slip.core.render_thread import RenderThread
+
+            self._comparison_thread = RenderThread()
+            self._comparison_thread.render_done.connect(self._on_comparison_done)
+            self._comparison_thread.render_failed.connect(self._on_comparison_failed)
+            self._comparison_thread.start()
+
+    def _submit_comparison_request(self, root_layers):
+        self._ensure_comparison_thread()
+        primary = self.gizmo.layer if getattr(self.gizmo, "layer", None) else None
+        layers = comparison_layers(root_layers, self.comparison_state, primary)
+        self._comparison_request_id += 1
+        self._comparison_thread.submit(
+            self._build_composite_spec(layers), self._comparison_request_id
+        )
+
+    def _on_comparison_done(self, image: QImage, seq: int):
+        if seq >= self._comparison_request_id and not image.isNull():
+            full = getattr(self, "_last_composite_img", None)
+            if full is None or full.isNull():
+                full = QImage()
+            self.comparison_item.set_images(full, image)
+
+    def _on_comparison_failed(self, message: str, seq: int):
+        print(f"[SLIP] Comparison render failed: {message}", file=sys.stderr)
+
+    # ------------------------------------------------------------------
+    # Before/After comparison controls
+    # ------------------------------------------------------------------
+
+    def set_bypass_all(self, enabled: bool):
+        self.comparison_state.bypass_all = bool(enabled)
+        self._refresh_comparison()
+
+    def set_bypass_active(self, enabled: bool):
+        self.comparison_state.bypass_active = bool(enabled)
+        self._refresh_comparison()
+
+    def set_comparison_mode(self, mode: str):
+        self.comparison_state.mode = mode if mode in ("off", "split", "onion") else "off"
+        self._refresh_comparison()
+
+    def _refresh_comparison(self):
+        self.comparison_item.set_state(self.comparison_state)
+        self.render_composite(immediate=True)
 
     def _present_composite(self, comp: QImage, req_id: int, tag: str):
         """Apply a completed composite to the canvas.
@@ -391,8 +471,10 @@ class CanvasView(QGraphicsView):
         if req_id >= self._last_rendered_id and not comp.isNull():
             self._last_rendered_id = req_id
             self._last_composite_img = comp.copy()
+            if hasattr(self, "comparison_item"):
+                self.comparison_item.set_images(comp, self.comparison_item.compare_image())
             if hasattr(self, "crop_overlay"):
-                self.crop_overlay.update_overlay()
+                self._update_canvas_overlays()
             if self.layer_tree and self.layer_tree.active_output is not None:
                 self.layer_tree.active_output.preview_image = comp.copy()
                 self.layer_tree.output_preview_updated.emit(self.layer_tree.active_output)
@@ -440,10 +522,12 @@ class CanvasView(QGraphicsView):
 
     def _shutdown_render_thread(self):
         """Stop the render thread cleanly at application shutdown."""
-        if getattr(self, "_render_thread", None) is not None:
-            self._render_thread.stop()
-            self._render_thread.wait(2000)
-            self._render_thread = None
+        for attr in ("_render_thread", "_comparison_thread"):
+            thread = getattr(self, attr, None)
+            if thread is not None:
+                thread.stop()
+                thread.wait(2000)
+                setattr(self, attr, None)
 
     def render_composite(self, immediate: bool = False):
         """Re-composite all visible layers via the persistent render thread.
