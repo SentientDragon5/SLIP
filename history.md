@@ -232,7 +232,7 @@ During interactive testing with multi-megapixel images and rapid slider tweaks, 
 
 ## 6. Race-Free Rendering Foundation (Phase 0 — GPU Shader Preparation)
 
-Research and groundwork for GPU shader rendering (see [`shader_plan.md`](file:///c:/Users/Logan/Logan/Github/SLIP/shader_plan.md)). This phase contains no GPU code; it makes rendering race-free and refresh-guaranteed before any shader work.
+Research and groundwork for GPU shader rendering (the phased plan, now complete, is summarized in the sections below). This phase contains no GPU code; it makes rendering race-free and refresh-guaranteed before any shader work.
 
 ### Problems Fixed
 * **Live-reference race (latent)**: `AsyncRenderTask` held live layer references and read them on a `QThreadPool` thread while the GUI thread mutated the same objects during inspector edits and gizmo drags. With future GPU texture caches this would cause permanently stale results.
@@ -352,3 +352,42 @@ Research and groundwork for GPU shader rendering (see [`shader_plan.md`](file://
 * **Fail Fast cleanup**: `create_layer_from_dict` no longer silently falls back to a no-op `BaseLayer` for unknown layer type strings - it raises `ValueError` naming the unknown type and layer, which surfaces as an explicit load failure instead of a silently corrupted document. `TextureFormat.from_dict` no longer swallows `TypeError/ValueError` into the default format (malformed `format` data fails the load loudly). The variables panel preview render and crop-preview application no longer wrap `except Exception` (rendering errors propagate to the boundary handler instead of leaving stale/empty thumbnails).
 * **Fixed regression**: an earlier edit consumed the `def update_state` boundary in `LayerItemWidget` while inserting the inline-rename methods, fusing its body into `_commit_rename` and breaking outliner row state updates; the method boundary is restored.
 * **Tests** (`tests/test_layer_registry.py`, 4 tests): registry returns builtin classes including non-menu layers, known type-string mapping, unknown-type `ValueError`, and `TextureFormat.from_dict` rejecting invalid data. Full suite: 106 passing. Load profile unchanged in the parts that matter (synchronous PNG decode is inherent work; the redundant discovery scan is gone).
+
+## 7. Redundancy Pass
+
+* **Dead code**: unreferenced helpers deleted (`render_svg_icon`, `get_layer_icon`, `inspector_text_row`, `_on_image_loaded`, `channel_count`, the sRGB u8 tables, `Slider.get_value` / `setCornerMode`) plus stale `__pycache__`.
+* **Shared layer math**: `slip/layers/image_math.py` (`bgra_view`, `rec601_luma`, `blend_opacity`) and `common.glsl`'s `rec601()` are the only places the Rec.601 weights and opacity blend live; all 12 adjustment layers use them.
+* **Shaders wherever possible**: `UpscaleLayer` runs as `upscale.frag`; variables-panel previews render on a `PreviewThread` instead of the GUI thread; nested Render Texture specs render on the GPU through a size-keyed FBO pool.
+* **UI cohesion**: `VariableCardBase` replaces the twin output/texture card classes; inspector thumbnails use the shared `render_thumbnail()`; hex literals moved to `theme.py` tokens.
+* **`layer_tree.py` split**: `slip/core/output_texture.py` (model) and `slip/core/layer_yaml.py` (YAML serialize/apply/validate), re-exported from `layer_tree.py` (1755 -> 747 lines).
+* **Renderer consolidation**: `iter_composite_layers()` in `renderer.py` is the one ordering/visibility helper for both the CPU and GPU renderers.
+
+## 8. Retouching, Comparison & Output Overrides
+
+* **Skin Tone layer**: targeted hue/saturation adjustment weighted toward warm skin tones, with a GPU shader and parity test (`tests/test_skin_tone.py`).
+* **Before / after comparison** (`slip/ui/comparison.py`): bypass all layers or only the active layer, plus split-slider and onion-skin modes (`tests/test_comparison.py`).
+* **Output format overrides**: an output's default format comes from the layer tree; a manual value is an override with the usual reset arrow, saved to YAML only when it differs (`tests/test_format_overrides.py`).
+* **Prefabs**: "Add as Layer" on an output card instantiates it as a Render Texture layer with per-instance property overrides that do not mutate the source (`tests/test_prefab_overrides.py`).
+* **Output card clicks**: select on mouse-up only when released over the card, double-click opens the output's layer tree, a drag does not select (`tests/test_output_card_interaction.py`).
+* **YAML shows overrides only**: `BaseLayer.to_dict()` writes a property only when it differs from the class default.
+
+## 9. Console, Chat Assistant & Layer Reference
+
+* **Console dock** (`slip/ui/console_panel.py`): captures `sys.stdout` / `sys.stderr` in-process, timestamps each line, shows stderr in the theme red, marshals worker-thread prints to the GUI thread, caps at 5000 blocks (`tests/test_console.py`).
+* **Chat assistant** (`slip/chat/`, a self-contained module): Gemini via `google-genai`, API key stored with `keyring`. Context is the active output's YAML and preview image. Replies are schema-validated YAML; invalid YAML is sent back for a fix before anything is applied. Every applied change is saved to the project's `.saves/` (max saves setting, default 16) and can be reverted and reapplied. Settings view: API key with reset, model, max image size and rescale, and a Usage section (context window fill, tokens per request and per session, as reported by the API). A suggestion box shows on an empty chat; a "thinking" indicator streams the model's thought summaries and the current phase.
+* **Layer properties declared once**: every serialized attribute is a `Prop` in the class's `PROPERTIES` (`slip/layers/properties.py`) with description, default and range. That one declaration generates simple inspectors, YAML validation (unknown keys, types, ranges, choices), the chat catalog, and the docs.
+* **Layer reference**: `docs/layers/` holds Godot-style class pages (Inherits / Inherited By, properties table, descriptions) generated by `python -m slip.layers.reference`; a test fails while they are stale. The in-app Layer Reference dock is searchable, opens with F1 or "View Documentation" in the hierarchy context menu, and tabs beside the canvas.
+* **Layer Actions**: operations that compute values from the image (Horizon `detect`, Crop `recommend`) are an `Action` in the class's `ACTIONS`. One declaration gives the inspector button, the docs "Actions" section, and a step the chat assistant requests instead of guessing values (`slip/core/layer_actions.py`, `tests/test_layer_actions.py`).
+
+## 10. Horizon, Auto Crop & Crop as a Stack Step
+
+* **Auto crop recommendation** (`slip/core/auto_crop.py`): the Crop layer's `recommend` action (`tests/test_auto_crop.py`).
+* **Horizon layer** (`HorizonLayer(CropLayer)`): a level guide that drags vertically, an angle slider that rotates the layers below it live, and auto crop to the largest same-aspect rectangle so no transparent corners are exported.
+* **Horizon detection**: a Hough-style projection sums the signed vertical gradient along candidate lines (coarse +/-15 deg in 0.5 deg steps, then 0.02 deg refinement). The earlier per-column edge centroid was pulled by bright foreground surf and rotated the wrong way; the new detector finds the sea horizon on cluttered seascapes within 0.3 deg (`tests/test_horizon_layer.py`).
+* **Crop overlay follows the stack**: with a layer below the crop selected, the area outside the frame is dimmed with a white border for context; with the crop or anything above it selected (or nothing), only the cropped frame shows. Painting is two vector fills, so it looks the same at every zoom. Root cause of the old "grey disappears when zoomed" and the dimming showing on the wrong layers: the canvas ran with `DontSavePainterState`, so items leaked painter state into each other; the flag is removed and a real-canvas test guards it (`tests/test_crop_overlay.py`).
+
+## 11. Docks, First Image & Responsive Inspector
+
+* **Canvas is a dock**: the central widget is an empty placeholder and the canvas is a closable dock in the same system as every other panel (tabs, pop-out, saved layout; `LAYOUT_STATE_VERSION` bumped so old layouts reset once). The reference dock tabs beside the canvas.
+* **First image**: importing or dropping the first image creates an output texture sized to the image with the image as its layer.
+* **Responsive inspector**: rows switch from side-by-side to stacked when narrow, checkbox labels wrap, and spin boxes have a capped minimum width, so the inspector fits its dock without horizontal scrolling (`tests/test_inspector_fields.py`).

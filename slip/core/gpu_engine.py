@@ -10,7 +10,7 @@ UnsupportedLayerError for the whole frame and the caller renders on CPU.
 
 Blend semantics: raster quads are blended with the W3C compositing spec
 formulas on straight-alpha colors, calibrated to match QPainter exactly
-(including partial alphas and painter opacity; see shader_plan.md Phase 3).
+(including partial alphas and painter opacity; see history.md, Phase 3).
 The accumulation buffer stays premultiplied.
 """
 

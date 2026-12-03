@@ -1,199 +1,58 @@
-# SLIP — Active To-Do List
+# SLIP — To-Do
 
-## 1. High-Priority Viewport & Spatial Bug Fixes
-- [ ] Tab Detaching Bug: Fix dock widget undocking logic so tabs drag reliably out of tab groups.
-- [ ] Layer Visibility Toggle: Fix outliner eye-icon toggling bug in `LayerHierarchy`.
-- [ ] Gizmo Anchor Transformation:
-  - [ ] Scale from opposite corner by default; hold `Alt`/`Option` to scale from center.
-  - [ ] Commit transformed gizmo coordinates to Inspector and YAML editor on drag release.
-- [x] Tab Detaching Bug: Fix dock widget undocking logic so tabs drag reliably out of tab groups.
-- [x] Layer Visibility Toggle: Fix outliner eye-icon toggling bug in `LayerHierarchy`.
-- [x] Gizmo Anchor Transformation:
-  - [x] Scale from opposite corner by default; hold `Alt`/`Option` to scale from center.
-  - [x] Commit transformed gizmo coordinates to Inspector and YAML editor on drag release.
-- [x] Snapping Engine:
-  - [x] Implement bounding/center snapping for transform gizmos.
-  - [x] Support snap targets: canvas bounds, layer bounds, and composition guides.
-- [x] lets decouple the transform (and gizmos in general) from the actual rendered image. moving the gizmo should be instantaneous and fluid. the actual image (rendered as close to real time) can lag (because some operations will), but the gizmo (and the User interface as a whole should be decoupled.)
+Open work only. Finished work is recorded in `history.md`.
 
-## 2. Interactive Cropping & Composition Tools
-- [x] Crop Tool & Procedural Crop Layer:
-  - [x] Freeform bounding box crop and aspect ratio presets (1:1, 4:3, 16:9, 3:2, custom `w:h`), and resolution presets (HD, QHD).
-  - [x] Layer-based cropping: Place as a layer in hierarchy to redefine final output canvas dimensions.
-  - [x] Canvas rendering: Crop leveled as new active canvas bounds.
-  - [x] Out-of-bounds canvas indicator: When selecting layers below the crop, display full uncropped source with a darkened overlay outside a crisp white canvas boundary rectangle.
-- [x] Composition Guides as Non-Rendering Layers:
-  - [x] Convert composition guides into top-level, non-rendering guide layers.
-  - [x] Remove legacy hardcoded guide menu actions.
-  - [x] Rule-of-thirds visual guideline overlay and alignment markers.
-- [ ] Automated Spatial Utilities:
-  - [ ] Auto horizon leveling algorithm.
-  - [ ] Auto crop recommendation engine.
+## 1. Release blockers (build and packaging)
+- [ ] Track `slip.spec` (it is ignored by `*.spec` in `.gitignore`, so a fresh clone cannot `make build`).
+- [ ] Stop bundling `images/` (personal test photos, `.saves/`); ship a small curated `examples/` folder if the welcome screen needs one.
+- [ ] Prune `hidden_imports` to what PyInstaller cannot see (`google.genai`, `keyring` backends, `moderngl`); drop the deleted `slip.ui.node_graph`.
+- [ ] Smoke test: build, launch `builds/slip.exe` offscreen, check a shader compiles, exit.
+- [ ] Confirm the chat model IDs against the current Gemini list and that the API key never lands in project YAML, `.saves/` or logs.
 
-## 3. Photo Adjustments, Retouching & Comparison
-- [ ] Skin Tone & Color Range Warmth Layer: Targeted hue/saturation band adjustment for warm skin tones.
-- [ ] Black Point Adjustment: Independent black-point calibration separate from exposure/contrast.
-- [ ] Vignette Layer Preset Controls: Fine-grained feather, radius, and roundness falloff controls.
-- [x] Black Point Adjustment: Independent black-point calibration separate from exposure/contrast.
-- [x] Vignette Layer Preset Controls: Fine-grained feather, radius, and roundness falloff controls.
-- [ ] Before / After Comparison System:
-  - [ ] Master bypass toggle / hotkey to compare against raw source image.
-  - [ ] Active layer A/B bypass toggle to preview edits without current active layer.
-  - [ ] Split-screen slider and onion-skin comparison modes.
-- [ ] Classic Spot Retouch Tool (Non-AI): Circular brush sampling neighborhood mean pixel color and filling targeted blemish/spot.
+## 2. Cleanup (Fail Fast, Delete Aggressively)
+- [ ] Audit the 20 `except Exception` sites; keep only real boundaries (render thread, chat network call, file open) and narrow them.
+- [ ] Remove the remaining fallbacks and cut project size; plan the dependency tree first, keep modularity.
+- [ ] Delete `slip_debug.log`; merge `sample_output/` into `examples/`.
+- [ ] Fix the `QMouseEvent.pos()` deprecations (`position().toPoint()`) in `variables_panel.py` and the tests.
+- [ ] Split `variables_panel.py` (cards / panel / preview wiring) and `inspector.py` (output-texture sections / layer dispatch).
+- [ ] Tests use temporary QSettings: closing the main window in tests currently overwrites the user's saved layout.
+- [ ] Verify the first click on an output card is near-instant.
+- [ ] Open question: move snapping targets (`slip/ui/snapping.py`, composition guides) into `GuidesLayer` and expose snapping to layer scripts?
 
-## 4. Vector & Procedural Transform Layers
-- [ ] Crop Layer (`CropLayer`):
-  - [ ] Spatial repositioning and sizing gizmo directly on canvas.
-  - [ ] Output dimension override for downstream composite pass.
-  - [ ] Viewport darkened margin preview when lower layers are selected.
-- [x] Crop Layer (`CropLayer`):
-  - [x] Spatial repositioning and sizing gizmo directly on canvas.
-  - [x] Output dimension override for downstream composite pass.
-  - [x] Viewport darkened margin preview when lower layers are selected.
-- [ ] Upscale Layer (`UpscaleLayer`):
-  - [ ] Traditional algorithmic image resampling and canvas resolution modification.
-  - [ ] Dropdown for scaling algorithms (Nearest Neighbor, Bilinear, Bicubic, Lanczos, Mitchell-Netravali).
-  - [ ] Target resolution parameters: integer scale factor (2x, 4x, etc.) or explicit pixel dimensions (`w`, `h`).
-- [ ] Text Layer: Rich/plain text layer (font family, size, tracking, leading).
-- [ ] Rectangle Layer: Position (`x`, `y`), dimensions (`w`, `h`), per-corner radius, per-corner bevel modes, border width, color, and feather.
-- [ ] Ellipse Layer: Bounding box, radius, fill, border feather.
-- [ ] Regular Polygon Layer: Vertex count, outer radius, border controls.
-- [ ] Regular Star Layer: Point count, inner/outer radius ratio.
-- [ ] Regular Hypocycloid Layer: Cusp count, radius ratios.
-- [ ] Freeform Polygon Layer: Path point manipulation via dedicated vertex gizmo.
+## 3. Projects as folders and custom layers
+- [ ] Project is a folder: `<project>/project.slip` (YAML), `textures/`, `.saves/`, `scripts/custom/`. Opening an old ZIP `.slip` extracts beside it and leaves it untouched; round-trip test before switching the save path.
+- [ ] Optional `git init` and `agents.md` on project creation (like Godot); copy `docs/layers/` in beside `agents.md`.
+- [ ] Custom Python layers: load `scripts/custom/*.py` at project open behind an explicit per-project trust prompt; each layer records its source path.
+- [ ] Layer packages from a git repo (system-wide or per project), and a way to make a git repo from a group of scripts.
 
-## 5. UI, Multi-Selection & Tri-Modal Sync
-- [ ] Tri-Modal Selection State & Styling:
-  - [ ] Synchronize selection state across all three equal modalities (Hierarchy, Graph, Code).
-  - [ ] Distinct visual styling for "Selected here" vs. "Selected in alternate modality".
-- [x] Multi-Selection & Inspector Batch Editing:
-  - [x] Distinguish primary selected layer vs. secondary multiselected layers (solid primary border, dashed secondary border, unified row container without text badges).
-  - [x] Multi-layer batch property editing in inspector for shared parameters (opacity, blend mode, visibility).
-  - [x] Immediate selection synchronization upon adding new layers.
-- [ ] Multi-Selection Inspector:
-  - [ ] Distinguish primary selected layer vs. secondary multiselected layers.
-  - [ ] Multi-layer batch property editing in inspector for shared parameters.
-- [ ] YAML Code Editor Polish:
-  - [ ] Concrete Syntax Tree (CST) updates to preserve cursor position and indentation formatting during live sync.
-  - [ ] Active layer bounding highlight box in code gutter.
-  - [ ] Header quick-action buttons on active YAML layer blocks (move up, move down, toggle visibility).
-  - [ ] Collapsible folding chevrons synchronized with Layer Hierarchy tree fold state.
-  - [ ] Don't show the parameters that aren't being overridden
-  - [ ] lets make it so that slip projects (instead of currently being a zip archive that is currently loaded and deloaded) that it istead makes a folder. the .slip file is (encoding wise) same as yaml
-  - [ ] add a new paramter to all layers, this is the path to the python file.
-    - [ ] we want to make it so that the user could add a package of new python layers from a git repo (to the system installation OR this project only)
-    - [ ] we want it so that a layer could be added in the project folder as scripts/custom/layer_name.py then these layers can be dynmically generated (if someone opened the project folder with an LLM) or dynamically loaded if the package was stored as a git repo. add a way to make a git repo of a group of scripts.
-    - [ ] the project should also have an option to be created with a git repo (like how godot does it), and optionally with an agents.md
+## 4. Layers
+- [ ] Upscale filters: Bicubic, Lanczos, Mitchell-Netravali in `upscale.frag` with CPU oracles and parity tests; integer-factor or explicit `w`/`h` target.
+- [ ] Rectangle (per-corner radius/bevel, border, feather) and Ellipse layers as SDF shaders on `TransformLayer`.
+- [ ] Regular Polygon, Star, Hypocycloid, Freeform Polygon (vertex gizmo) on the same base.
+- [ ] Text layer (font family, size, tracking, leading).
+- [ ] Spot retouch brush (non-AI): circular brush filling a spot from the neighborhood mean.
+- [ ] Layer parenting for vector/shape layers; `ArrayModifierLayer` (linear and grid) and `MirrorModifierLayer`.
 
-## 6. Variables System, Graph Engine & Outputs Tab
-Lets change the current "texture picker" into a variables tab. lets add buttons at the top for add new variable (drop down of each type of variable, foldable group) like a shader editor. Textures should auto be added to the variables in a "Textures" group. currently the only variable type should be textures. the project should start with an output texture that is the current workspace
-An output texture is a collection of layers with inputs (the current layer tree). there should always be a currently selected output texture, which is in view, if there is no current output texture then show the welcome screen
-- [x] Dedicated Outputs Tab (New Pane):
-  - [x] Create dedicated dockable pane for project output targets.
-  - [x] Support flexible output formats (primarily output textures as PNG, multi-pass albedo/roughness/metallic maps, data exports).
-  - [ ] Per-output destination paths, format settings, and batch-render trigger controls.
-  - [ ] Canvas settings integrated into main root output texture inspector.
-- [ ] Variables Tab (Refactored Texture Picker):
-  - [ ] Group by variable types: `Floats`, `Ints`, `Bools`, `Curves`, `Texture2D`, `Texture1D`, `Gradient`.
-  - [ ] Parameter anchoring (bind layer attributes/masks to shared project variables).
-  - [ ] variables are referenceable in fields with `$variable`
-- [ ] Layer Parenting & Modifiers:
-  - [ ] Hierarchical parenting transforms for vector and shape layers.
-  - [ ] `ArrayModifierLayer` (linear and 2D grid replication with offset/scale steps).
-  - [ ] `MirrorModifierLayer` (axis reflection).
-- [ ] Multi-Step & Instantiable Pipelines:
-  - [ ] Sub-scene output textures instantiable within other output compositions with parameter overrides.
-- [x] Modular Field Editors & UI Modernization:
-  - [x] Extract and standardize Blender-style slider fill bar (`Slider`) across all inspector parameters.
-  - [x] Decouple color pickers, spinboxes, vector editors, and text fields into modular `slip/ui/field_editors/`.
-- [x] Build Pipeline, Makefile & Packaging:
-  - [x] Cross-platform `Makefile` (`make install`, `make run`, `make build`, `make clean`, `make clean-all`).
-  - [x] Build standalone production executable (`slip.exe`) via PyInstaller into `/builds/`.
+## 5. Variables
+- [ ] Variable types beyond `Texture2D`: `Float`, `Int`, `Bool`, `Color` first; `Curve`, `Gradient`, `Texture1D` later.
+- [ ] Bind layer fields to project variables; reference them in fields as `$variable`.
+
+## 6. YAML editor
+- [ ] CST updates that keep cursor position and formatting during live sync.
+- [ ] Highlight the active layer's block in the gutter; header quick actions (move up/down, toggle visibility).
+- [ ] Fold chevrons synchronized with the Layer Hierarchy fold state.
+
+## 7. Graph and tri-modal sync
+- [ ] Node graph editor as an equal view of the compositing topology, synced both ways with Hierarchy and Code.
+- [ ] Selection synced across Hierarchy, Graph and Code, styled "selected here" vs "selected elsewhere".
+
+## 8. Release
+- [ ] Bump `slip/__init__.py` (now `0.1.0`), show the version in the title bar / About.
+- [ ] README: feature list, layer list, prerequisites (OpenGL 3.3, optional Gemini key), project-folder format.
+- [ ] Add a release section to `history.md`, tag, attach `slip.exe` to a GitHub release.
 
 
-[snapping.py#L154-169](textBlock;file:///c%3A/Users/Logan/Logan/Github/SLIP/slip/ui/snapping.py#L154-169) would it be better code design to have this logic be in the guide layer itself, then expose the ability to set snapping  for a transform layer to the layer scripts? [/plan](slashCommand;plan) 
+we should store the chat (and diffs for undo redo) in a separate file called chat_hist.yaml in the slip project folder
 
-## Graph
-- [ ] Topological Node Graph Modality:
-  - [ ] Full node-and-wire visual graph editor as an equal representation of compositing topology.
-  - [ ] Real-time two-way synchronization with Hierarchy and Code modalities.
-- [ ] Multi-Step & Instantiable Pipelines:
-  - [ ] Sub-scene output textures instantiable within other output compositions with parameter overrides.
-- [ ] Codebase Cleanup & Packaging:
-  - [ ] Eliminate dead code and redundant math pathways across adjustment layers.
-  - [ ] Build production executable (`slip.exe`) via PyInstaller/Nuitka into `/builds/`.
-
-## 7. Canvas Performance & Overlay Rendering (large documents)
-
-- [x] Extreme pan/zoom lag on large documents (5712x4284 test image):
-  - Reason: panning does not re-composite (correct), but every pan step repaints the
-    viewport and `CropOverlayItem.paint()` (`slip/ui/crop_overlay.py`) unconditionally
-    draws TWO full-resolution document images per repaint (grayscale bleed + full-color
-    portal pass) while ignoring `option.exposedRect` — at fit-zoom that is ~3x 98 MB of
-    software-raster work per pan step. Additionally `_get_grayscale_bleed_image()` never
-    got a cache hit (its key included the QImage `cacheKey()`, which `bits()` access
-    bumps every call — see note below), so a 98 MB NumPy grayscale rebuild ran on
-    nearly every frame.
-  - Fix (shipped): `paint()` now clips all passes to `option.exposedRect` via
-    `ItemUsesExtendedStyleOption` (portal passes use `Qt.IntersectClip` so the exposed
-    clip survives the crop-window clip); grayscale cache keys on the composite's
-    identity (with the source retained so `id()` stays valid). Grayscale rebuild now
-    happens only when a new composite frame arrives, and repaint cost is proportional
-    to the visible viewport, not the document.
-- [x] Crop gray-out overlay disappears when panning past the crop window's right border:
-  - Reason: `CropOverlayItem` spans the whole document bounding rect and called
-    `update()` (full-item invalidation) on every composite present, while the view ran
-    Qt's default `MinimalViewportUpdate`. Full-item dirty regions coalesced across
-    scroll bit-blits left stale un-repainted strips (pixels from before the overlay
-    painted), which the scroll blit then propagated.
-  - Fix (shipped): `CanvasView` now uses `BoundingRectViewportUpdate` (no scroll
-    bit-blit; dirty regions are always repainted) plus `DontSavePainterState` and
-    `DontAdjustForAntialiasing` optimization flags. Verified by new
-    `tests/test_crop_overlay.py` (exposed-rect clipping, portal correctness, gray
-    luminance, cache reuse/invalidation — 5 tests).
-  - Note for future canvas work: QImage `cacheKey()` is NOT stable across `bits()`
-    access; never use it as a cache key for buffers we read via `bits()`.
-
-Output texture issues
-- add a "add as layer" parameter to output texture (the behind the scenes )
-- the override for the output format is not going completely as expected. the "default" is semi arbitraty. default settings for the output texture come from the layertree, then (like normal parameters with the undo symbol) then the user can override (this gets saved to the yaml)
-
-- [x] Add a console where i can view the live python output inside the application (similar to how blender works):
-  - `slip/ui/console_panel.py`: `ConsolePanel` dock (bottom area) with a read-only monospace log capturing `sys.stdout` / `sys.stderr` in-process via `_StreamRedirector`.
-  - Every line is timestamped (`[HH:MM:SS]`); stderr lines render in the theme error red; buffered partial writes (print fragments) emit only complete lines; worker-thread prints are marshaled to the GUI thread (QueuedConnection); log is capped at 5000 blocks; Clear button in the header; terminal output still passes through for external debugging.
-  - Tests in `tests/test_console.py` (6).
-Lets remove the fallbacks. We want to cut down the project size. maintain modularity as much as possible. first plan the dependency tree, then review the project code for concision.
-
-lets add a chat window, where an api can be used to chat with an LLM.
-- lets use Gemini API. lets make it so that if this is the first time opening then there is a textbox for pasting api key.
-- then once the user has inputtted api key, use import keyring to save natively
-- once that is in, the chat window should be its own separate module that i could easily remove or change later.
-- use from google import genai. research what model is best for this project. the goal is to be editng the YAML
-- we need to pay special care to formatting and validation.
-
-fixes to chat window
-- default to below the variables tab instead.
-- the window layout and what is being shown should be saved locally (not in project file)
-- the context that should be given should include the current output and the yaml.
-- add a settings icon in the top right, that when clicked makes the chat window show the settings including the field for the api key (with a reset button to clear it), other settings include what max size of image to send to llm, and by how much to re scale when sending to api. add a dropdown for the model, and any other must needed settings.
-- in the chat window, each message should save a cache of the yaml (saved in the project folder as in the .saves folder) add a setting for max saves (default to somethning high like 16) and put a "revert undo" button (like the rest of the gui does revert to default). the revertion can be temporary so that it can be reapplied.
-- 
-
-bug
-- change it so that when clicking on an output image should be reletively instantaneous if this is the first time clicking on it.
-- when clicking on an output image, only change to the image if the mouse up is over the button (ex i click to drag the output image onto the tree as a prefab, or i double clickthe output image to view that layertree, ex click once to select, click twice to open, the inspector should show the inspection of the item (ouput image))
-## 8. Layer Reference Docs (for users and the LLM)
-- [x] Each layer declares its properties once as `PROPERTIES` (`slip/layers/properties.py` `Prop`:
-  kind, default, range, step, choices, label, description); keys a class reads itself are `YAML_FIELDS`.
-- [x] Simple layers' inspectors are generated from it (`inspector_property_rows`); descriptions are label tooltips.
-- [x] YAML validation checks unknown keys, value types, ranges and choices.
-- [x] Chat catalog, `docs/layers/` (Godot-style class pages) and the Layer Reference dock all come from `slip/layers/reference.py`.
-- [x] Layer Reference dock (searchable), description under the inspector header, F1 / Help menu
-  (YAML editor: the layer entry under the cursor; elsewhere: the selected layer).
-- [ ] Copy `docs/layers/` into project folders next to `agents.md` once projects are folders (section 5).
-
-
-I think that fixing a horizon should be a layer. it should put a guide down that is level, but can be moved vertically. there should be a slider to rotate the below images, and crop (so it should probably inherit from crop layer) so that there is not transparent space.
-
-the https://github.com/SentientDragon5/SLIP/blob/main/docs/layers.md is not very good. we want to do something like https://docs.godotengine.org/en/stable/classes/class_sprite2d.html#class-sprite2d
+add the ability for the chat to be able to create its own python code so that it can make its own custom layers. we want to be able to save layers into the project folder or into a common library for the executable to use cross project. we need a way of representing custom layers.
+lets add a code viewer into the central panel (like how godot does it) so that the user can view the code that represents the layer. the layer's code (if saved to the project, should be saved in a sub folder. the yaml should reference the custom layer by path.)

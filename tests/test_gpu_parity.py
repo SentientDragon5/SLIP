@@ -87,7 +87,7 @@ def test_identity_quad_composite_matches_cpu_exactly():
 @requires_gpu
 def test_transformed_quad_composite_within_tolerance():
     """Transformed raster layers may differ by <= 2 counts/channel from Qt's
-    integer bilinear pipeline (documented tolerance, see shader_plan Phase 2)."""
+    integer bilinear pipeline (documented tolerance, see history.md, Phase 2)."""
     raster = make_import_layer(GREEN, size=16, x=3.0, scale_x=1.3, scale_y=0.7, rotation=15.0)
     raster.opacity = 0.8
 
