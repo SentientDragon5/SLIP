@@ -13,14 +13,11 @@ Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert
 - [ ] Snapping inside a transformed group: the gizmo turns snapping off there, and snap targets of children ignore their group's transform (`snapping.py` uses `parent_rect`). Map targets through `LayerTree.parent_to_document`.
 - [ ] Rotated-quad edge parity: Qt and the GPU disagree on one or two outer edge pixels of a rotated image (pre-existing; the tests allow two pixels).
 
-## 3. Procedural layers on the GPU
-- [ ] Generator pass (today the rect renders its image on the CPU and the GPU draws it as a quad): a shader computes color in layer-local coordinates, then blends with the quad's blend code (move the blend functions into `common.glsl` so both use them).
-- [ ] Bind generator uniforms from `PROPERTIES` (`u_<name>`) instead of one hand-written binder per layer.
-- [ ] `ProceduralLayer(TransformLayer)` base: size (default the document frame, like Crop), fill color, feather; NumPy CPU oracle and parity test per layer.
-- [ ] Rect layer follow-ups: per-corner bevel, border, feather; move its NumPy SDF into a generator shader once there is a second procedural layer.
-- [ ] Shape layer: modes circle/ellipse, regular polygon, star, hypocycloid; candidates for more: ring/arc, squircle, cross.
-- [ ] Noise layer. Types: gradient (linear, radial, angular, diamond), simple (value), Perlin, simplex, Voronoi, Voronoi edges. Parameters after Godot's FastNoiseLite / NoiseTexture2D and Blender's Noise / Voronoi / Gradient textures (verify against their current docs): seed, frequency/scale, offset, fractal type (none / fBM / ridged / ping-pong), octaves, lacunarity, gain/roughness, distortion (domain warp), Voronoi randomness/jitter, distance metric (Euclidean / Manhattan / Chebyshev / Minkowski), seamless, invert, normalize. Integer hash (PCG) so a seed matches on CPU and GPU. Two colors (low/high) until the `Gradient` variable type exists.
-- [ ] Freeform polygon (vertex gizmo) on the same base.
+## 3. Procedural layers (follow-ups)
+- [ ] Shape modes not built yet: hypocycloid, ring/arc, squircle, cross.
+- [ ] Noise options not built yet: normalize, Minkowski distance. Simplex does not tile with `seamless` (wraps periods of a square lattice only), so Repeat shows seams for it.
+- [ ] Wrap: hide the Wrap row for infinite noise; consider Blender's "Extend" (edge pixels stretch outward).
+- [ ] Polygon: edit vertex positions in the inspector (shows a note now); snap dragged vertices.
 
 ## 4. Draw layer
 Needs: nothing open (project folders give it `textures/`; Add/Subtract/Difference/Clip blend modes combine it with procedural layers). Reference: Aseprite for tools, Substance Painter for tool settings.

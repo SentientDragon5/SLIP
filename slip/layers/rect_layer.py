@@ -1,42 +1,17 @@
 """
-SLIP Rect Layer: a filled rectangle with beveled (chamfered) or rounded corners.
+SLIP Rect Layer: a filled rectangle with beveled corners (flat cuts to rounded).
 """
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from slip.layers.image_math import bgra_view
+from slip.layers.filled_shape_layer import FilledShapeLayer
 from slip.layers.properties import Prop
-from slip.layers.transform_layer import TransformLayer
-from slip.ui.field_editors import Vector2Edit
-from slip.ui.inspector_widgets import inspector_header, inspector_property_rows, inspector_row, make_reset_btn
 
-BEVEL_SHAPES = ("Chamfer", "Round")
+CORNERS = ("top_left", "top_right", "bottom_left", "bottom_right")  # reading order: the inspector grid
+MAX_BEVEL_SEGMENTS = 64  # loop bound in shaders/rect.frag
 
 
-def rect_coverage(width: int, height: int, bevel: float, bevel_shape: str) -> np.ndarray:
-    """Anti-aliased coverage (0..1, shape height x width) of a box filling the frame,
-    with its corners cut straight (Chamfer) or rounded (Round) by `bevel` pixels.
-    Signed distance at each pixel center; one pixel of falloff across the edge."""
-    half = np.array([width / 2.0, height / 2.0])
-    bevel = float(np.clip(bevel, 0.0, half.min()))
-    xs = np.abs(np.arange(width) + 0.5 - half[0])[None, :]
-    ys = np.abs(np.arange(height) + 0.5 - half[1])[:, None]
-    if bevel_shape == "Round":
-        qx, qy = xs - (half[0] - bevel), ys - (half[1] - bevel)
-        outside = np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0))
-        distance = outside + np.minimum(np.maximum(qx, qy), 0.0) - bevel
-    elif bevel_shape == "Chamfer":
-        dx, dy = xs - half[0], ys - half[1]
-        distance = np.maximum(np.maximum(dx, dy), (dx + dy + bevel) / np.sqrt(2.0))
-    else:
-        raise ValueError(f"bevel_shape must be one of {', '.join(BEVEL_SHAPES)}, got {bevel_shape!r}")
-    return np.clip(0.5 - distance, 0.0, 1.0)
-
-
-class RectLayer(TransformLayer):
+class RectLayer(FilledShapeLayer):
     """A filled rectangle; its size defaults to the parent frame (the canvas)."""
 
     LAYER_TYPE = "Rect"
@@ -46,96 +21,68 @@ class RectLayer(TransformLayer):
     MENU_PARENT = ("&Layer",)
     MENU_LABEL = "&Rect Layer"
     MENU_SHORTCUT = None
+    GENERATOR_SHADER = "rect.frag"
     PROPERTIES = (
-        Prop("color", "color", "#FFFFFF", "Fill color."),
-        Prop("bevel", "float", 0.0, "Size of the corner cut in pixels (clamped to half the short side).",
-             min=0.0, max=10000.0, step=1.0, suffix=" px"),
-        Prop("bevel_shape", "choice", "Chamfer", "Chamfer cuts the corners straight; Round rounds them.",
-             choices=BEVEL_SHAPES),
+        *(Prop(f"bevel_{corner}", "float", 0.0,
+               f"Size of the {corner.replace('_', '-')} corner bevel in pixels (clamped to half the short side).",
+               min=0.0, max=10000.0, step=1.0, suffix=" px", label=corner.replace("_", " ").title(), group="Bevel")
+          for corner in CORNERS),
+        Prop("bevel_segments", "int", 1,
+             "Straight segments across each beveled corner: 1 cuts it flat, more round it off.",
+             min=1, max=MAX_BEVEL_SEGMENTS, step=1),
     )
     YAML_FIELDS = (
-        Prop("size", "vector2", [0, 0], "Size in pixels as [w, h]; 0 on an axis uses the parent's size (the canvas)."),
+        Prop("bevel", "float", 0.0, "Shorthand for all four corner bevels at once (written when they are equal).",
+             min=0.0, max=10000.0, step=1.0, suffix=" px"),
     )
 
     def __init__(self, name: str = "Rect"):
         super().__init__(name=name)
-        self.color = QColor("#FFFFFF")
-        self.bevel = 0.0
-        self.bevel_shape = "Chamfer"
-        self._image_cache_key = None
-        self._image_cache = QImage()
+        for corner in CORNERS:
+            setattr(self, f"bevel_{corner}", 0.0)
+        self.bevel_segments = 1
 
-    def frame_size(self, parent_w: float, parent_h: float) -> tuple[float, float]:
-        return float(self.width or parent_w), float(self.height or parent_h)
-
-    def frame_image(self, parent_w: float, parent_h: float) -> QImage:
-        """The rect drawn at its frame size (cached until a setting changes)."""
-        frame_w, frame_h = (max(0, int(round(v))) for v in self.frame_size(parent_w, parent_h))
-        key = (frame_w, frame_h, self.color.rgba(), self.bevel, self.bevel_shape)
-        if key != self._image_cache_key:
-            image = QImage(frame_w, frame_h, QImage.Format_ARGB32_Premultiplied)
-            image.fill(Qt.transparent)
-            if frame_w > 0 and frame_h > 0:
-                coverage = rect_coverage(frame_w, frame_h, self.bevel, self.bevel_shape)[..., None]
-                straight = np.array([self.color.blue(), self.color.green(), self.color.red(), 255.0])
-                alpha = coverage * (self.color.alpha() / 255.0)
-                bgra_view(image)[:] = np.rint(straight * alpha).astype(np.uint8)
-            self._image_cache_key, self._image_cache = key, image
-        return self._image_cache
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        widget = QWidget(parent)
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        layout.addWidget(inspector_header("Rect"))
-
-        # Size: 0 follows the parent frame; the fields show the resolved size.
-        size_edit = Vector2Edit(suffix=" px", single_step=1.0, min_val=0.0, max_val=16384.0, x_label="W", y_label="H")
-        size_reset = make_reset_btn(lambda: set_size(0, 0), "Reset Size to the canvas")
-
-        def document_size():
-            tree = getattr(widget.window(), "layer_tree", None)
-            return (tree.width, tree.height) if tree is not None else (0, 0)
-
-        def sync_size():
-            size_edit.blockSignals(True)
-            size_edit.set_values(*self.frame_size(*document_size()))
-            size_edit.blockSignals(False)
-            size_reset.setVisible(self.width != 0 or self.height != 0)
-
-        def set_size(width, height):
-            doc_w, doc_h = document_size()
-            # Typing the canvas size back keeps following the canvas.
-            self.width = 0 if int(round(width)) == doc_w else int(round(width))
-            self.height = 0 if int(round(height)) == doc_h else int(round(height))
-            sync_size()
-            self.changed.emit()
-
-        size_edit.valueChanged.connect(set_size)
-        layout.addWidget(inspector_row("Size", size_edit, size_reset, self.yaml_field_specs()[-1].description))
-        QTimer.singleShot(0, widget, sync_size)  # needs the window; dropped if the widget is gone first
-        layout.addWidget(inspector_property_rows(self, self.PROPERTIES, widget))
-        layout.addWidget(super().create_inspector_widget(parent=widget, show_size=False))
-        return widget
-
-    def clone(self) -> "RectLayer":
-        new_l = super().clone()
-        new_l.width, new_l.height = self.width, self.height
-        return new_l
+    def shape_distance(self, local_x, local_y, frame_w, frame_h):
+        """Box filling the frame; each corner is cut by `bevel_segments` straight segments
+        on the quarter circle of its bevel radius. Mirrors shape_distance in shaders/rect.frag."""
+        half_w, half_h = frame_w / 2.0, frame_h / 2.0
+        right, below = local_x > half_w, local_y > half_h
+        bevel = np.where(
+            right,
+            np.where(below, self.bevel_bottom_right, self.bevel_top_right),
+            np.where(below, self.bevel_bottom_left, self.bevel_top_left),
+        )
+        bevel = np.clip(bevel, 0.0, min(half_w, half_h))
+        # q: offset from the corner arc's center; the corner is a polyline on that arc.
+        qx = np.abs(local_x - half_w) - (half_w - bevel)
+        qy = np.abs(local_y - half_h) - (half_h - bevel)
+        step_angle = (np.pi / 2.0) / self.bevel_segments
+        face_offset = bevel * np.cos(step_angle / 2.0)
+        plane_distance = np.maximum(qx, qy) - bevel  # convex: inside, the nearest face wins
+        corner_distance = np.full_like(qx, np.inf)
+        for k in range(self.bevel_segments):
+            middle = (k + 0.5) * step_angle
+            plane_distance = np.maximum(plane_distance, qx * np.cos(middle) + qy * np.sin(middle) - face_offset)
+            start_x, start_y = bevel * np.cos(k * step_angle), bevel * np.sin(k * step_angle)
+            edge_x = bevel * np.cos((k + 1) * step_angle) - start_x
+            edge_y = bevel * np.sin((k + 1) * step_angle) - start_y
+            to_x, to_y = qx - start_x, qy - start_y
+            along = np.clip((to_x * edge_x + to_y * edge_y) / np.maximum(edge_x * edge_x + edge_y * edge_y, 1e-12), 0.0, 1.0)
+            corner_distance = np.minimum(corner_distance, np.hypot(to_x - edge_x * along, to_y - edge_y * along))
+        outside_distance = np.where((qx > 0.0) & (qy > 0.0), corner_distance, np.maximum(qx, qy) - bevel)
+        return np.where(plane_distance <= 0.0, plane_distance, outside_distance)
 
     def to_dict(self) -> dict:
         d = super().to_dict()
-        if self.width or self.height:
-            d["size"] = [self.width, self.height]
+        bevels = {getattr(self, f"bevel_{corner}") for corner in CORNERS}
+        if len(bevels) == 1 and bevels != {0.0}:
+            for corner in CORNERS:
+                d.pop(f"bevel_{corner}")
+            bevel = bevels.pop()
+            d["bevel"] = int(bevel) if float(bevel).is_integer() else bevel
         return d
 
     def update_from_dict(self, d: dict) -> bool:
-        changed = super().update_from_dict(d)
-        size = d.get("size", [0, 0])
-        width, height = (size, size) if isinstance(size, (int, float)) else size
-        if (int(width), int(height)) != (self.width, self.height):
-            self.width, self.height = int(width), int(height)
-            changed = True
-            self.changed.emit()
-        return changed
+        if "bevel" in d:  # shorthand: a corner's own key still wins
+            d = {**{f"bevel_{corner}": d["bevel"] for corner in CORNERS}, **d}
+        return super().update_from_dict(d)

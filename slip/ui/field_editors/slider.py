@@ -7,7 +7,6 @@ Features:
 - Horizontal scrubbing with SizeHorCursor
 - Shift+Drag for fine adjustment (0.1x speed)
 - Ctrl+Drag for step snapping
-- Mouse wheel adjustment
 - Double-click inline QLineEdit for direct numeric entry (Enter to commit, Escape to cancel)
 - Configurable corner rounding (all, top, bottom, none)
 - Dual-access .value property (usable as float or callable: val = w.value or val = w.value())
@@ -273,21 +272,8 @@ class Slider(QWidget):
             event.accept()
 
     def wheelEvent(self, event: QWheelEvent):
-        # Hovering must not change the value: the wheel only adjusts a focused
-        # fill bar. Clicking (or double-clicking) gives it focus.
-        if not (self.hasFocus() or self.line_edit.hasFocus()):
-            event.ignore()
-            return
-        delta = event.angleDelta().y()
-        if delta != 0:
-            step_unit = self._step if self._step > 0 else (1.0 if self._decimals == 0 else 0.05)
-            if event.modifiers() & Qt.ShiftModifier:
-                step_unit *= 0.1
-            direction = 1.0 if delta > 0 else -1.0
-            self.setValue(self._val + direction * step_unit)
-            event.accept()
-            return
-        super().wheelEvent(event)
+        # The wheel never changes a value; the panel under the bar scrolls instead.
+        event.ignore()
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:

@@ -24,6 +24,8 @@ from PySide6.QtGui import QImage, QColor, QTransform
 
 from slip.core.render_spec import RenderSpec
 from slip.layers.blend import BLEND_MODES
+from slip.layers.procedural_layer import UNBOUNDED
+from slip.layers.transform_layer import WRAP_MODES
 from slip.core.renderer import iter_composite_layers
 
 SHADER_DIR = os.path.join(
@@ -44,9 +46,11 @@ void main() {
 
 # u_blend_mode index: the order of slip.layers.blend.BLEND_MODES.
 _BLEND_MODE_IDS = {name: index for index, name in enumerate(BLEND_MODES)}
+# u_wrap_mode index (shaders/frame_wrap.glsl): the wrap choices, then "Unbounded".
+_WRAP_MODE_IDS = {name: index for index, name in enumerate((*WRAP_MODES, UNBOUNDED))}
 
-_QUAD_FRAGMENT_SHADER = """
-#version 330
+# Image quad pass: preceded by "#version 330", blend.glsl and frame_wrap.glsl.
+_QUAD_FRAGMENT_MAIN = """
 uniform sampler2D u_texture;        // source quad
 uniform sampler2D u_dst;            // accumulated buffer, premultiplied BGRA
 uniform mat3 u_inverse_transform;   // fragment coords -> image-local pixel coords
@@ -54,30 +58,8 @@ uniform vec2 u_frame_size;
 uniform float u_opacity;
 uniform bool u_source_premultiplied;
 uniform int u_blend_mode;           // index in slip.layers.blend.BLEND_MODES
+uniform int u_wrap_mode;            // frame_wrap.glsl; Repeat samples with GL_REPEAT
 out vec4 frag_color;
-
-vec3 unpremul(vec4 p) {
-    return p.a > 0.0 ? p.rgb / p.a : vec3(0.0);
-}
-
-// W3C compositing spec blend functions on straight-alpha colors. Modes 0-6
-// match QPainter within 8-bit rounding (partial alphas and opacity included);
-// Add and Subtract match slip.layers.blend, which QPainter cannot do.
-vec3 blend_backdrop(int mode, vec3 cs, vec3 cb) {
-    if (mode == 1) return cs * cb;                          // Multiply
-    if (mode == 2) return cs + cb - cs * cb;                // Screen
-    if (mode == 3) {                                        // Overlay = HardLight(backdrop, source)
-        vec3 low = 2.0 * cb * cs;
-        vec3 high = 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs);
-        return mix(low, high, step(vec3(0.5), cb));
-    }
-    if (mode == 4) return min(cs, cb);                      // Darken
-    if (mode == 5) return max(cs, cb);                      // Lighten
-    if (mode == 6) return abs(cs - cb);                     // Difference
-    if (mode == 7) return min(cs + cb, vec3(1.0));          // Add
-    if (mode == 8) return max(cb - cs, vec3(0.0));          // Subtract
-    return cs;                                              // Normal
-}
 
 void main() {
     // The accumulation attachment holds logical RGBA (shaders write logical),
@@ -86,27 +68,43 @@ void main() {
     vec4 dst = texture(u_dst, dst_uv);
 
     vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy;
-    vec2 uv = local / u_frame_size;
-    vec4 src = vec4(0.0);  // outside the source rect: transparent source
-    if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+    vec2 uv = (u_wrap_mode == WRAP_MIRROR ? wrap_local(local, u_frame_size, WRAP_MIRROR) : local) / u_frame_size;
+    vec4 src = vec4(0.0);  // clipped outside the frame: transparent source
+    if (u_wrap_mode != WRAP_CLIP || inside_frame(local, u_frame_size)) {
         src = texture(u_texture, uv).bgra;  // logical RGBA
         if (!u_source_premultiplied) {
             src.rgb *= src.a;  // premultiply straight-alpha sources
         }
         src *= u_opacity;
     }
-    if (u_blend_mode == 9) {  // Clip: opacity fades between no clip and the layer's alpha
-        frag_color = dst * (1.0 - u_opacity + src.a);
-        return;
-    }
+    frag_color = blend_layer(src, dst, u_blend_mode, u_opacity);  // logical RGBA; framebuffer stores BGRA
+}
+"""
 
-    float sa = src.a;
-    float da = dst.a;
-    vec3 cs = unpremul(src);
-    vec3 cb = unpremul(dst);
-    vec3 blended = src.rgb * (1.0 - da) + dst.rgb * (1.0 - sa) + sa * da * blend_backdrop(u_blend_mode, cs, cb);
-    float alpha_out = sa + da * (1.0 - sa);
-    frag_color = vec4(blended, alpha_out);  // logical RGBA; framebuffer stores BGRA
+# Generator pass (slip.layers.procedural_layer): "#version 330", blend.glsl, frame_wrap.glsl, this
+# head, the layer's GENERATOR_LIBRARY and GENERATOR_SHADER (together they define
+# `vec4 generate(vec2 local, vec2 frame_size)`, premultiplied RGBA), then main.
+# u_<name> uniforms the shaders declare are bound from the layer's PROPERTIES.
+_GENERATOR_HEAD = """
+uniform sampler2D u_dst;
+uniform mat3 u_inverse_transform;   // fragment coords -> layer-local pixel coords
+uniform vec2 u_frame_size;
+uniform float u_pixels_per_unit;    // canvas pixels per layer pixel
+uniform float u_opacity;
+uniform int u_blend_mode;
+uniform int u_wrap_mode;            // frame_wrap.glsl
+out vec4 frag_color;
+"""
+
+_GENERATOR_MAIN = """
+void main() {
+    vec4 dst = texture(u_dst, gl_FragCoord.xy / vec2(textureSize(u_dst, 0)));
+    vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy;
+    vec4 color = vec4(0.0);
+    if (u_wrap_mode != WRAP_CLIP || inside_frame(local, u_frame_size)) {
+        color = generate(wrap_local(local, u_frame_size, u_wrap_mode), u_frame_size);
+    }
+    frag_color = blend_layer(color * u_opacity, dst, u_blend_mode, u_opacity);
 }
 """
 
@@ -188,10 +186,11 @@ class GpuRenderer:
         self._fbo_pool: dict[tuple[int, int], tuple] = {}
 
         self._common_source = self._load_shader("common.glsl")
+        self._shared_source = self._load_shader("blend.glsl") + self._load_shader("frame_wrap.glsl")
         self._tri_buffer = self._ctx.buffer(_FULLSCREEN_VERTICES.tobytes())
         self._quad_program = self._ctx.program(
             vertex_shader=_QUAD_VERTEX_SHADER,
-            fragment_shader=_QUAD_FRAGMENT_SHADER,
+            fragment_shader=f"#version 330\n{self._shared_source}{_QUAD_FRAGMENT_MAIN}",
         )
         self._quad_vao = self._ctx.vertex_array(
             self._quad_program,
@@ -221,6 +220,9 @@ class GpuRenderer:
 
     def _render_view(self, view, accumulated: moderngl.Framebuffer) -> moderngl.Framebuffer:
         layer_type = getattr(view, "LAYER_TYPE", "")
+        generator_shader = getattr(view, "GENERATOR_SHADER", None)
+        if generator_shader:
+            return self._render_generator(view, generator_shader, accumulated)
         frame_image = getattr(view, "frame_image", None)
         image = frame_image(*accumulated.viewport[2:4]) if frame_image is not None else None
         if image is not None:
@@ -285,6 +287,9 @@ class GpuRenderer:
         self._quad_program["u_blend_mode"].value = _BLEND_MODE_IDS.get(
             str(getattr(view, "blend_mode", "Normal")), 0
         )
+        wrap = getattr(view, "wrap", "Clip")
+        self._quad_program["u_wrap_mode"].value = _WRAP_MODE_IDS[wrap]
+        texture.repeat_x = texture.repeat_y = wrap == "Repeat"
 
         other.use()
         self._quad_vao.render()
@@ -309,6 +314,91 @@ class GpuRenderer:
             inverse.m21(), inverse.m22(), inverse.m23(),
             inverse.m31(), inverse.m32(), inverse.m33(),
         )
+
+    # ------------------------------------------------------------------
+    # Generator pass (procedural layers)
+    # ------------------------------------------------------------------
+
+    def _render_generator(self, view, shader_file: str, accumulated: moderngl.Framebuffer) -> moderngl.Framebuffer:
+        """Full-screen pass computing the layer's color in layer-local coordinates
+        and blending it over the accumulated buffer, ping-ponging."""
+        width, height = accumulated.viewport[2], accumulated.viewport[3]
+        frame_w, frame_h = view.frame_size(width, height)
+        if frame_w <= 0 or frame_h <= 0:
+            return accumulated
+        program, vao = self._generator_program(view.GENERATOR_LIBRARY, shader_file)
+
+        accumulated.color_attachments[0].use(0)
+        engine_values = {
+            "u_dst": 0,
+            "u_inverse_transform": self._fragment_to_image_transform(view, width, height),
+            "u_frame_size": (float(frame_w), float(frame_h)),
+            "u_pixels_per_unit": view.pixels_per_unit(width, height),
+            "u_opacity": float(view.opacity),
+            "u_blend_mode": _BLEND_MODE_IDS[view.blend_mode],
+            "u_wrap_mode": _WRAP_MODE_IDS[view.frame_wrap()],
+        }
+        for name, value in engine_values.items():
+            if program.get(name, None) is not None:  # the compiler drops uniforms a layer does not use
+                program[name].value = value
+        bound = set(engine_values) | self._bind_properties(program, view)
+        self._check_uniforms_bound(program, bound, shader_file)
+
+        other = self._other_fbo(accumulated)
+        other.use()
+        vao.render()
+        return other
+
+    @staticmethod
+    def _bind_properties(program: moderngl.Program, view) -> set[str]:
+        """Bind every `u_<name>` uniform the shader declares from the layer's Prop `name`.
+        A list of [x, y] pairs binds to a `vec2 u_<name>[N]` array plus `int u_<name>_count`."""
+        bound = set()
+        for spec in view.property_specs():
+            uniform_name = f"u_{spec.name}"
+            if program.get(uniform_name, None) is None:
+                continue
+            value = getattr(view, spec.name)
+            if spec.kind == "color":
+                color = QColor(value)
+                program[uniform_name].value = (color.redF(), color.greenF(), color.blueF(), color.alphaF())
+            elif spec.kind == "choice":
+                program[uniform_name].value = spec.choices.index(value)
+            elif spec.kind == "vector2":
+                program[uniform_name].value = (float(value[0]), float(value[1]))
+            elif spec.kind == "list":
+                array = program[uniform_name]
+                if len(value) > array.array_length:
+                    raise ShaderBindingError(f"{uniform_name}: {len(value)} items, the shader holds {array.array_length}")
+                padded = np.zeros((array.array_length, 2), dtype=np.float32)
+                padded[: len(value)] = value
+                array.write(padded.tobytes())
+                program[f"{uniform_name}_count"].value = len(value)
+                bound.add(f"{uniform_name}_count")
+            elif spec.kind in ("float", "int", "bool"):
+                program[uniform_name].value = value
+            else:
+                raise ShaderBindingError(f"{uniform_name}: Prop kind {spec.kind!r} has no uniform binding")
+            bound.add(uniform_name)
+        return bound
+
+    def _generator_program(self, library_file: str, shader_file: str) -> tuple[moderngl.Program, moderngl.VertexArray]:
+        """Compile (lazily) and return the program/VAO pair for one generator shader."""
+        key = f"generator:{library_file}:{shader_file}"
+        entry = self._adjust_programs.get(key)
+        if entry is None:
+            library = self._load_shader(library_file) if library_file else ""
+            program = self._ctx.program(
+                vertex_shader=_QUAD_VERTEX_SHADER,
+                fragment_shader=(
+                    f"#version 330\n{self._shared_source}{_GENERATOR_HEAD}"
+                    f"{library}{self._load_shader(shader_file)}{_GENERATOR_MAIN}"
+                ),
+            )
+            vao = self._ctx.vertex_array(program, [(self._tri_buffer, "2f", "in_position")])
+            entry = (program, vao)
+            self._adjust_programs[key] = entry
+        return entry
 
     # ------------------------------------------------------------------
     # Adjustment passes

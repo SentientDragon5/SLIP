@@ -464,3 +464,36 @@ Research and groundwork for GPU shader rendering (the phased plan, now complete,
 * **CPU**: `paint_blended` paints with QPainter for its modes; Add, Subtract and Clip are painted into a transparent canvas-size image and combined with NumPy using the GPU shader's formulas (W3C separable form for Add and Subtract). Transform layers and the upscale layer use it.
 * **GPU**: the quad shader treats fragments outside the layer as a transparent source instead of returning the destination, so Clip clears outside the layer; the other modes are unchanged there.
 * **Tests**: `tests/test_blend_modes.py` (exact values, Clip inside/outside, alpha and opacity, unknown mode); `tests/test_gpu_parity.py` runs every mode, opaque and with partial alpha.
+
+## 21. Procedural Layers on the GPU (Generator Pass)
+
+* **`ProceduralLayer(TransformLayer)`** (`slip/layers/procedural_layer.py`): a filled shape given as a signed distance in layer pixels, once in NumPy (`shape_distance`) and once in GLSL (`GENERATOR_SHADER`). The base owns `size` (0 follows the canvas, like before), `color`, the new `feather` (softens the edge over that many layer pixels, centered on the edge), antialiasing (one canvas pixel), the size inspector row and serialization. Both paths evaluate the shape at each canvas pixel through the layer's transform, so rotated and scaled shapes stay sharp and CPU and GPU agree to 2 levels everywhere (the old rect resampled a frame image and differed on edge pixels when rotated).
+* **Generator pass** (`slip/core/gpu_engine.py`): a full-screen pass maps fragments to layer-local coordinates, turns the distance into coverage and blends in the same shader. Blending lives in `slip/layers/shaders/blend.glsl`, shared with the image quad pass (a separate file rather than `common.glsl`, which carries the adjustment-pass interface).
+* **Uniforms from PROPERTIES**: every `u_<name>` a generator shader declares is bound from the Prop `name` (float, int, bool; color as straight RGBA; choice as its index); an unbound uniform raises. No per-layer binder.
+* **Rect** is the first generator (`rect.frag`), now only its bevel and distance function.
+* **Tests**: `tests/test_gpu_parity.py` (rect generator: rotated, scaled, feathered, rounded, Multiply/Clip/Subtract, partial alpha and opacity), `tests/test_layout.py` (feather profile; rotated rect matches everywhere).
+
+## 22. Shape, Noise and Polygon Layers
+
+* **Generator kinds**: `ProceduralLayer` now only needs `generate(...)` (premultiplied RGBA) and a GLSL `vec4 generate(local, frame_size)`. `FilledShapeLayer` (`filled_shape_layer.py` / `filled_shape.glsl`) builds fills from a signed distance (`shape_distance`) with `color`, `feather` and a `border_width` / `border_color` stroke inside the edge; Rect, Shape and Polygon use it. Noise generates color directly.
+* **Rect**: per-corner bevel (`bevel_top_left` ...); `bevel` in YAML sets all four (an explicit corner wins) and is written back when all four match.
+* **Shape layer** (`shape_layer.py`): Ellipse, regular Polygon (3-64 sides), Star (`inner_radius`), filling the frame.
+* **Noise layer** (`noise_layer.py` / `noise.frag`): linear, radial, angular and diamond gradients, value, Perlin, simplex, Voronoi and Voronoi edges; seed (PCG integer hash, identical on CPU and GPU), frequency, offset, fractal None/fBM/ridged/ping-pong with octaves, lacunarity and gain, domain-warp distortion, Voronoi jitter and distance metric, seamless tiling, invert, low/high colors.
+* **Polygon layer** (`polygon_layer.py` / `polygon.frag`): `points` as frame fractions (3-64), even-odd fill. The transform gizmo edits any layer that declares `VERTEX_PROPERTY`: drag a vertex, Shift+click an edge to add one, Ctrl+click a vertex to remove it (keeps at least 3); hints say so.
+* **Uniform binding**: vector2 Props bind as `vec2`, list Props as a padded `vec2` array plus `u_<name>_count`. The inspector edits vector2 Props with `Vector2Edit` (`vector2_row`); list Props show their description.
+* **Tests**: `tests/test_shape_layer.py`, `tests/test_noise_layer.py`, `tests/test_polygon_layer.py` (including gizmo vertex drag, add, remove); `tests/test_gpu_parity.py` runs each generator.
+
+## 23. Rect Bevel Segments & Linked Corner Bevels
+
+* **Bevel segments** replace `bevel_shape`: `bevel_segments` (1-64) straight segments on each corner's quarter circle, so 1 is the flat cut and higher counts round the corner off (Blender-style). The distance is exact inside and outside on CPU and GPU (`rect.frag` loops up to 64). `bevel_shape` is no longer accepted.
+* **Linked corner row**: the four corner bevels share one inspector row, a 2x2 grid in corner order (TL TR / BL BR) with a chain button; linked, editing one sets all four (linking copies the first). It starts linked when all four are equal. Any Props sharing `Prop.group` get such a row (`linked_values_row`, `LinkedValuesEdit`); `labeled_spin_box` and `style_link_button` are shared with `Vector2Edit`.
+* **Tests**: `tests/test_layout.py` (flat cut, round limit, linked row), `tests/test_gpu_parity.py` (segment counts 1, 3, 5, 8, 64).
+
+## 24. Wrap Modes, Infinite Noise, Godot Anchor Picker, No Wheel Edits
+
+* **Wrap** (`TransformLayer.wrap`: Clip / Repeat / Mirror): what a layer shows outside its frame, for every transform layer (images, groups, render textures, procedural layers; not Crop). Names follow Blender's image extension and Godot's texture repeat; Mirror is the ping-pong tiling. CPU: `draw_in_frame` fills the parent with the frame as a tiled brush (Mirror tiles a 2x2 flipped block); procedural layers fold their coordinates (`wrap_coordinates`). GPU: `shaders/frame_wrap.glsl` is shared by the image quad pass (Repeat samples with GL_REPEAT) and the generator pass. Shapes treat Clip as unbounded so a feathered edge can reach past the frame.
+* **Noise follows the transform**: the noise `offset` was removed; move, rotate and scale the layer instead. Noise is now clipped to its frame by default (it used to fill the parent).
+* **Infinite noise** (`infinite`): generated everywhere; size and wrap are ignored (the inspector hides Size), position, rotation and scale still apply, and frequency counts cells across the canvas's short side. `ProceduralLayer.has_frame()` / `frame_wrap()` carry this for any generator.
+* **Anchor presets** laid out like Godot's anchor preset picker (checked against `control_editor_plugin.cpp`): point anchors in three rows, each followed by a separator and Top Wide / HCenter Wide / Bottom Wide; a horizontal separator; then Left Wide, VCenter Wide, Right Wide and Full Rect.
+* **The mouse wheel never changes a value**: number fields and fill bars ignore it so the panel scrolls (the guides line width now uses `DraggableSpinBox` too).
+* **Tests**: `tests/test_frame_wrap.py`, `tests/test_noise_layer.py` (clipped by default, moving moves the noise, infinite), `tests/test_scrub.py` (wheel), `tests/test_gpu_parity.py` (image and generator wrap modes, infinite noise).

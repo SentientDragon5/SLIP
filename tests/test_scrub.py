@@ -34,3 +34,30 @@ def test_shift_scrubs_finer_and_slow_drags_accumulate(qapp):
     spin.setSingleStep(0.1)
     drag(spin, [1] * int(PIXELS_PER_STEP * 10), Qt.ShiftModifier)
     assert abs(spin.value() - 0.1) < 1e-9
+
+
+def wheel(widget):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QWheelEvent
+
+    event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(widget, event)
+
+
+def test_the_wheel_never_changes_a_value(qapp):
+    from slip.ui.field_editors import Slider
+
+    spin = DraggableDoubleSpinBox()
+    spin.setRange(0.0, 10.0)
+    spin.setValue(5.0)
+    spin.setFocus()
+    wheel(spin)
+    wheel(spin.lineEdit())
+    assert spin.value() == 5.0
+
+    slider = Slider()
+    start = slider.value()
+    slider.setFocus()
+    wheel(slider)
+    assert slider.value() == start

@@ -8,6 +8,9 @@ from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
 from slip.layers.group_layer import GroupLayer
 from slip.layers.rect_layer import RectLayer
+from slip.layers.shape_layer import ShapeLayer
+from slip.layers.noise_layer import NoiseLayer
+from slip.layers.polygon_layer import PolygonLayer
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.saturation_layer import SaturationLayer
 from slip.layers.colorize_layer import ColorizeLayer
@@ -32,6 +35,9 @@ BUILTIN_LAYER_CLASSES = [
     ImportLayer,
     GroupLayer,
     RectLayer,
+    ShapeLayer,
+    NoiseLayer,
+    PolygonLayer,
     CropLayer,
     UpscaleLayer,
     OutputTextureLayer,

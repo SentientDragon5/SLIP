@@ -39,7 +39,7 @@ Don't build the application unless directly told to.
 ### **Where to check for field styling (before adding a control)**
 - Reuse `slip/ui/field_editors/`: `Vector2Edit` for ANY paired W/H or X/Y (red X, green Y, aspect link), `Slider` for normalized floats, `DraggableDoubleSpinBox` for single numbers. Never hand-roll two spinboxes for dimensions.
 - Wrap rows with `inspector_row()` / `make_reset_btn()` from `slip/ui/inspector_widgets.py`. Every editable field needs a defined default and a reset arrow shown ONLY when it differs from that default (generated defaults count, e.g. Crop's document-frame size).
-- Fill bars adjust with the wheel only when focused; hovering must never change a value.
+- The mouse wheel never changes a field's value (number fields and fill bars ignore it so the panel scrolls).
 - Before writing a new field, copy the pattern from an existing layer inspector (`crop_layer.py`, `guides_layer.py`) or `inspector.py`.
 
 ### **Layer properties are declared once**

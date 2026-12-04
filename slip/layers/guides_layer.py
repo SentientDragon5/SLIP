@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QCheckBox, QComboBox, QSlider, QSpinBox, QPushButton
 )
-from slip.ui.field_editors import ColorPickerDialog, Color
+from slip.ui.field_editors import ColorPickerDialog, Color, DraggableSpinBox
 from slip.layers.base_layer import BaseLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
 from slip.ui.theme import (
@@ -322,7 +322,7 @@ class GuidesLayer(BaseLayer):
         layout.addWidget(inspector_row("Line Style", style_combo, style_reset))
 
         # Line Width
-        width_spin = QSpinBox()
+        width_spin = DraggableSpinBox()
         width_spin.setRange(1, 10)
         width_spin.setValue(self.line_width)
         def on_width(val):

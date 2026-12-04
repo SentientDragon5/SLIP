@@ -11,7 +11,7 @@ from slip.ui.field_editors.color_box import ColorPickerBox, ColorBox, ColorButto
 from slip.ui.field_editors.spinbox import (
     ScrubMixin, DraggableDoubleSpinBox, DraggableSpinBox, DoubleSpinBox, SpinBox
 )
-from slip.ui.field_editors.vector_edit import Vector2Edit
+from slip.ui.field_editors.vector_edit import LinkedValuesEdit, Vector2Edit
 from slip.ui.field_editors.text_field import TextField, LineEdit
 
 __all__ = [
@@ -39,6 +39,7 @@ __all__ = [
     "SpinBox",
     # Vector
     "Vector2Edit",
+    "LinkedValuesEdit",
     # Text
     "TextField",
     "LineEdit",

@@ -2,7 +2,7 @@
 
 **Inherits:** [Layer](class_layer.md)
 
-**Inherited By:** [Import Layer](class_import_layer.md), [Group](class_group.md), [Rect](class_rect.md), [Crop](class_crop.md), [Render Texture](class_render_texture.md)
+**Inherited By:** [Import Layer](class_import_layer.md), [Group](class_group.md), [Procedural Layer](class_procedural_layer.md), [Crop](class_crop.md), [Render Texture](class_render_texture.md)
 
 Abstract base layer with inherent dimensions, position, scale, and rotation.
 
@@ -18,6 +18,7 @@ Abstract base layer with inherent dimensions, position, scale, and rotation.
 | Vector2 | [pivot](#property-pivot) | `[0.5, 0.5]` |
 | Vector2 | [anchor_min](#property-anchor-min) | `[0.5, 0.5]` |
 | Vector2 | [anchor_max](#property-anchor-max) | `[0.5, 0.5]` |
+| String | [wrap](#property-wrap) | `Clip` |
 
 Also accepts the properties of [Layer](class_layer.md).
 
@@ -99,6 +100,16 @@ Top-left anchor on the parent (the canvas, or the frame of the group the layer i
 Vector2 **anchor_max** = `[0.5, 0.5]`
 
 Bottom-right anchor on the parent. Different from anchor_min on an axis: the layer stretches to span the anchors on that axis (scale multiplies the span) and the pivot is placed between them.
+
+---
+
+<a id="property-wrap"></a>
+
+String **wrap** = `Clip`
+
+- Options: Clip, Repeat, Mirror
+
+What shows outside the layer's frame: Clip shows nothing, Repeat tiles the frame, Mirror tiles it flipped back and forth (ping-pong).
 
 ---
 

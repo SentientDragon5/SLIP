@@ -45,7 +45,7 @@ class CropLayer(TransformLayer):
     )
     # The crop is the output window, centered on the canvas: no anchors, and it
     # rotates about its center.
-    REMOVED_PROPERTIES = ("pivot", "anchor_min", "anchor_max")
+    REMOVED_PROPERTIES = ("pivot", "anchor_min", "anchor_max", "wrap")
     PROPERTIES = (
         Prop("aspect_preset", "choice", "Freeform", "Aspect ratio the crop box is locked to.",
              choices=tuple(name for name, _ratio in ASPECT_RATIO_PRESETS)),

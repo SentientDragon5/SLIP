@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QTransform
-from PySide6.QtWidgets import QGraphicsSceneMouseEvent
+from PySide6.QtWidgets import QGraphicsSceneMouseEvent, QLabel
 
 from helpers import GREEN, RED, image_array, make_solid_image
 from slip.core.layer_tree import LayerTree
@@ -273,18 +273,39 @@ def test_rect_defaults_to_a_white_fill_of_the_whole_canvas():
     assert rect.to_dict() == {"name": "Rect", "type": "rect"}
 
 
-@pytest.mark.parametrize("shape, corner_alpha_max", [("Chamfer", 0), ("Round", 0)])
-def test_rect_bevel_cuts_the_corners(shape, corner_alpha_max):
+@pytest.mark.parametrize("segments, corner_alpha_max", [(1, 0), (16, 0)])
+def test_rect_bevel_cuts_the_corners(segments, corner_alpha_max):
     from slip.layers.rect_layer import RectLayer
 
     rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [20, 10], "bevel": 4,
-                                   "bevel_shape": shape, "color": "#FF0000"})
+                                   "bevel_segments": segments, "color": "#FF0000"})
     pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
     assert opaque_box(rect) == (10, 10, 30, 20)
     assert pixels[10, 10, 3] <= corner_alpha_max  # the corner pixel is cut away
     assert tuple(pixels[15, 20]) == (0, 0, 255, 255)  # red, opaque in the middle
     assert tuple(pixels[10, 20]) == (0, 0, 255, 255)  # the top edge between the corners is untouched
     assert rect.to_dict()["size"] == [20, 10]
+
+
+def test_rect_bevels_one_corner_and_round_trips():
+    rect = create_layer_from_dict({"name": "Tab", "type": "rect", "size": [20, 10], "bevel_top_left": 4})
+    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    assert pixels[10, 10, 3] == 0  # top-left corner cut
+    assert pixels[10, 29, 3] == 255 and pixels[19, 29, 3] == 255 and pixels[19, 10, 3] == 255  # the others square
+    assert rect.to_dict() == {"name": "Tab", "type": "rect", "size": [20, 10], "bevel_top_left": 4.0}
+    rect.update_from_dict({"name": "Tab", "type": "rect", "bevel": 3, "bevel_bottom_right": 1})
+    assert (rect.bevel_top_left, rect.bevel_top_right, rect.bevel_bottom_right, rect.bevel_bottom_left) == (3, 3, 1, 3)
+    rect.bevel_bottom_right = 3.0
+    assert rect.to_dict()["bevel"] == 3 and "bevel_top_left" not in rect.to_dict()
+
+
+def test_border_paints_inside_the_edge():
+    rect = create_layer_from_dict({"name": "Box", "type": "rect", "size": [20, 20], "color": "#FF0000",
+                                   "border_width": 3, "border_color": "#0000FF"})
+    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    assert tuple(pixels[15, 20]) == (0, 0, 255, 255)  # red fill in the middle (BGRA)
+    assert tuple(pixels[15, 11]) == (255, 0, 0, 255)  # blue border just inside the left edge
+    assert pixels[15, 9, 3] == 0  # nothing outside the edge
 
 
 def test_rect_follows_the_canvas_and_does_not_size_it():
@@ -299,15 +320,56 @@ def test_rect_follows_the_canvas_and_does_not_size_it():
     assert tree.compute_effective_canvas_dimensions() is None
 
 
+def test_bevel_segments_go_from_a_flat_cut_to_a_round_corner():
+    import math
+
+    def corner_distance(segments):  # 10 px bevel, a point 3 px outside the corner's 45-degree spot
+        rect = create_layer_from_dict({"name": "R", "type": "rect", "size": [40, 40], "bevel": 10, "bevel_segments": segments})
+        offset = 10 - 10 / math.sqrt(2) - 3 / math.sqrt(2)
+        return float(rect.shape_distance(np.array([offset]), np.array([offset]), 40.0, 40.0)[0])
+
+    flat = create_layer_from_dict({"name": "R", "type": "rect", "size": [40, 40], "bevel": 10})
+    assert float(flat.shape_distance(np.array([5.0]), np.array([5.0]), 40.0, 40.0)[0]) == pytest.approx(0.0)  # on the cut
+    assert corner_distance(64) == pytest.approx(3.0, abs=0.01)  # many segments: the circle
+    assert corner_distance(2) == pytest.approx(3.0)  # an even count has a vertex on the arc at 45 degrees
+
+
+def test_rect_inspector_links_the_corner_bevels(qapp):
+    from slip.ui.field_editors import LinkedValuesEdit
+
+    rect = create_layer_from_dict({"name": "R", "type": "rect", "bevel_top_left": 4})
+    widget = rect.create_inspector_widget()
+    edit = widget.findChild(LinkedValuesEdit)
+    assert [spin.parent().findChild(QLabel).text() for spin in edit.spins] == ["TL", "TR", "BL", "BR"]
+    assert edit.values() == [4.0, 0.0, 0.0, 0.0] and not edit.is_locked
+    edit.spins[3].setValue(2.0)  # unlinked: one corner
+    assert (rect.bevel_top_left, rect.bevel_bottom_right) == (4.0, 2.0)
+    edit.set_locked(True)  # linking takes the first value
+    assert [getattr(rect, f"bevel_{c}") for c in ("top_left", "top_right", "bottom_left", "bottom_right")] == [4.0] * 4
+    edit.spins[1].setValue(6.0)
+    assert edit.values() == [6.0] * 4 and rect.bevel_bottom_left == 6.0
+    assert create_layer_from_dict(rect.to_dict()).bevel_top_right == 6.0
+
+
 def test_rect_draws_on_the_gpu_like_the_cpu():
     from test_gpu_parity import GpuRenderer_render, _gpu_available
 
     if not _gpu_available():
         pytest.skip("no usable ModernGL context")
     rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [24, 14], "bevel": 5,
-                                   "bevel_shape": "Round", "rotation": 12.0, "color": "#40C0FF"})
+                                   "bevel_segments": 8, "rotation": 12.0, "color": "#40C0FF"})
     spec = RenderSpec.from_layers([rect], DOC_W, DOC_H)
     diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
-    # Rotated quads: Qt's fixed-point sampler and the GPU disagree on a pixel or
-    # two along the outer edge (also true for plain image layers); the rest match.
-    assert (diff.max(axis=2) > 2).sum() <= 2 and diff.mean() < 0.1
+    # Both evaluate the shape at each canvas pixel (no image resampling), so even rotated they agree everywhere.
+    assert diff.max() <= 2
+
+
+def test_rect_feather_is_centered_on_the_edge():
+    from slip.layers.rect_layer import RectLayer
+
+    rect = RectLayer()
+    rect.width, rect.height, rect.feather = 20, 20, 10.0
+    alpha = rect.coverage(40, 40)
+    assert alpha[20, 20] == 1.0  # center: fully inside
+    assert alpha[20, 10] == pytest.approx(0.5 + 0.5 / 11.0)  # pixel center 0.5 px inside the edge
+    assert alpha[20, 4] == 0.0 and alpha[20, 6] > 0.0  # fades out ~5.5 px beyond the edge

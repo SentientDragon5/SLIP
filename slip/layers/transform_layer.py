@@ -2,18 +2,21 @@
 SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transform.
 """
 
-from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QImage, QPainter, QTransform
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QBrush, QImage, QPainter, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer
 from slip.layers.blend import paint_blended
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
-    inspector_header, inspector_row,
+    inspector_header, inspector_property_rows, inspector_row,
     make_reset_btn
 )
 from slip.layers.properties import Prop
 from slip.ui.theme import COLOR_TEXT_SECONDARY
+
+
+WRAP_MODES = ("Clip", "Repeat", "Mirror")  # outside the frame; the order is the GPU index (shaders/frame_wrap.glsl)
 
 
 class TransformLayer(BaseLayer):
@@ -33,6 +36,9 @@ class TransformLayer(BaseLayer):
         Prop("anchor_max", "vector2", [0.5, 0.5],
              "Bottom-right anchor on the parent. Different from anchor_min on an axis: the layer stretches "
              "to span the anchors on that axis (scale multiplies the span) and the pivot is placed between them."),
+        Prop("wrap", "choice", "Clip",
+             "What shows outside the layer's frame: Clip shows nothing, Repeat tiles the frame, "
+             "Mirror tiles it flipped back and forth (ping-pong).", choices=WRAP_MODES),
     )
     YAML_FIELDS = (
         Prop("position", "vector2", [0.0, 0.0], "Offset in pixels as [x, y]."),
@@ -51,6 +57,7 @@ class TransformLayer(BaseLayer):
         self.pivot = [0.5, 0.5]
         self.anchor_min = [0.5, 0.5]
         self.anchor_max = [0.5, 0.5]
+        self.wrap = "Clip"
 
     # ------------------------------------------------------------------
     # Layout: the one place that maps layer pixels onto the parent
@@ -178,6 +185,9 @@ class TransformLayer(BaseLayer):
             layout.addWidget(anchor_preset_row(self))
             for row in layout_rows:
                 layout.addWidget(row)
+        wrap_specs = tuple(spec for spec in self.property_specs() if spec.name == "wrap")  # crop removes it
+        if wrap_specs:
+            layout.addWidget(inspector_property_rows(self, wrap_specs, widget))
 
         # Size (editable for raster layers: width/height resample the source)
         if show_size:
@@ -249,12 +259,22 @@ class TransformLayer(BaseLayer):
         (the parent) by local_to_parent with this layer's opacity and blend mode."""
         frame_w, frame_h = self.frame_size(target.width(), target.height())
 
+        to_parent = self.local_to_parent(target.width(), target.height())
+
         def paint(painter: QPainter):
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            painter.setTransform(self.local_to_parent(target.width(), target.height()))
-            # Rect-based draw: the frame (width/height) declares the drawn size and
-            # resamples the source when it differs from the native image dimensions.
-            painter.drawImage(QRectF(0.0, 0.0, frame_w, frame_h), image)
+            painter.setTransform(to_parent)
+            if self.wrap == "Clip":
+                # Rect-based draw: the frame (width/height) declares the drawn size and
+                # resamples the source when it differs from the native image dimensions.
+                painter.drawImage(QRectF(0.0, 0.0, frame_w, frame_h), image)
+                return
+            # Repeat / Mirror: fill the whole target with the frame as a tiled brush;
+            # Mirror tiles a 2x2 block of the image flipped across each edge.
+            tile = image if self.wrap == "Repeat" else _mirror_tile(image)
+            brush = QBrush(tile)
+            brush.setTransform(QTransform.fromScale(frame_w / image.width(), frame_h / image.height()))
+            painter.fillRect(to_parent.inverted()[0].mapRect(QRectF(0.0, 0.0, target.width(), target.height())), brush)
 
         paint_blended(target, self.blend_mode, self.opacity, paint)
 
@@ -370,6 +390,23 @@ class TransformLayer(BaseLayer):
         return changed
 
 
+
+
+def _mirror_tile(image: QImage) -> QImage:
+    """The image and its mirror images as a 2x2 block that tiles seamlessly."""
+    tile = QImage(image.width() * 2, image.height() * 2, QImage.Format_ARGB32_Premultiplied)
+    tile.fill(0)
+    painter = QPainter(tile)
+    painter.setCompositionMode(QPainter.CompositionMode_Source)
+    for column, row in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        painter.drawImage(column * image.width(), row * image.height(), _flipped(image, bool(column), bool(row)))
+    painter.end()
+    return tile
+
+
+def _flipped(image: QImage, horizontally: bool, vertically: bool) -> QImage:
+    orientations = (Qt.Horizontal if horizontally else Qt.Orientation(0)) | (Qt.Vertical if vertically else Qt.Orientation(0))
+    return image.flipped(orientations) if orientations else image
 
 
 def _lerp(start: float, end: float, fraction: float) -> float:

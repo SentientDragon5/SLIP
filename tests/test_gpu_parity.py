@@ -439,6 +439,106 @@ def test_blend_mode_matches_cpu_opaque(gpu_render, mode):
     assert_gpu_cpu_parity([src, dst], (32, 32), gpu_render, tol=2)
 
 
+# --- Generator pass (procedural layers) -----------------------------------
+
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    {"size": [20, 12]},
+    {"size": [20, 12], "rotation": 33.0, "scale": [1.5, 0.75], "position": [3.3, -2.1]},
+    {"size": [22, 16], "bevel": 6, "bevel_segments": 64, "feather": 4.0, "rotation": -20.0},
+    {"size": [22, 16], "bevel": 5, "color": "#80FF4020", "opacity": 0.6, "blend_mode": "Multiply"},
+    {"size": [18, 18], "bevel": 9, "bevel_segments": 3, "blend_mode": "Clip", "opacity": 0.8},
+    {"size": [18, 10], "blend_mode": "Subtract", "pivot": [0.0, 0.0], "rotation": 45.0},
+    {"size": [24, 18], "bevel_top_left": 8, "bevel_bottom_right": 3, "bevel_segments": 5, "rotation": 15.0},
+    {"size": [24, 18], "border_width": 3.5, "border_color": "#C0FFFF00", "feather": 1.5, "bevel": 4},
+])
+def test_rect_generator_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    rect = create_layer_from_dict({"name": "Shape", "type": "rect", "color": "#40C0FF", **settings})
+    backdrop = make_import_layer(RED, size=32)
+    assert_gpu_cpu_parity([rect, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+
+
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    {"shape": "Ellipse", "size": [26, 14], "rotation": 25.0},
+    {"shape": "Polygon", "sides": 6, "size": [24, 24], "feather": 3.0},
+    {"shape": "Polygon", "sides": 3, "size": [30, 20], "scale": [1.2, 0.8], "blend_mode": "Add"},
+    {"shape": "Star", "sides": 5, "inner_radius": 0.4, "size": [28, 28], "rotation": 10.0, "opacity": 0.7},
+    {"shape": "Star", "sides": 12, "inner_radius": 0.8, "size": [28, 28], "blend_mode": "Clip"},
+    {"shape": "Polygon", "sides": 5, "size": [28, 28], "border_width": 4, "border_color": "#FFFFFF"},
+])
+def test_shape_generator_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    layer = create_layer_from_dict({"name": "Shape", "type": "shape", "color": "#40C0FF", **settings})
+    backdrop = make_import_layer(RED, size=32)
+    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+
+
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    *({"noise_type": noise_type} for noise_type in (
+        "Linear Gradient", "Radial Gradient", "Angular Gradient", "Diamond Gradient",
+        "Value", "Perlin", "Simplex", "Voronoi", "Voronoi Edges")),
+    {"noise_type": "Perlin", "fractal": "Ridged", "seamless": True, "distortion": 1.5, "seed": 7, "rotation": 20.0},
+    {"noise_type": "Value", "fractal": "Ping-Pong", "octaves": 6, "lacunarity": 2.5, "gain": 0.7, "position": [3.5, -1.25]},
+    {"noise_type": "Voronoi", "distance_metric": "Chebyshev", "jitter": 0.4, "size": [20, 30], "blend_mode": "Overlay"},
+    {"noise_type": "Simplex", "color_low": "#00000000", "color_high": "#FF40C0FF", "opacity": 0.8, "scale": [1.5, 0.5]},
+])
+def test_noise_generator_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    layer = create_layer_from_dict({"name": "Noise", "type": "noise", **settings})
+    backdrop = make_import_layer(RED, size=32)
+    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+
+
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    {},
+    {"points": [[0.1, 0.1], [0.9, 0.2], [0.6, 0.5], [0.95, 0.9], [0.2, 0.8]], "feather": 2.0, "rotation": 15.0},
+    {"points": [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]], "border_width": 3, "border_color": "#FFFFFF"},
+    {"points": [[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]], "size": [26, 14], "blend_mode": "Multiply"},
+])
+def test_polygon_generator_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    layer = create_layer_from_dict({"name": "Polygon", "type": "polygon", "color": "#40C0FF", "size": [28, 28], **settings})
+    backdrop = make_import_layer(RED, size=32)
+    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+
+
+@requires_gpu
+@pytest.mark.parametrize("wrap", ["Clip", "Repeat", "Mirror"])
+@pytest.mark.parametrize("transform", [{}, {"x": 3.0, "y": -2.0}, {"scale_x": 2.0, "scale_y": 2.0}])
+def test_image_wrap_matches_cpu(gpu_render, wrap, transform):
+    layer = gradient_raster(10, 8)
+    layer.wrap = wrap
+    for key, value in transform.items():
+        setattr(layer, key, value)
+    backdrop = make_import_layer(RED, size=32)
+    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=f"{wrap} {transform}")
+
+
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    {"type": "noise", "size": [12, 10]},
+    {"type": "noise", "size": [12, 10], "wrap": "Repeat", "seamless": True, "rotation": 20.0},
+    {"type": "noise", "size": [12, 10], "wrap": "Mirror", "noise_type": "Linear Gradient"},
+    {"type": "noise", "size": [12, 10], "infinite": True, "position": [4, 2], "scale": [1.5, 0.75]},
+    {"type": "rect", "size": [6, 6], "bevel": 2, "wrap": "Repeat", "color": "#40C0FF"},
+    {"type": "shape", "size": [8, 6], "wrap": "Mirror", "shape": "Star", "color": "#40C0FF"},
+])
+def test_generator_wrap_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    layer = create_layer_from_dict({"name": "Wrapped", **settings})
+    backdrop = make_import_layer(RED, size=32)
+    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+
+
 # --- Phase 3: full-stack parity -------------------------------------------
 
 @requires_gpu

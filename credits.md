@@ -51,4 +51,18 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 
 ### Signed distance functions (Inigo Quilez)
 - **Website**: [https://iquilezles.org/articles/distfunctions2d/](https://iquilezles.org/articles/distfunctions2d/)
-- **Usage**: The rounded-box distance formula used by the Rect layer's Round bevel.
+- **Usage**: Distance formulas: the Rect layer's Round bevel (rounded box), the Shape layer's ellipse approximation and the Polygon layer's polygon distance (sdPolygon).
+
+### Simplex noise (Stefan Gustavson)
+- **Reference**: "Simplex noise demystified" (2005) and his public-domain GLSL implementations
+- **Usage**: The skew/unskew lattice and corner falloff of the Noise layer's Simplex type (reimplemented, no code copied).
+
+### PCG random number generation (Melissa O'Neill)
+- **Website**: [https://www.pcg-random.org/](https://www.pcg-random.org/)
+- **Usage**: The integer hash (PCG-style permute) that gives the Noise layer identical seeds on the CPU and GPU.
+
+### Noise parameters (Godot FastNoiseLite, Blender texture nodes)
+- **Usage**: Inspiration only (no code copied): the Noise layer's parameter set (fractal types, lacunarity, gain, domain warp, Voronoi jitter and distance metrics, seamless).
+
+### Wrap modes (Blender image extension, Godot texture repeat)
+- **Usage**: Inspiration only (no code copied): the Clip / Repeat / Mirror wrap choices for what a layer shows outside its frame.

@@ -38,6 +38,12 @@ class TransformGizmoItem(QGraphicsItem):
     MODE_SCALE_W = 11
     MODE_ROTATE = 12
     MODE_PIVOT = 13
+    # Vertex editing, for layers with a VERTEX_PROPERTY (e.g. PolygonLayer.points)
+    MODE_VERTEX = 14        # drag the vertex under the mouse
+    MODE_VERTEX_ADD = 15    # Shift+click an edge: insert a vertex there and drag it
+    MODE_VERTEX_REMOVE = 16  # Ctrl+click a vertex: delete it
+    MODE_EDGE = 17          # hovering an edge: moves like the box, Shift adds a vertex
+    VERTEX_GRAB_RADIUS = 6.0
 
     # Status-bar hints for the part of the gizmo under the mouse (or being dragged).
     _SCALE_CORNER_HINTS = (("LMB", "Scale, keeping aspect"), ("Alt", "From center"), _NO_SNAP)
@@ -56,6 +62,10 @@ class TransformGizmoItem(QGraphicsItem):
         MODE_SCALE_W: _SCALE_EDGE_HINTS,
         MODE_ROTATE: (("LMB", "Rotate"), ("Ctrl", "Steps of 15 deg"), ("Alt", "No snapping")),
         MODE_PIVOT: (_MOVE_PIVOT, ("LMB", "Move")),
+        MODE_VERTEX: (("LMB", "Move vertex"), ("Ctrl+LMB", "Remove vertex")),
+        MODE_VERTEX_ADD: (("Shift+LMB", "Add vertex"),),
+        MODE_VERTEX_REMOVE: (("Ctrl+LMB", "Remove vertex"),),
+        MODE_EDGE: (("LMB", "Move"), ("Shift+LMB", "Add vertex"), _MOVE_PIVOT),
     }
 
     def __init__(self, canvas_view, parent=None):
@@ -80,6 +90,7 @@ class TransformGizmoItem(QGraphicsItem):
         self._initial_local_to_doc = QTransform()
         self._initial_mouse_angle = 0.0
         self._has_moved = False
+        self._vertex_index = -1  # vertex (or edge start) the last hit test found
 
         # Visual styling
         self._handle_size = 9.0  # Screen pixels approx
@@ -146,9 +157,31 @@ class TransformGizmoItem(QGraphicsItem):
         doc_w, doc_h = self._doc_size()
         return self.layer.scale_about_pivot(doc_w, doc_h).mapRect(self.layer.content_rect(doc_w, doc_h))
 
+    def _vertex_points(self) -> list[QPointF]:
+        """The layer's vertices in gizmo coordinates (empty for layers without vertices)."""
+        property_name = getattr(type(self.layer), "VERTEX_PROPERTY", "") if self.layer else ""
+        if not property_name:
+            return []
+        doc_w, doc_h = self._doc_size()
+        frame_w, frame_h = self.layer.frame_size(doc_w, doc_h)
+        to_gizmo = self.layer.scale_about_pivot(doc_w, doc_h)
+        return [to_gizmo.map(QPointF(x * frame_w, y * frame_h)) for x, y in getattr(self.layer, property_name)]
+
+    def _set_vertices(self, points: list[list[float]]):
+        setattr(self.layer, type(self.layer).VERTEX_PROPERTY, points)
+        self.prepareGeometryChange()
+        self.layer.changed.emit()
+
+    def _vertex_fraction(self, parent_point: QPointF) -> list[float]:
+        """A parent-space point as a fraction of the layer frame (what vertices store)."""
+        doc_w, doc_h = self._doc_size()
+        frame_w, frame_h = self.layer.frame_size(doc_w, doc_h)
+        frame_point = self._initial_local_to_doc.inverted()[0].map(parent_point)
+        return [round(frame_point.x() / frame_w, 4), round(frame_point.y() / frame_h, 4)]
+
     def boundingRect(self) -> QRectF:
         """Bounding rect enclosing bounding box, scale handles, rotation knob, and axes."""
-        bounds = self._get_local_bounds()
+        bounds = self._get_local_bounds().united(QPolygonF(self._vertex_points()).boundingRect())
         margin = max(self._axis_length, self._stem_length + 20.0) + 20.0
         return bounds.adjusted(-margin, -margin, margin, margin)
 
@@ -209,6 +242,17 @@ class TransformGizmoItem(QGraphicsItem):
         for mode, r in handles.items():
             painter.drawRect(r)
 
+        # Vertices (polygon layers): outline and round handles
+        vertices = self._vertex_points()
+        if vertices:
+            painter.setPen(QPen(QColor(COLOR_HIGHLIGHT), 1.2))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPolygon(QPolygonF(vertices))
+            painter.setPen(QPen(QColor(COLOR_HIGHLIGHT), 1.5))
+            painter.setBrush(QBrush(QColor("#FFFFFF")))
+            for vertex in vertices:
+                painter.drawEllipse(vertex, 4.0, 4.0)
+
         # 4. Godot-Style Center Origin Axes (X: Red, Y: Green)
         axis_len = self._axis_length
         arrow_size = 7.0
@@ -260,6 +304,20 @@ class TransformGizmoItem(QGraphicsItem):
             return self.MODE_ROTATE
 
         alt = bool(modifiers & Qt.AltModifier)
+        # Vertices and edges (polygon layers) win over the box handles they may sit on.
+        vertices = self._vertex_points()
+        for index, vertex in enumerate(vertices):
+            if QLineF(vertex, local_pos).length() <= self.VERTEX_GRAB_RADIUS:
+                self._vertex_index = index
+                return self.MODE_VERTEX_REMOVE if modifiers & Qt.ControlModifier else self.MODE_VERTEX
+        for index, vertex in enumerate(vertices):
+            if _distance_to_segment(local_pos, vertex, vertices[(index + 1) % len(vertices)]) <= self.VERTEX_GRAB_RADIUS:
+                self._vertex_index = index
+                if modifiers & Qt.ShiftModifier:
+                    return self.MODE_VERTEX_ADD
+                if not alt:
+                    return self.MODE_EDGE
+
         # 2. Pivot handle (before the scale handles, which crowd it on small layers)
         if QRectF(-6, -6, 12, 12).contains(local_pos):
             return self.MODE_PIVOT if alt else self.MODE_MOVE_FREE
@@ -315,7 +373,7 @@ class TransformGizmoItem(QGraphicsItem):
             self.setCursor(Qt.SizeVerCursor)
         elif mode in (self.MODE_SCALE_E, self.MODE_SCALE_W):
             self.setCursor(Qt.SizeHorCursor)
-        elif mode in (self.MODE_ROTATE, self.MODE_PIVOT):
+        elif mode in (self.MODE_ROTATE, self.MODE_PIVOT, self.MODE_VERTEX, self.MODE_VERTEX_ADD, self.MODE_VERTEX_REMOVE):
             self.setCursor(Qt.PointingHandCursor)
         else:
             self.setCursor(Qt.ArrowCursor)
@@ -337,14 +395,36 @@ class TransformGizmoItem(QGraphicsItem):
                 dy = self._drag_start.y() - self._initial_pivot.y()
                 self._initial_mouse_angle = math.degrees(math.atan2(dy, dx))
                 self._has_moved = False
+                self._start_vertex_edit()
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+    def _start_vertex_edit(self):
+        """Add and remove happen on press; an edge press without Shift moves the layer."""
+        if self._active_mode == self.MODE_EDGE:
+            self._active_mode = self.MODE_MOVE_FREE
+            return
+        property_name = getattr(type(self.layer), "VERTEX_PROPERTY", "")
+        if self._active_mode == self.MODE_VERTEX_ADD:
+            points = [list(point) for point in getattr(self.layer, property_name)]
+            self._vertex_index += 1
+            points.insert(self._vertex_index, self._vertex_fraction(self._drag_start))
+            self._set_vertices(points)
+            self._active_mode, self._has_moved = self.MODE_VERTEX, True
+        elif self._active_mode == self.MODE_VERTEX_REMOVE:
+            points = [list(point) for point in getattr(self.layer, property_name)]
+            if len(points) > 3:  # removed on press; the release commits it
+                del points[self._vertex_index]
+                self._set_vertices(points)
+                self._has_moved = True
 
     def mouseMoveEvent(self, event):
         if self._active_mode == self.MODE_NONE or not self.layer:
             super().mouseMoveEvent(event)
             return
+        if self._active_mode == self.MODE_VERTEX_REMOVE:
+            return  # the press already removed it
 
         cur = self._to_parent(event.scenePos())
         delta = cur - self._drag_start
@@ -385,6 +465,11 @@ class TransformGizmoItem(QGraphicsItem):
                     self.canvas_view.snap_indicator.set_guides(guides)
             offset = target - center0
             self.layer.set_position(round(self._initial_pos[0] + offset.x(), 1), round(self._initial_pos[1] + offset.y(), 1))
+
+        elif self._active_mode == self.MODE_VERTEX:
+            points = [list(point) for point in getattr(self.layer, type(self.layer).VERTEX_PROPERTY)]
+            points[self._vertex_index] = self._vertex_fraction(cur)
+            self._set_vertices(points)
 
         elif self._active_mode == self.MODE_PIVOT:
             # Move the pivot under the mouse without moving the image.
@@ -556,3 +641,10 @@ class TransformGizmoItem(QGraphicsItem):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+
+def _distance_to_segment(point: QPointF, start: QPointF, end: QPointF) -> float:
+    edge = end - start
+    length_squared = QPointF.dotProduct(edge, edge)
+    along = 0.0 if length_squared <= 0.0 else max(0.0, min(1.0, QPointF.dotProduct(point - start, edge) / length_squared))
+    return QLineF(point, start + edge * along).length()

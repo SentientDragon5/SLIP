@@ -53,6 +53,7 @@ class Prop:
     check_text: str = ""   # caption beside a bool checkbox
     slider: bool = False   # float row with a synchronized slider
     section: str = ""      # inspector header shown before this property
+    group: str = ""        # consecutive properties sharing a group share one linkable inspector row
 
     def __post_init__(self):
         if self.kind not in PROPERTY_KINDS:

@@ -7,7 +7,7 @@ Features:
 """
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QSizePolicy
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_LIGHT,
@@ -15,6 +15,44 @@ from slip.ui.theme import (
     COLOR_HIGHLIGHT_MUTED,
 )
 from slip.ui.field_editors.spinbox import DraggableDoubleSpinBox
+
+
+def labeled_spin_box(label, color, suffix, step, min_val, max_val, slot):
+    """A bordered box holding a colored axis label and a scrubbable number field."""
+    w = QWidget()
+    w.setFixedHeight(24)
+    w.setStyleSheet(f"QWidget {{ background-color: {COLOR_BG_INPUT}; border: 1px solid {COLOR_BORDER}; border-radius: 3px; }} QWidget:hover {{ border-color: {COLOR_BORDER_LIGHT}; }}")
+    wl = QHBoxLayout(w)
+    wl.setContentsMargins(6, 0, 4, 0)
+    wl.setSpacing(4)
+
+    lbl = QLabel(label)
+    lbl.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 10px; border: none; background: transparent;")
+    spin = DraggableDoubleSpinBox()
+    # Ignore the size hint so narrow docks can shrink the field (the value
+    # text scrolls instead of forcing the inspector wider than the window).
+    spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    spin.setRange(min_val, max_val)
+    spin.setSingleStep(step)
+    spin.setDecimals(2)
+    if suffix:
+        spin.setSuffix(suffix)
+    spin.setStyleSheet(f"background: transparent; border: none; padding: 0px; color: {COLOR_TEXT_PRIMARY};")
+    spin.valueChanged.connect(slot)
+
+    wl.addWidget(lbl)
+    wl.addWidget(spin, 1)
+    return w, spin
+
+
+def style_link_button(button: QPushButton, locked: bool, tooltip: str):
+    """Chain icon: linked and highlighted when locked, broken and muted when not."""
+    color = COLOR_HIGHLIGHT if locked else COLOR_TEXT_SECONDARY
+    bg = COLOR_HIGHLIGHT_MUTED if locked else "transparent"
+    border = COLOR_HIGHLIGHT if locked else COLOR_BORDER
+    button.setIcon(get_icon("chain_linked" if locked else "chain_unlinked", color, 14))
+    button.setToolTip(tooltip)
+    button.setStyleSheet(f"QPushButton {{ background-color: {bg}; border: 1px solid {border}; border-radius: 4px; padding: 2px; }}")
 
 
 class Vector2Edit(QWidget):
@@ -36,8 +74,8 @@ class Vector2Edit(QWidget):
         boxes.setContentsMargins(0, 0, 0, 0)
         boxes.setSpacing(3)
 
-        self._wrap_x, self.spin_x = self._sub_box(x_label, "#E06C75", suffix, single_step, min_val, max_val, self._on_x)
-        self._wrap_y, self.spin_y = self._sub_box(y_label, "#98C379", suffix, single_step, min_val, max_val, self._on_y)
+        self._wrap_x, self.spin_x = labeled_spin_box(x_label, "#E06C75", suffix, single_step, min_val, max_val, self._on_x)
+        self._wrap_y, self.spin_y = labeled_spin_box(y_label, "#98C379", suffix, single_step, min_val, max_val, self._on_y)
         boxes.addWidget(self._wrap_x)
         boxes.addWidget(self._wrap_y)
         layout.addLayout(boxes, 1)
@@ -49,32 +87,6 @@ class Vector2Edit(QWidget):
             self.link_btn.clicked.connect(self._toggle_lock)
             self._update_link()
             layout.addWidget(self.link_btn)
-
-    def _sub_box(self, label, color, suffix, step, min_val, max_val, slot):
-        w = QWidget()
-        w.setFixedHeight(24)
-        w.setStyleSheet(f"QWidget {{ background-color: {COLOR_BG_INPUT}; border: 1px solid {COLOR_BORDER}; border-radius: 3px; }} QWidget:hover {{ border-color: {COLOR_BORDER_LIGHT}; }}")
-        wl = QHBoxLayout(w)
-        wl.setContentsMargins(6, 0, 4, 0)
-        wl.setSpacing(4)
-
-        lbl = QLabel(label)
-        lbl.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 10px; border: none; background: transparent;")
-        spin = DraggableDoubleSpinBox()
-        # Ignore the size hint so narrow docks can shrink the field (the value
-        # text scrolls instead of forcing the inspector wider than the window).
-        spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        spin.setRange(min_val, max_val)
-        spin.setSingleStep(step)
-        spin.setDecimals(2)
-        if suffix:
-            spin.setSuffix(suffix)
-        spin.setStyleSheet(f"background: transparent; border: none; padding: 0px; color: {COLOR_TEXT_PRIMARY};")
-        spin.valueChanged.connect(slot)
-
-        wl.addWidget(lbl)
-        wl.addWidget(spin, 1)
-        return w, spin
 
     def set_locked(self, locked: bool):
         """Set the aspect-ratio lock state explicitly (e.g. driven by a preset)."""
@@ -92,13 +104,7 @@ class Vector2Edit(QWidget):
         self._update_link()
 
     def _update_link(self):
-        icon = "chain_linked" if self.is_locked else "chain_unlinked"
-        color = COLOR_HIGHLIGHT if self.is_locked else COLOR_TEXT_SECONDARY
-        bg = COLOR_HIGHLIGHT_MUTED if self.is_locked else "transparent"
-        border = COLOR_HIGHLIGHT if self.is_locked else COLOR_BORDER
-        self.link_btn.setIcon(get_icon(icon, color, 14))
-        self.link_btn.setToolTip(f"Lock Aspect Ratio ({'Locked' if self.is_locked else 'Unlocked'})")
-        self.link_btn.setStyleSheet(f"QPushButton {{ background-color: {bg}; border: 1px solid {border}; border-radius: 4px; padding: 2px; }}")
+        style_link_button(self.link_btn, self.is_locked, f"Lock Aspect Ratio ({'Locked' if self.is_locked else 'Unlocked'})")
 
     def _on_x(self, val: float):
         if not self._updating:
@@ -122,3 +128,59 @@ class Vector2Edit(QWidget):
         self.spin_y.setValue(y)
         self._ratio = (y / x) if abs(x) > 1e-6 else 1.0
         self._updating = False
+
+
+class LinkedValuesEdit(QWidget):
+    """Several related numbers in a grid (e.g. four corners) with a link button:
+    while linked, editing one field sets all of them to that value."""
+    valueChanged = Signal(list)
+
+    def __init__(self, labels, columns=2, suffix="", single_step=1.0, min_val=0.0, max_val=10000.0, parent=None):
+        super().__init__(parent)
+        self.is_locked = False
+        self._updating = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(3)
+        self.spins = []
+        for index, label in enumerate(labels):
+            box, spin = labeled_spin_box(label, COLOR_TEXT_SECONDARY, suffix, single_step, min_val, max_val,
+                                         lambda value, index=index: self._on_value(index, value))
+            grid.addWidget(box, index // columns, index % columns)
+            self.spins.append(spin)
+        layout.addLayout(grid, 1)
+
+        rows = (len(labels) + columns - 1) // columns
+        self.link_btn = QPushButton(self)
+        self.link_btn.setFixedSize(22, rows * 24 + (rows - 1) * 3)
+        self.link_btn.setCursor(Qt.PointingHandCursor)
+        self.link_btn.clicked.connect(lambda: self.set_locked(not self.is_locked))
+        layout.addWidget(self.link_btn)
+        self.set_locked(False)
+
+    def values(self) -> list[float]:
+        return [spin.value() for spin in self.spins]
+
+    def set_values(self, values):
+        self._updating = True
+        for spin, value in zip(self.spins, values):
+            spin.setValue(value)
+        self._updating = False
+
+    def set_locked(self, locked: bool):
+        """Linking sets every field to the first one's value."""
+        self.is_locked = bool(locked)
+        style_link_button(self.link_btn, self.is_locked, f"Link Values ({'Linked' if self.is_locked else 'Unlinked'})")
+        if self.is_locked and len(set(self.values())) > 1:
+            self._on_value(0, self.spins[0].value())
+
+    def _on_value(self, index: int, value: float):
+        if self._updating:
+            return
+        if self.is_locked:
+            self.set_values([value] * len(self.spins))
+        self.valueChanged.emit(self.values())

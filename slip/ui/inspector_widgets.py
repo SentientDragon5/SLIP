@@ -19,7 +19,7 @@ from slip.ui.theme import (
 from slip.ui.field_editors import (
     Slider, FloatSliderSpinBox,
     DraggableDoubleSpinBox, DraggableSpinBox,
-    Vector2Edit, ColorPickerBox, ColorBox, Color, ColorPickerDialog,
+    Vector2Edit, LinkedValuesEdit, ColorPickerBox, ColorBox, Color, ColorPickerDialog,
     LineEdit
 )
 
@@ -414,6 +414,10 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
     for spec in specs:
         if spec.section:
             layout.addWidget(inspector_header(spec.section))
+        if spec.group:
+            if spec is next(s for s in specs if s.group == spec.group):
+                layout.addWidget(linked_values_row(layer, tuple(s for s in specs if s.group == spec.group)))
+            continue
 
         def getter(name=spec.name):
             return getattr(layer, name)
@@ -446,17 +450,68 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
             layout.addWidget(inspector_choice_row(
                 label, spec.choices, getter, setter, spec.default, tip
             ))
+        elif spec.kind == "vector2":
+            layout.addWidget(vector2_row(
+                layer, spec.name, label, spec.step,
+                spec.min if spec.min is not None else -1e6, spec.max if spec.max is not None else 1e6,
+            ))
         else:
             raise ValueError(f"No inspector editor for {spec.kind!r} property {spec.name!r}")
     return widget
 
 
+def linked_values_row(layer, specs) -> QWidget:
+    """One row for a group of number Props (e.g. the four corner bevels) in a two-column
+    grid, labeled by their initials, with a link button that keeps them equal.
+    Starts linked when the values are equal. The row has sync() to re-read the layer."""
+    first = specs[0]
+    edit = LinkedValuesEdit(
+        ["".join(word[0] for word in spec.display_label.split()) for spec in specs],
+        suffix=first.suffix, single_step=first.step,
+        min_val=first.min if first.min is not None else -1e9, max_val=first.max if first.max is not None else 1e9,
+    )
+    for spin, spec in zip(edit.spins, specs):
+        spin.setToolTip(f"{spec.display_label}: {spec.description}")
+    defaults = [spec.default for spec in specs]
+    reset = make_reset_btn(lambda: apply(defaults, sync_fields=True), f"Reset {first.group}")
+
+    def current():
+        return [getattr(layer, spec.name) for spec in specs]
+
+    def show_reset():
+        reset.setVisible(any(abs(value - default) > 1e-6 for value, default in zip(current(), defaults)))
+
+    def apply(values, sync_fields=False):
+        for spec, value in zip(specs, values):
+            setattr(layer, spec.name, int(value) if spec.kind == "int" else float(value))
+        if sync_fields:
+            sync()
+        show_reset()
+        layer.changed.emit()
+
+    def sync():
+        edit.set_values(current())
+        show_reset()
+
+    edit.valueChanged.connect(apply)
+    row = inspector_row(first.group, edit, reset, f"{first.group}: link to keep every value equal.")
+    row.sync = sync
+    sync()
+    edit.set_locked(len(set(current())) == 1)
+    return row
+
+
 def fraction_pair_row(layer, attribute: str, label: str) -> QWidget:
-    """Vector2 row for a [x, y] fraction attribute (pivot, anchors) declared as a Prop.
+    """Vector2 row for a [x, y] fraction attribute (pivot, anchors) declared as a Prop."""
+    return vector2_row(layer, attribute, label, 0.05, -10.0, 10.0)
+
+
+def vector2_row(layer, attribute: str, label: str, step: float, minimum: float, maximum: float) -> QWidget:
+    """Vector2 row for a [x, y] attribute declared as a Prop.
     The returned row has sync() to re-read the layer after gizmo or undo edits."""
     spec = layer.field_spec(attribute)
     default = list(spec.default)
-    edit = Vector2Edit(single_step=0.05, min_val=-10.0, max_val=10.0)
+    edit = Vector2Edit(single_step=step, min_val=minimum, max_val=maximum)
     reset = make_reset_btn(lambda: apply(*default), f"Reset {label}")
 
     def show_reset():
@@ -480,21 +535,20 @@ def fraction_pair_row(layer, attribute: str, label: str) -> QWidget:
     return row
 
 
-# Godot-style anchor presets: (tooltip, anchor_min, anchor_max). The pivot follows
-# the anchor so the layer sits inside that corner/edge with position [0, 0].
-ANCHOR_POINT_PRESETS = tuple(
-    (f"{row_name} {column_name}".replace("Center Center", "Center"), [fx, fy], [fx, fy])
-    for fy, row_name in ((0.0, "Top"), (0.5, "Center"), (1.0, "Bottom"))
-    for fx, column_name in ((0.0, "Left"), (0.5, "Center"), (1.0, "Right"))
-)
-ANCHOR_STRETCH_PRESETS = (
-    ("Full Rect", [0.0, 0.0], [1.0, 1.0]),
-    ("Top Wide", [0.0, 0.0], [1.0, 0.0]),
-    ("Center Wide", [0.0, 0.5], [1.0, 0.5]),
-    ("Bottom Wide", [0.0, 1.0], [1.0, 1.0]),
-    ("Left Tall", [0.0, 0.0], [0.0, 1.0]),
-    ("Center Tall", [0.5, 0.0], [0.5, 1.0]),
-    ("Right Tall", [1.0, 0.0], [1.0, 1.0]),
+# Anchor presets laid out like Godot's anchor preset picker: (tooltip, anchor_min,
+# anchor_max) per cell, None for an empty cell. Columns 0-2 are the point anchors
+# (plus the tall presets on the last row); column 3, after a separator, holds the
+# wide presets and Full Rect. The pivot follows the anchor so the layer sits inside
+# that corner/edge with position [0, 0].
+ANCHOR_PRESET_ROWS = (
+    (("Top Left", [0.0, 0.0], [0.0, 0.0]), ("Center Top", [0.5, 0.0], [0.5, 0.0]),
+     ("Top Right", [1.0, 0.0], [1.0, 0.0]), ("Top Wide", [0.0, 0.0], [1.0, 0.0])),
+    (("Center Left", [0.0, 0.5], [0.0, 0.5]), ("Center", [0.5, 0.5], [0.5, 0.5]),
+     ("Center Right", [1.0, 0.5], [1.0, 0.5]), ("HCenter Wide", [0.0, 0.5], [1.0, 0.5])),
+    (("Bottom Left", [0.0, 1.0], [0.0, 1.0]), ("Center Bottom", [0.5, 1.0], [0.5, 1.0]),
+     ("Bottom Right", [1.0, 1.0], [1.0, 1.0]), ("Bottom Wide", [0.0, 1.0], [1.0, 1.0])),
+    (("Left Wide", [0.0, 0.0], [0.0, 1.0]), ("VCenter Wide", [0.5, 0.0], [0.5, 1.0]),
+     ("Right Wide", [1.0, 0.0], [1.0, 1.0]), ("Full Rect", [0.0, 0.0], [1.0, 1.0])),
 )
 
 
@@ -524,7 +578,7 @@ def _anchor_preset_svg(anchor_min, anchor_max) -> str:
 
 
 def anchor_preset_row(layer) -> QWidget:
-    """3x3 grid of point anchors plus a row of stretch presets."""
+    """Godot's anchor preset picker: point anchors and tall presets, then wide presets and Full Rect."""
     from PySide6.QtWidgets import QGridLayout
     from slip.ui.icons import render_svg_pixmap
     from PySide6.QtGui import QIcon
@@ -540,22 +594,26 @@ def anchor_preset_row(layer) -> QWidget:
         button.clicked.connect(lambda: apply_anchor_preset(layer, anchor_min, anchor_max))
         return button
 
+    from PySide6.QtWidgets import QFrame
+
     box = QWidget()
-    column = QVBoxLayout(box)
-    column.setContentsMargins(0, 0, 0, 0)
-    column.setSpacing(4)
-    grid = QGridLayout()
+    grid = QGridLayout(box)
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setSpacing(2)
-    for index, preset in enumerate(ANCHOR_POINT_PRESETS):
-        grid.addWidget(preset_button(*preset), index // 3, index % 3)
-    grid.setColumnStretch(3, 1)
-    column.addLayout(grid)
-    stretch_grid = QGridLayout()
-    stretch_grid.setContentsMargins(0, 0, 0, 0)
-    stretch_grid.setSpacing(2)
-    for index, preset in enumerate(ANCHOR_STRETCH_PRESETS):
-        stretch_grid.addWidget(preset_button(*preset), index // 4, index % 4)
-    stretch_grid.setColumnStretch(4, 1)
-    column.addLayout(stretch_grid)
+    def separator(shape):
+        line = QFrame()
+        line.setFrameShape(shape)
+        line.setStyleSheet(f"color: {COLOR_BORDER};")
+        return line
+
+    # Godot: each row ends with a separator before its wide preset, and a
+    # horizontal separator sits above the last (tall presets + Full Rect) row.
+    last_row = len(ANCHOR_PRESET_ROWS) - 1
+    for row, presets in enumerate(ANCHOR_PRESET_ROWS):
+        grid_row = row + 1 if row == last_row else row
+        for column, preset in enumerate(presets):
+            grid.addWidget(preset_button(*preset), grid_row, column if column < 3 else 4)
+        grid.addWidget(separator(QFrame.VLine), grid_row, 3)
+    grid.addWidget(separator(QFrame.HLine), last_row, 0, 1, 5)
+    grid.setColumnStretch(5, 1)
     return inspector_row("Anchors", box, tooltip="Anchor the layer to a point, edge or the whole parent (canvas or group).")
