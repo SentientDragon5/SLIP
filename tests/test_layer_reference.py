@@ -102,7 +102,7 @@ def _output_yaml(layer_lines: str) -> str:
     ("        type: guides\n        line_style: Wavy\n", "'line_style' must be one of Solid, Dashed, Dotted"),
     ("        type: invert\n        invert_r: 1\n", "'invert_r' must be true or false"),
     ("        type: exposure\n        opacity: 2\n", "'opacity' must be 0 to 1"),
-    ("        type: exposure\n        blend_mode: Add\n", "'blend_mode' must be one of"),
+    ("        type: exposure\n        blend_mode: Dissolve\n", "'blend_mode' must be one of"),
 ])
 def test_validator_rejects_bad_values(qapp, layer_lines, fragment):
     problems = [e["problem"] for e in LayerTree(16, 16).validate_yaml(_output_yaml(layer_lines))]

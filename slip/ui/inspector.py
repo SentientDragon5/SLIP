@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QComboBox, QCheckBox,
     QScrollArea, QFrame, QPushButton
 )
+from slip.layers.blend import BLEND_MODES
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.reference import layer_description
@@ -154,7 +155,7 @@ class Inspector(QWidget):
 
         self.blend_combo = QComboBox()
         self.blend_combo.setFixedHeight(24)
-        self.blend_combo.addItems(["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten"])
+        self.blend_combo.addItems(list(BLEND_MODES))
         self.blend_reset = make_reset_btn(self._reset_blend, "Reset Blend Mode")
         self.blend_combo.currentTextChanged.connect(self._on_blend_mode)
         al.addWidget(inspector_row("Blend Mode", self.blend_combo, self.blend_reset))

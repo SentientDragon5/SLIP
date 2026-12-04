@@ -54,6 +54,6 @@ Blend strength of the layer over the layers below.
 
 String **blend_mode** = `Normal`
 
-- Options: Normal, Multiply, Screen, Overlay, Darken, Lighten
+- Options: Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference, Add, Subtract, Clip
 
 How the layer combines with the layers below.

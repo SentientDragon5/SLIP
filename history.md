@@ -447,5 +447,20 @@ Research and groundwork for GPU shader rendering (the phased plan, now complete,
 ## 18. Pivot and Anchors Follow-ups
 
 * **Gizmo inside a transformed group**: the gizmo now works in the layer's parent space. `LayerTree.parent_to_document(layer)` composes the transforms of the enclosing groups, the gizmo item carries that transform, and mouse positions are mapped back through it, so a child of a moved, rotated or scaled group is framed where it renders and moves, scales, rotates and re-pivots under the mouse. Snapping (document-space targets) applies only when the parent space is the document itself.
+* **Drag regression fixed**: the first version compared Qt transform types with `<=` (PySide enums are not ordered), so every move or scale drag raised and the layer did not move. The gizmo unit tests use a fake canvas without snapping and missed it; `test_dragging_a_rect_in_the_window_moves_it` drags in the real window.
 * **Crop rejects pivot and anchors**: the crop is the output window, centered on the canvas and rotating about its center, so `pivot`, `anchor_min` and `anchor_max` are no longer accepted in its YAML (they were inherited and silently ignored). A class lists inherited properties it does not support in `REMOVED_PROPERTIES`; the layer reference says so.
 * **Tests**: `tests/test_layout.py` (gizmo framing and moving a child of a rotated, scaled group), `tests/test_crop_layer.py` (crop YAML rejects `pivot`).
+
+## 19. Alt-Drag Pivot & Context Hints
+
+* **Pivot needs Alt**: a plain drag anywhere in the gizmo box, including on the pivot handle, moves the layer; Alt+drag in the box or on the handle places the pivot under the mouse (the image stays still). Alt on a scale handle still scales from the center.
+* **Context hints** (`slip/ui/context_hints.py`): the far left of the status bar lists what the mouse and modifier keys do right now, as key chips plus an action (`Alt` `LMB` Move pivot). Mouse buttons draw as SVG mouse icons (`mouse_left` / `mouse_middle` / `mouse_right` in `slip/ui/icons.py`), other keys as keycaps; the bar paints itself (no child widgets). The canvas shows navigation (MMB pan, wheel zoom, Alt+wheel rotate view) and clears the hints when the mouse leaves; the gizmo shows the hints of the part under the mouse (`TransformGizmoItem.HINTS`, per mode). Anything else adds hints with `show_hints(...)`.
+* **Tests**: `tests/test_layout.py` (plain drag on the pivot moves, Alt-drag moves the pivot, hit testing with Alt, hints in the real window).
+
+## 20. Blend Modes for Combining Textures
+
+* **New modes**: `Difference`, `Add` (backdrop + layer, clamped), `Subtract` (backdrop - layer, clamped at black) and `Clip` (keeps the backdrop only where the layer has alpha, everywhere else is cut away; opacity fades between no clip and a full clip). `Clip` covers cutouts until masks exist.
+* **One list** (`slip/layers/blend.py`): `BLEND_MODES` maps each name to its QPainter composition mode, or to None when QPainter has none. The Prop choices, the inspector combo (it had its own hard-coded copy) and the GPU shader's mode index all come from it. An unknown mode raises instead of falling back to Normal.
+* **CPU**: `paint_blended` paints with QPainter for its modes; Add, Subtract and Clip are painted into a transparent canvas-size image and combined with NumPy using the GPU shader's formulas (W3C separable form for Add and Subtract). Transform layers and the upscale layer use it.
+* **GPU**: the quad shader treats fragments outside the layer as a transparent source instead of returning the destination, so Clip clears outside the layer; the other modes are unchanged there.
+* **Tests**: `tests/test_blend_modes.py` (exact values, Clip inside/outside, alpha and opacity, unknown mode); `tests/test_gpu_parity.py` runs every mode, opaque and with partial alpha.

@@ -1,19 +1,10 @@
 import os
 import time
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QImage, QPainter, QColor
+from PySide6.QtGui import QImage, QColor
 
+from slip.layers.blend import BLEND_MODES
 from slip.layers.properties import Action, Prop
-
-
-BLEND_MODES = {
-    "Normal": QPainter.CompositionMode_SourceOver,
-    "Multiply": QPainter.CompositionMode_Multiply,
-    "Screen": QPainter.CompositionMode_Screen,
-    "Overlay": QPainter.CompositionMode_Overlay,
-    "Darken": QPainter.CompositionMode_Darken,
-    "Lighten": QPainter.CompositionMode_Lighten,
-}
 
 
 # Properties every layer has, handled by BaseLayer itself.
@@ -26,11 +17,6 @@ COMMON_PROPERTIES = (
     Prop("blend_mode", "choice", "Normal", "How the layer combines with the layers below.",
          choices=tuple(BLEND_MODES)),
 )
-
-
-def get_composition_mode(name: str) -> QPainter.CompositionMode:
-    """Map blend mode string to QPainter composition mode enum."""
-    return BLEND_MODES.get(name, QPainter.CompositionMode_SourceOver)
 
 
 def get_unique_layer_name(candidate_name: str, existing_names: list[str], max_attempts: int = 10000) -> str:

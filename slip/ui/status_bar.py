@@ -1,6 +1,7 @@
 """
 SLIP Status Bar: VS Code-Style Bottom Bar.
 Features:
+- Context hints at the far left: what the mouse and modifier keys do here
 - Blender-style Last Action indicator on the left (e.g. Undo: Add Exposure)
 - Background operation loading progress bar in the center (image loads, processing)
 - YAML Code Parse Status (YAML: Valid / YAML: N Errors) with click-to-navigate
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QPushButton, QProgressBar, QStatusBar, QCheckBox, QApplication
 )
 from slip.core.image_loader import ImageLoader
+from slip.ui.context_hints import ContextHintBar
 from slip.ui.theme import (
     STATUS_BAR_STYLE, PROGRESS_BAR_STYLE, PARSE_WARNING_BUTTON_STYLE,
     COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BORDER, COLOR_HIGHLIGHT,
@@ -36,6 +38,10 @@ class SlipStatusBar(QStatusBar):
         self.setObjectName("SlipStatusBar")
 
         self.setStyleSheet(STATUS_BAR_STYLE)
+
+        # 0. Far left: what the mouse and modifier keys do here (slip/ui/context_hints.py)
+        self.hint_bar = ContextHintBar(self)
+        self.addWidget(self.hint_bar)
 
         # 1. Left Section: Blender-style Last Action / Undo Info
         self.last_action_btn = QPushButton("Ready", self)

@@ -10,6 +10,7 @@ import pytest
 from PySide6.QtGui import QImage
 
 from helpers import BLUE, GREEN, RED, image_array, make_gradient_image, make_solid_image
+from slip.layers.blend import BLEND_MODES as ALL_BLEND_MODES
 from slip.core.render_spec import RenderSpec
 from slip.core.renderer import SlipRenderer
 from slip.core.render_thread import RenderThread
@@ -413,13 +414,13 @@ def test_render_texture_gpu_matches_cpu(gpu_render):
 
 # --- Phase 3: blend-mode parity (W3C formulas vs QPainter) ----------------
 
-BLEND_MODES = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten"]
+BLEND_MODES = list(ALL_BLEND_MODES)
 
 
 @requires_gpu
 @pytest.mark.parametrize("mode", BLEND_MODES)
 def test_blend_mode_matches_cpu_with_partial_alpha(gpu_render, mode):
-    """All six blend modes must match QPainter, including partial alphas."""
+    """Every blend mode matches the CPU (QPainter or NumPy), including partial alphas."""
     src = make_import_layer(RED, size=20)
     src.blend_mode = mode
     src.opacity = 0.65

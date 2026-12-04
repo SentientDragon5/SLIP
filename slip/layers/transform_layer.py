@@ -5,7 +5,8 @@ SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transfo
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
-from slip.layers.base_layer import BaseLayer, get_composition_mode
+from slip.layers.base_layer import BaseLayer
+from slip.layers.blend import paint_blended
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
     inspector_header, inspector_row,
@@ -247,15 +248,15 @@ class TransformLayer(BaseLayer):
         """Draw `image` stretched over the layer's local frame, placed on `target`
         (the parent) by local_to_parent with this layer's opacity and blend mode."""
         frame_w, frame_h = self.frame_size(target.width(), target.height())
-        painter = QPainter(target)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.setOpacity(self.opacity)
-        painter.setCompositionMode(get_composition_mode(self.blend_mode))
-        painter.setTransform(self.local_to_parent(target.width(), target.height()))
-        # Rect-based draw: the frame (width/height) declares the drawn size and
-        # resamples the source when it differs from the native image dimensions.
-        painter.drawImage(QRectF(0.0, 0.0, frame_w, frame_h), image)
-        painter.end()
+
+        def paint(painter: QPainter):
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.setTransform(self.local_to_parent(target.width(), target.height()))
+            # Rect-based draw: the frame (width/height) declares the drawn size and
+            # resamples the source when it differs from the native image dimensions.
+            painter.drawImage(QRectF(0.0, 0.0, frame_w, frame_h), image)
+
+        paint_blended(target, self.blend_mode, self.opacity, paint)
 
     def _native_dimensions(self) -> tuple[int, int]:
         """Natural source dimensions (raster image), or (0, 0) when non-raster."""

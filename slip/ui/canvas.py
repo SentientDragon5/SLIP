@@ -13,6 +13,7 @@ from slip.core.render_thread import RenderThread
 from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
+from slip.ui.context_hints import CANVAS_HINTS, show_hints
 from slip.ui.crop_overlay import CropOverlayItem
 from slip.ui.horizon_overlay import HorizonOverlayItem
 from slip.ui.comparison import ComparisonState, ComparisonItem, comparison_layers
@@ -658,6 +659,14 @@ class CanvasView(QGraphicsView):
             event.acceptProposedAction()
             return
         super().dropEvent(event)
+
+    def enterEvent(self, event):
+        show_hints(CANVAS_HINTS)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        show_hints(())
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MiddleButton:

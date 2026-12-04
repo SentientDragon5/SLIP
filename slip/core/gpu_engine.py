@@ -23,6 +23,7 @@ import moderngl
 from PySide6.QtGui import QImage, QColor, QTransform
 
 from slip.core.render_spec import RenderSpec
+from slip.layers.blend import BLEND_MODES
 from slip.core.renderer import iter_composite_layers
 
 SHADER_DIR = os.path.join(
@@ -41,8 +42,8 @@ void main() {
 }
 """
 
-# Blend mode indices mirroring base_layer.BLEND_MODES order of use.
-_BLEND_MODE_IDS = {"Normal": 0, "Multiply": 1, "Screen": 2, "Overlay": 3, "Darken": 4, "Lighten": 5}
+# u_blend_mode index: the order of slip.layers.blend.BLEND_MODES.
+_BLEND_MODE_IDS = {name: index for index, name in enumerate(BLEND_MODES)}
 
 _QUAD_FRAGMENT_SHADER = """
 #version 330
@@ -52,16 +53,16 @@ uniform mat3 u_inverse_transform;   // fragment coords -> image-local pixel coor
 uniform vec2 u_frame_size;
 uniform float u_opacity;
 uniform bool u_source_premultiplied;
-uniform int u_blend_mode;           // 0 Normal, 1 Multiply, 2 Screen, 3 Overlay, 4 Darken, 5 Lighten
+uniform int u_blend_mode;           // index in slip.layers.blend.BLEND_MODES
 out vec4 frag_color;
 
 vec3 unpremul(vec4 p) {
     return p.a > 0.0 ? p.rgb / p.a : vec3(0.0);
 }
 
-// W3C compositing spec blend functions on straight-alpha colors.
-// Calibrated against QPainter: all six modes match within 8-bit rounding,
-// including partial source/destination alphas and painter opacity.
+// W3C compositing spec blend functions on straight-alpha colors. Modes 0-6
+// match QPainter within 8-bit rounding (partial alphas and opacity included);
+// Add and Subtract match slip.layers.blend, which QPainter cannot do.
 vec3 blend_backdrop(int mode, vec3 cs, vec3 cb) {
     if (mode == 1) return cs * cb;                          // Multiply
     if (mode == 2) return cs + cb - cs * cb;                // Screen
@@ -72,6 +73,9 @@ vec3 blend_backdrop(int mode, vec3 cs, vec3 cb) {
     }
     if (mode == 4) return min(cs, cb);                      // Darken
     if (mode == 5) return max(cs, cb);                      // Lighten
+    if (mode == 6) return abs(cs - cb);                     // Difference
+    if (mode == 7) return min(cs + cb, vec3(1.0));          // Add
+    if (mode == 8) return max(cb - cs, vec3(0.0));          // Subtract
     return cs;                                              // Normal
 }
 
@@ -83,16 +87,18 @@ void main() {
 
     vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy;
     vec2 uv = local / u_frame_size;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
-        frag_color = dst;  // outside the source rect: destination unchanged
+    vec4 src = vec4(0.0);  // outside the source rect: transparent source
+    if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+        src = texture(u_texture, uv).bgra;  // logical RGBA
+        if (!u_source_premultiplied) {
+            src.rgb *= src.a;  // premultiply straight-alpha sources
+        }
+        src *= u_opacity;
+    }
+    if (u_blend_mode == 9) {  // Clip: opacity fades between no clip and the layer's alpha
+        frag_color = dst * (1.0 - u_opacity + src.a);
         return;
     }
-    vec4 bgra = texture(u_texture, uv);
-    vec4 src = bgra.bgra;  // logical RGBA
-    if (!u_source_premultiplied) {
-        src.rgb *= src.a;  // premultiply straight-alpha sources
-    }
-    src *= u_opacity;
 
     float sa = src.a;
     float da = dst.a;

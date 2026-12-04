@@ -12,7 +12,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QGraphicsItem
 from slip.layers.transform_layer import TransformLayer
+from slip.ui.context_hints import CANVAS_HINTS, show_hints
 from slip.ui.theme import COLOR_HIGHLIGHT
+
+
+_NO_SNAP = ("Ctrl", "No snapping")
+_MOVE_PIVOT = ("Alt+LMB", "Move pivot")
 
 
 class TransformGizmoItem(QGraphicsItem):
@@ -33,6 +38,25 @@ class TransformGizmoItem(QGraphicsItem):
     MODE_SCALE_W = 11
     MODE_ROTATE = 12
     MODE_PIVOT = 13
+
+    # Status-bar hints for the part of the gizmo under the mouse (or being dragged).
+    _SCALE_CORNER_HINTS = (("LMB", "Scale, keeping aspect"), ("Alt", "From center"), _NO_SNAP)
+    _SCALE_EDGE_HINTS = (("LMB", "Scale"), ("Shift", "Keep aspect"), ("Alt", "From center"), _NO_SNAP)
+    HINTS = {
+        MODE_MOVE_FREE: (("LMB", "Move"), _MOVE_PIVOT, _NO_SNAP),
+        MODE_MOVE_X: (("LMB", "Move along X"), _MOVE_PIVOT, _NO_SNAP),
+        MODE_MOVE_Y: (("LMB", "Move along Y"), _MOVE_PIVOT, _NO_SNAP),
+        MODE_SCALE_NW: _SCALE_CORNER_HINTS,
+        MODE_SCALE_NE: _SCALE_CORNER_HINTS,
+        MODE_SCALE_SE: _SCALE_CORNER_HINTS,
+        MODE_SCALE_SW: _SCALE_CORNER_HINTS,
+        MODE_SCALE_N: _SCALE_EDGE_HINTS,
+        MODE_SCALE_S: _SCALE_EDGE_HINTS,
+        MODE_SCALE_E: _SCALE_EDGE_HINTS,
+        MODE_SCALE_W: _SCALE_EDGE_HINTS,
+        MODE_ROTATE: (("LMB", "Rotate"), ("Ctrl", "Steps of 15 deg"), ("Alt", "No snapping")),
+        MODE_PIVOT: (_MOVE_PIVOT, ("LMB", "Move")),
+    }
 
     def __init__(self, canvas_view, parent=None):
         super().__init__(parent)
@@ -226,22 +250,28 @@ class TransformGizmoItem(QGraphicsItem):
     # Hit Testing
     # -------------------------------------------------------------------------
 
-    def _hit_test(self, local_pos: QPointF) -> int:
-        """Determine what part of the gizmo was clicked or hovered."""
+    def _hit_test(self, local_pos: QPointF, modifiers=Qt.NoModifier) -> int:
+        """Determine what part of the gizmo was clicked or hovered. Alt turns a
+        move (anywhere in the box, or on the pivot handle) into moving the pivot;
+        a plain click always moves the layer."""
         # 1. Rotation knob
         rot_pos = self._get_rotation_knob_pos()
         if (local_pos - rot_pos).manhattanLength() <= 8.0:
             return self.MODE_ROTATE
 
+        alt = bool(modifiers & Qt.AltModifier)
         # 2. Pivot handle (before the scale handles, which crowd it on small layers)
         if QRectF(-6, -6, 12, 12).contains(local_pos):
-            return self.MODE_PIVOT
+            return self.MODE_PIVOT if alt else self.MODE_MOVE_FREE
 
-        # 3. Scale handles
+        # 3. Scale handles (Alt scales from the center)
         handles = self._get_scale_handles()
         for mode, r in handles.items():
             if r.adjusted(-3, -3, 3, 3).contains(local_pos):
                 return mode
+
+        if alt and self._get_local_bounds().contains(local_pos):
+            return self.MODE_PIVOT
 
         # 4. X Axis Arrow
         x_rect = QRectF(0, -6, self._axis_length + 6, 12)
@@ -265,9 +295,14 @@ class TransformGizmoItem(QGraphicsItem):
     # -------------------------------------------------------------------------
 
     def hoverMoveEvent(self, event):
-        mode = self._hit_test(event.pos())
+        mode = self._hit_test(event.pos(), event.modifiers())
         self._update_cursor(mode)
+        show_hints(self.HINTS.get(mode, CANVAS_HINTS))
         super().hoverMoveEvent(event)
+
+    def hoverLeaveEvent(self, event):
+        show_hints(CANVAS_HINTS)
+        super().hoverLeaveEvent(event)
 
     def _update_cursor(self, mode: int):
         if mode in (self.MODE_MOVE_FREE, self.MODE_MOVE_X, self.MODE_MOVE_Y):
@@ -287,7 +322,7 @@ class TransformGizmoItem(QGraphicsItem):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and self.layer:
-            self._active_mode = self._hit_test(event.pos())
+            self._active_mode = self._hit_test(event.pos(), event.modifiers())
             if self._active_mode != self.MODE_NONE:
                 self._drag_start = self._to_parent(event.scenePos())
                 self._initial_pos = (self.layer.x, self.layer.y)
@@ -515,7 +550,9 @@ class TransformGizmoItem(QGraphicsItem):
                 if hasattr(main_win, "inspector"):
                     main_win.inspector.refresh()
 
-            self._update_cursor(self._hit_test(event.pos()))
+            mode = self._hit_test(event.pos(), event.modifiers())
+            self._update_cursor(mode)
+            show_hints(self.HINTS.get(mode, CANVAS_HINTS))
             event.accept()
             return
         super().mouseReleaseEvent(event)

@@ -151,9 +151,41 @@ def test_dragging_the_pivot_keeps_the_image_still(qapp):
     before = opaque_box(layer)
     gizmo = make_gizmo(layer)
     corner = layer.local_to_parent(DOC_W, DOC_H).map(QPointF(0.0, 0.0)) - QPointF(DOC_W / 2, DOC_H / 2)
-    drag(gizmo, gizmo.mapToScene(QPointF(0.0, 0.0)), corner)
+    drag(gizmo, gizmo.mapToScene(QPointF(0.0, 0.0)), corner, Qt.AltModifier)
     assert layer.pivot == pytest.approx([0.0, 0.0], abs=1e-3)
     assert opaque_box(layer) == before
+
+
+def test_plain_drag_on_the_pivot_moves_the_layer(qapp):
+    layer = red_square()
+    gizmo = make_gizmo(layer)
+    pivot = gizmo.mapToScene(QPointF(0.0, 0.0))
+    drag(gizmo, pivot, pivot + QPointF(5.0, 3.0))
+    assert layer.pivot == [0.5, 0.5]
+    assert (layer.x, layer.y) == pytest.approx((5.0, 3.0))
+
+
+def test_alt_drag_anywhere_in_the_box_moves_the_pivot(qapp):
+    layer = red_square()
+    before = opaque_box(layer)
+    gizmo = make_gizmo(layer)
+    top_left_area = gizmo.mapToScene(QPointF(-3.0, -3.0))  # inside the box, off the handles
+    drag(gizmo, top_left_area, top_left_area, Qt.AltModifier)
+    assert layer.pivot == pytest.approx([0.2, 0.2], abs=1e-3)
+    assert opaque_box(layer) == before
+
+
+def test_gizmo_hints_follow_the_part_under_the_mouse(qapp):
+    from slip.ui.gizmo import TransformGizmoItem
+
+    gizmo = make_gizmo(red_square(size=60))
+    bounds = gizmo._get_local_bounds()
+    assert gizmo._hit_test(QPointF(-20.0, -20.0)) == TransformGizmoItem.MODE_MOVE_FREE
+    assert gizmo._hit_test(QPointF(-20.0, -20.0), Qt.AltModifier) == TransformGizmoItem.MODE_PIVOT
+    assert gizmo._hit_test(QPointF(-3.0, -3.0)) == TransformGizmoItem.MODE_MOVE_FREE
+    assert gizmo._hit_test(QPointF(-3.0, -3.0), Qt.AltModifier) == TransformGizmoItem.MODE_PIVOT
+    assert gizmo._hit_test(QPointF(bounds.right(), bounds.center().y()), Qt.AltModifier) == TransformGizmoItem.MODE_SCALE_E
+    assert ("Alt+LMB", "Move pivot") in TransformGizmoItem.HINTS[TransformGizmoItem.MODE_MOVE_FREE]
 
 
 def test_scaling_keeps_the_opposite_edge_for_any_pivot(qapp):
@@ -221,6 +253,10 @@ def test_dragging_a_rect_in_the_window_moves_it(qapp):
     QTest.mouseRelease(canvas.viewport(), Qt.LeftButton, Qt.NoModifier, start + QPoint(50, 0))
     try:
         assert layer.x > 10.0 and abs(layer.y) < 1.0
+        hint_bar = window.status_bar.hint_bar
+        QTest.mouseMove(canvas.viewport(), start + QPoint(50, 0))  # hovering the box after the drag
+        assert ("LMB", "Move") in hint_bar.hints
+        assert hint_bar.sizeHint().width() > 100
     finally:
         window.undo_stack.setClean()
         window.close()
