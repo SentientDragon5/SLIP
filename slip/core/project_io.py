@@ -92,6 +92,15 @@ def _gather_textures(layer_tree: LayerTree, project_dir: Path) -> dict[str, str]
     return moved
 
 
+def _write_draw_pixels(layer_tree: LayerTree, textures_dir: Path):
+    """Save every draw layer's painted pixels as a cropped PNG in textures/ (its `path` and `origin`)."""
+    draw_layers = [layer for layer in layer_tree.all_project_layers() if hasattr(layer, "save_png")]
+    if draw_layers:
+        textures_dir.mkdir(parents=True, exist_ok=True)
+    for layer in draw_layers:
+        layer.save_png(str(textures_dir))
+
+
 class ProjectIO:
     """Static project manager for saving, loading and exporting SLIP projects."""
 
@@ -107,6 +116,7 @@ class ProjectIO:
         destination_dir = Path(file_path).resolve().parent
         if script_refs and custom_layer.project_dir() is not None:
             custom_layer.copy_project_scripts(script_refs, destination_dir)
+        _write_draw_pixels(layer_tree, destination_dir / project_folder.TEXTURES_DIR)
         if Path(file_path).suffix.lower() != ".slip":
             return cls.save_yaml(layer_tree, file_path)
 

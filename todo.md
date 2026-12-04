@@ -19,15 +19,13 @@ Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert
 - [ ] Wrap: hide the Wrap row for infinite noise; consider Blender's "Extend" (edge pixels stretch outward).
 - [ ] Polygon: edit vertex positions in the inspector (shows a note now); snap dragged vertices.
 
-## 4. Draw layer
-Needs: nothing open (project folders give it `textures/`; Add/Subtract/Difference/Clip blend modes combine it with procedural layers). Reference: Aseprite for tools, Substance Painter for tool settings.
-- [ ] Canvas tool system: active tool, tool options bar (size, foreground/background color via `ColorPickerBox` / `ColorPickerDialog`, X swaps them, Alt eyedropper), shortcuts active only while the canvas has focus, brush cursor.
-- [ ] Pixel storage in layer space, not canvas space: the layer has its own pixel format, resolution (pixels per document unit, relative to the canvas or absolute) and origin. Changing the resolution resamples in place without moving the drawing; resizing the canvas does not move it either.
-- [ ] Unbounded canvas: store pixels in tiles that are created when painted, so a draw layer can grow past the canvas in any direction (infinite canvas). Saved as tiles or a cropped PNG plus origin in `textures/`.
-- [ ] Format: default RGBA 8-bit sRGB (matches the 8-bit compositing working space and painting). The format is a `TextureFormat`, so a draw layer can be `R` 8-bit (future masks) or 16-bit (heightmaps); a project preference sets the default (declare it as a `Pref` with `scope=PROJECT` in `slip/core/preferences.py`, like `textures.bit_depth`; the default draw-layer resolution too).
-- [ ] Tools: B brush, E eraser (toggle; untoggling returns to the previous tool), L line, F flood fill; shift-click draws a line from the last point; hard-edged pixels. Defaults: a new draw layer is transparent; the brush paints opaque white (alpha 255).
-- [ ] Stroke undo on the document stack: one command per stroke storing the changed tiles before/after (not a YAML snapshot). Undoing a draw layer's deletion must restore its unsaved pixels (today reconcile rebuilds it from its file path).
-- [ ] GPU texture cache keyed by a revision counter on the layer instead of hashing the image bytes, so painting stays live.
+## 4. Draw layer (follow-ups)
+First version done (history 25): tiled layer-space pixels, brush / eraser / line / fill, tool options bar, stroke undo, cropped PNG in `textures/`.
+- [ ] Resolution: pixels per document unit (relative to the canvas or absolute); changing it resamples in place without moving the drawing. Today one layer pixel is one frame pixel.
+- [ ] Format: a `TextureFormat` per draw layer (`R` 8-bit for masks, 16-bit for heightmaps) and a project preference for the default (`Pref` with `scope=PROJECT`, like `textures.bit_depth`). Today RGBA 8-bit only.
+- [ ] Live painting cost: every mouse move re-bakes the whole drawing into one image and re-uploads it. Bake and upload only the dirty tiles (or draw tiles as separate quads) once drawings get large.
+- [ ] Pixel-perfect option for 1 px strokes (drop the L-shaped corners of Bresenham steps, as Aseprite does).
+- [ ] A renamed draw layer saves to a new PNG and leaves the old one in `textures/`.
 
 ## 5. Masks (research first; do not build yet)
 - [ ] Study how Substance Painter adds a mask to a layer or folder (right-click: black / white / bitmap mask; the mask is its own stack of paint, fill and generator steps).

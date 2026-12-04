@@ -75,6 +75,7 @@ class TransformGizmoItem(QGraphicsItem):
         self.setZValue(1000)  # Always on top of layers and document
         self.setAcceptHoverEvents(True)
         self.setVisible(False)
+        self._suspended = False  # hidden while a paint tool works on the layer
 
         # Interaction state
         self._active_mode = self.MODE_NONE
@@ -108,7 +109,7 @@ class TransformGizmoItem(QGraphicsItem):
             and getattr(type(layer), "SHOW_TRANSFORM_GIZMO", True) else None
         )
         if self.layer:
-            self.setVisible(self.layer.visible)
+            self.setVisible(self._shown())
             self.update_geometry()
         else:
             self.setVisible(False)
@@ -130,8 +131,16 @@ class TransformGizmoItem(QGraphicsItem):
         placement = QTransform()
         placement.rotate(self.layer.rotation)
         self.setTransform(placement * QTransform.fromTranslate(pivot.x(), pivot.y()) * self._parent_to_scene)
-        self.setVisible(self.layer.visible)
+        self.setVisible(self._shown())
         self.update()
+
+    def _shown(self) -> bool:
+        return bool(self.layer and self.layer.visible and not self._suspended)
+
+    def set_suspended(self, suspended: bool):
+        """Hide the gizmo while another canvas tool (painting) owns the mouse."""
+        self._suspended = suspended
+        self.setVisible(self._shown())
 
     # -------------------------------------------------------------------------
     # Coordinate and Geometry Helpers

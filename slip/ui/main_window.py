@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
     QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
+from slip.ui.tool_options import ToolOptionsBar
 from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name, custom_layer
 from slip.core.layer_actions import run_layer_action
 from slip.core.layer_tree import LayerTree, OutputTexture
@@ -565,6 +566,8 @@ class SlipMainWindow(QMainWindow):
         if getattr(self, "_is_restoring_undo", False):
             return
         new_state = copy.deepcopy(self.layer_tree.to_dict())
+        if new_state == self._last_undo_state:
+            return  # nothing in the document changed (e.g. only pixels, which strokes undo themselves)
         cmd = DocumentSnapshotCommand(description, self._last_undo_state, new_state, self._restore_document_state)
         self.undo_stack.push(cmd)
         self._last_undo_state = copy.deepcopy(new_state)
@@ -793,6 +796,8 @@ class SlipMainWindow(QMainWindow):
             )
             added = self.layer_tree.add_layer(layer)
             self.commit_undo(f"Add {added.name}")
+            if getattr(added, "LAYER_TYPE", "") == "Draw":
+                self.canvas.paint.tool_state.set_tool("brush")  # a new draw layer is for painting
             self.canvas.render_composite(immediate=True)
             if should_reset_cam:
                 self.canvas.recenter()
@@ -807,7 +812,15 @@ class SlipMainWindow(QMainWindow):
         dock_variables = self._add_dock("Variables", "Dock_Variables", self.variables_panel, Qt.LeftDockWidgetArea, min_w=240)
 
         # Canvas, right of Variables. Closable; reopen it from the Window menu.
-        self.dock_canvas = self._add_dock("Canvas", "Dock_Canvas", self.canvas, Qt.LeftDockWidgetArea)
+        # The canvas tools and their settings sit on top of the canvas, inside its dock.
+        canvas_area = QWidget(self)
+        canvas_column = QVBoxLayout(canvas_area)
+        canvas_column.setContentsMargins(0, 0, 0, 0)
+        canvas_column.setSpacing(0)
+        self.tool_options = ToolOptionsBar(self.canvas.paint.tool_state, canvas_area)
+        canvas_column.addWidget(self.tool_options)
+        canvas_column.addWidget(self.canvas, 1)
+        self.dock_canvas = self._add_dock("Canvas", "Dock_Canvas", canvas_area, Qt.LeftDockWidgetArea)
         self.splitDockWidget(dock_variables, self.dock_canvas, Qt.Horizontal)
 
         # 1. Layer Hierarchy (Outliner)

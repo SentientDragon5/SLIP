@@ -2,7 +2,7 @@
 
 **Inherits:** [Layer](class_layer.md)
 
-**Inherited By:** [Import Layer](class_import_layer.md), [Group](class_group.md), [Procedural Layer](class_procedural_layer.md), [Crop](class_crop.md), [Render Texture](class_render_texture.md)
+**Inherited By:** [Import Layer](class_import_layer.md), [Group](class_group.md), [Procedural Layer](class_procedural_layer.md), [Draw](class_draw.md), [Crop](class_crop.md), [Render Texture](class_render_texture.md)
 
 Abstract base layer with inherent dimensions, position, scale, and rotation.
 

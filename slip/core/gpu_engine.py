@@ -53,8 +53,8 @@ _WRAP_MODE_IDS = {name: index for index, name in enumerate((*WRAP_MODES, UNBOUND
 _QUAD_FRAGMENT_MAIN = """
 uniform sampler2D u_texture;        // source quad
 uniform sampler2D u_dst;            // accumulated buffer, premultiplied BGRA
-uniform mat3 u_inverse_transform;   // fragment coords -> image-local pixel coords
-uniform vec2 u_frame_size;
+uniform mat3 u_inverse_transform;   // fragment coords -> layer-local pixel coords
+uniform vec4 u_image_rect;          // where the image sits in layer pixels (x, y, w, h): usually the frame
 uniform float u_opacity;
 uniform bool u_source_premultiplied;
 uniform int u_blend_mode;           // index in slip.layers.blend.BLEND_MODES
@@ -67,10 +67,11 @@ void main() {
     vec2 dst_uv = gl_FragCoord.xy / vec2(textureSize(u_dst, 0));
     vec4 dst = texture(u_dst, dst_uv);
 
-    vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy;
-    vec2 uv = (u_wrap_mode == WRAP_MIRROR ? wrap_local(local, u_frame_size, WRAP_MIRROR) : local) / u_frame_size;
-    vec4 src = vec4(0.0);  // clipped outside the frame: transparent source
-    if (u_wrap_mode != WRAP_CLIP || inside_frame(local, u_frame_size)) {
+    vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy - u_image_rect.xy;
+    vec2 size = u_image_rect.zw;
+    vec2 uv = (u_wrap_mode == WRAP_MIRROR ? wrap_local(local, size, WRAP_MIRROR) : local) / size;
+    vec4 src = vec4(0.0);  // clipped outside the image: transparent source
+    if (u_wrap_mode != WRAP_CLIP || inside_frame(local, size)) {
         src = texture(u_texture, uv).bgra;  // logical RGBA
         if (!u_source_premultiplied) {
             src.rgb *= src.a;  // premultiply straight-alpha sources
@@ -116,6 +117,12 @@ void main() {
 """
 
 _MAX_TEXTURE_CACHE = 32
+
+
+def _image_bytes(image: QImage) -> bytes:
+    """Tightly packed BGRA rows of a 32-bit QImage."""
+    rows = np.frombuffer(image.constBits(), dtype=np.uint8, count=image.sizeInBytes())
+    return rows.reshape(image.height(), image.bytesPerLine())[:, : image.width() * 4].copy().tobytes()
 _MAX_LUT_CACHE = 8
 
 
@@ -276,10 +283,11 @@ class GpuRenderer:
         self._quad_program["u_texture"].value = 0
         self._quad_program["u_dst"].value = 1
         self._quad_program["u_inverse_transform"].value = inverse
-        frame_w, frame_h = view.frame_size(width, height)
-        if frame_w <= 0 or frame_h <= 0:
+        image_rect = view.image_rect(width, height)
+        if image_rect.width() <= 0 or image_rect.height() <= 0:
             return target
-        self._quad_program["u_frame_size"].value = (float(frame_w), float(frame_h))
+        self._quad_program["u_image_rect"].value = (
+            image_rect.x(), image_rect.y(), image_rect.width(), image_rect.height())
         self._quad_program["u_opacity"].value = float(view.opacity)
         self._quad_program["u_source_premultiplied"].value = (
             image.format() == QImage.Format_ARGB32_Premultiplied
@@ -633,24 +641,27 @@ class GpuRenderer:
     def _texture_for_image(self, view, image: QImage) -> moderngl.Texture:
         """Upload (or reuse) the layer image as an RGBA8 texture with BGRA component order."""
         width, height = image.width(), image.height()
+        texture_key = getattr(view, "texture_key", None)  # layers that know when their pixels change
+        if texture_key is not None:
+            cached = self._texture_cache.get(texture_key)
+            if cached is None:
+                cached = self._upload_texture(image, texture_key)
+            return cached
         file_path = getattr(view, "file_path", "") or ""
-
-        rows = np.frombuffer(image.constBits(), dtype=np.uint8, count=image.sizeInBytes())
-        rows = rows.reshape(height, image.bytesPerLine())[:, : width * 4]
-        raw_bytes = rows.copy().tobytes()
-
-        cached = self._texture_cache.get(self._image_cache_key(raw_bytes, file_path, width, height))
+        key = self._image_cache_key(_image_bytes(image), file_path, width, height)
+        cached = self._texture_cache.get(key)
         if cached is not None:
             return cached
+        return self._upload_texture(image, key)
 
-        texture = self._ctx.texture((width, height), 4, raw_bytes, dtype="f1")
+    def _upload_texture(self, image: QImage, key) -> moderngl.Texture:
+        texture = self._ctx.texture((image.width(), image.height()), 4, _image_bytes(image), dtype="f1")
         texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
         texture.repeat_x = False
         texture.repeat_y = False
-
         if len(self._texture_cache) >= _MAX_TEXTURE_CACHE:
             self._texture_cache.popitem(last=False)
-        self._texture_cache[self._image_cache_key(raw_bytes, file_path, width, height)] = texture
+        self._texture_cache[key] = texture
         return texture
 
     @staticmethod

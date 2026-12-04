@@ -66,3 +66,6 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 
 ### Wrap modes (Blender image extension, Godot texture repeat)
 - **Usage**: Inspiration only (no code copied): the Clip / Repeat / Mirror wrap choices for what a layer shows outside its frame.
+
+### Draw layer (Aseprite, Substance Painter, MyPaint, Krita)
+- **Usage**: Inspiration only (no code copied): Aseprite's tool shortcuts (B brush, E eraser, L line, F fill, Shift+click lines, X swap colors), Substance Painter's tool options bar, and MyPaint / Krita's sparse 64x64 tile storage with changed-tile undo. Lines use Bresenham's algorithm; the move, brush, eraser, paint bucket and swap tool icons follow Lucide.

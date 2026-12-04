@@ -14,6 +14,7 @@ from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
 from slip.ui.context_hints import CANVAS_HINTS, show_hints
+from slip.ui.paint_tools import TOOL_HINTS, PaintController
 from slip.ui.crop_overlay import CropOverlayItem
 from slip.ui.horizon_overlay import HorizonOverlayItem
 from slip.ui.comparison import ComparisonState, ComparisonItem, comparison_layers
@@ -235,6 +236,10 @@ class CanvasView(QGraphicsView):
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
+        # Paint tools for draw layers (brush, eraser, line, fill) and their brush cursor.
+        self.paint = PaintController(self)
+        self.setMouseTracking(True)
+
         # Decoupled Asynchronous Compositing Pipeline (persistent render thread)
         self._render_thread = RenderThread()
         self._render_thread.render_done.connect(self._on_thread_render_done)
@@ -333,6 +338,7 @@ class CanvasView(QGraphicsView):
         if hasattr(self, "snap_indicator"):
             self.snap_indicator.clear()
         self.gizmo.set_target_layer(target)
+        self.paint.refresh()
         if hasattr(self, "crop_overlay"):
             self._update_canvas_overlays()
 
@@ -661,18 +667,30 @@ class CanvasView(QGraphicsView):
         super().dropEvent(event)
 
     def enterEvent(self, event):
-        show_hints(CANVAS_HINTS)
+        show_hints(TOOL_HINTS[self.paint.tool_state.tool] if self.paint.active() else CANVAS_HINTS)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         show_hints(())
+        self.paint.cursor.setVisible(False)
         super().leaveEvent(event)
+
+    def keyPressEvent(self, event):
+        # Tool shortcuts work only while the canvas has focus (typing elsewhere is unaffected).
+        if not event.modifiers() & ~Qt.KeypadModifier and self.paint.key(event.key()):
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MiddleButton:
             self._is_panning = True
             self._pan_start = event.position().toPoint()
             self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton and self.paint.press(self.mapToScene(event.position().toPoint()), event.modifiers()):
+            self.setFocus()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -685,12 +703,18 @@ class CanvasView(QGraphicsView):
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
             event.accept()
             return
+        if self.paint.move(self.mapToScene(event.position().toPoint()), event.buttons()):
+            event.accept()
+            return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MiddleButton:
             self._is_panning = False
             self.setCursor(Qt.ArrowCursor)
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton and self.paint.release():
             event.accept()
             return
         super().mouseReleaseEvent(event)

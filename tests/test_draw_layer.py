@@ -1,0 +1,294 @@
+"""Draw layer: tiled pixels, strokes, undo, saving, rendering and the canvas paint tools."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QColor
+
+from helpers import image_array
+from slip.core.render_spec import RenderSpec
+from slip.core.renderer import SlipRenderer
+from slip.layers import create_layer_from_dict
+from slip.layers.draw_layer import (
+    TILE_SIZE, DrawLayer, PixelTiles, Stroke, disk_footprint, flood_mask, line_points, stamp_mask,
+)
+
+WHITE, RED = QColor(255, 255, 255), QColor(255, 0, 0)
+
+
+def paint_dot(layer: DrawLayer, x: int, y: int, size: int = 1, color=WHITE) -> Stroke:
+    stroke = Stroke(layer.pixels)
+    stroke.paint(*stamp_mask([(x, y)], size), color)
+    return stroke
+
+
+def render(layers, size=(40, 30)):
+    return image_array(SlipRenderer.render(RenderSpec.from_layers(layers, *size), include_background=False))
+
+
+# --- Geometry ----------------------------------------------------------------------
+
+def test_line_points_cover_both_ends_without_gaps():
+    points = line_points(0, 0, 5, 2)
+    assert points[0] == (0, 0) and points[-1] == (5, 2) and len(points) == 6
+    assert all(max(abs(a[0] - b[0]), abs(a[1] - b[1])) == 1 for a, b in zip(points, points[1:]))
+
+
+def test_disk_footprints_are_hard_and_round():
+    assert disk_footprint(1).tolist() == [[True]]
+    assert disk_footprint(2).all()
+    five = disk_footprint(5)
+    assert five[2].all() and five[:, 2].all() and not five[0, 0] and five.sum() == 21
+
+
+def test_flood_fills_one_connected_color():
+    pixels = np.zeros((5, 5, 4), dtype=np.uint8)
+    pixels[:, 2] = 255  # a wall down the middle
+    mask = flood_mask(pixels, 0, 0)
+    assert mask[:, :2].all() and not mask[:, 2:].any()
+
+
+# --- Pixel storage -------------------------------------------------------------------
+
+def test_tiles_are_created_where_painted_in_any_direction():
+    pixels = PixelTiles()
+    pixels.write(-3, TILE_SIZE - 1, np.full((2, 5, 4), 255, dtype=np.uint8))
+    assert set(pixels.tiles) == {(-1, 0), (0, 0), (-1, 1), (0, 1)}
+    assert pixels.tight_bounds() == (-3, TILE_SIZE - 1, 2, TILE_SIZE + 1)
+    assert pixels.read(-3, TILE_SIZE - 1, 2, TILE_SIZE + 1).min() == 255
+    pixels.write(-3, TILE_SIZE - 1, np.zeros((2, 5, 4), dtype=np.uint8))
+    assert pixels.tiles == {}  # emptied tiles are dropped
+
+
+def test_a_stroke_does_not_build_up_where_it_crosses_itself():
+    layer = DrawLayer()
+    half_red = QColor(255, 0, 0, 128)
+    stroke = Stroke(layer.pixels)
+    for _ in range(3):
+        stroke.paint(*stamp_mask([(2, 2)], 1), half_red)
+    assert layer.pixels.read(2, 2, 3, 3)[0, 0].tolist() == [0, 0, 128, 128]  # premultiplied BGRA
+
+
+def test_eraser_clears_and_reset_returns_to_the_start():
+    layer = DrawLayer()
+    paint_dot(layer, 4, 4, size=3)
+    eraser = Stroke(layer.pixels)
+    eraser.paint(*stamp_mask([(4, 4)], 1), None)
+    assert layer.pixels.read(4, 4, 5, 5)[0, 0, 3] == 0 and layer.pixels.read(3, 4, 4, 5)[0, 0, 3] == 255
+    eraser.reset()
+    assert layer.pixels.read(4, 4, 5, 5)[0, 0, 3] == 255
+
+
+# --- Undo and identity --------------------------------------------------------------------
+
+def test_stroke_command_undoes_and_redoes_the_tiles():
+    from slip.ui.paint_tools import StrokeCommand
+
+    layer = DrawLayer()
+    stroke = paint_dot(layer, 1, 1, size=3)
+    command = StrokeCommand("Paint", layer.pixels, stroke.before, stroke.after())
+    command.redo()  # the first redo is the stroke itself
+    command.undo()
+    assert layer.pixels.tiles == {} and layer.image.isNull()
+    command.redo()
+    assert layer.pixels.read(1, 1, 2, 2)[0, 0, 3] == 255 and not layer.image.isNull()
+
+
+def test_a_deleted_draw_layer_comes_back_with_its_unsaved_pixels():
+    layer = DrawLayer("Sketch")
+    paint_dot(layer, 3, 3)
+    rebuilt = create_layer_from_dict(layer.to_dict())  # what undoing a deletion does
+    assert rebuilt is not layer and rebuilt.pixels is layer.pixels
+    assert rebuilt.pixels.owner is rebuilt
+
+
+def test_a_copy_gets_its_own_pixels():
+    layer = DrawLayer()
+    paint_dot(layer, 3, 3)
+    copy = layer.clone()
+    assert copy.id != layer.id
+    paint_dot(copy, 10, 10)
+    assert layer.pixels.read(10, 10, 11, 11)[0, 0, 3] == 0
+
+
+# --- Saving -------------------------------------------------------------------------------
+
+def test_saving_writes_a_cropped_png_that_loads_back(tmp_path):
+    layer = DrawLayer("Sketch")
+    paint_dot(layer, -5, 7, size=3, color=RED)
+    assert layer.save_png(str(tmp_path))
+    assert layer.origin == [-6, 6] and layer.file_path.endswith(".png")
+    data = layer.to_dict()
+    data["id"] = "another-session"  # reopened later: the id is not in memory
+    loaded = create_layer_from_dict(data)
+    assert np.array_equal(loaded.pixels.read(-8, 4, 0, 10), layer.pixels.read(-8, 4, 0, 10))
+
+
+def test_erasing_everything_forgets_the_saved_png(tmp_path):
+    layer = DrawLayer()
+    stroke = paint_dot(layer, 1, 1)
+    layer.save_png(str(tmp_path))
+    stroke.reset()
+    assert not layer.save_png(str(tmp_path)) and "path" not in layer.to_dict()
+
+
+def test_project_save_writes_draw_layers_into_textures(tmp_path, qapp):
+    from slip.core.layer_tree import LayerTree
+    from slip.core.project_io import ProjectIO
+
+    tree = LayerTree(32, 32)
+    layer = DrawLayer("Ink")
+    layer.pin_frame(32, 32)
+    paint_dot(layer, 4, 4, size=2)
+    tree.add_layer(layer)
+    project = tmp_path / "Art" / "project.slip"
+    project.parent.mkdir()
+    assert ProjectIO.save_project(tree, str(project))
+    assert list((project.parent / "textures").glob("Ink_*.png"))
+    assert "textures/Ink_" in project.read_text()
+
+
+# --- Rendering ----------------------------------------------------------------------------
+
+def test_pixels_render_in_layer_space_and_past_the_frame():
+    layer = DrawLayer()
+    layer.pin_frame(40, 30)
+    paint_dot(layer, 0, 0, color=RED)
+    paint_dot(layer, 45, 5, color=RED)  # past the frame's right edge
+    assert tuple(render([layer])[0, 0]) == (0, 0, 255, 255)
+    layer.x = -10.0  # moving the layer brings the far pixel into view
+    pixels = render([layer])
+    assert tuple(pixels[5, 35]) == (0, 0, 255, 255) and pixels[0, 0, 3] == 0
+
+
+def test_resizing_the_canvas_does_not_move_the_drawing_off_its_frame():
+    layer = DrawLayer()
+    layer.pin_frame(40, 30)
+    paint_dot(layer, 0, 0, color=RED)
+    bigger = render([layer], size=(60, 50))
+    assert tuple(bigger[10, 10]) == (0, 0, 255, 255)  # still the frame's top left, frame centered
+
+
+def test_draw_layer_matches_on_the_gpu():
+    from test_gpu_parity import GpuRenderer_render, _gpu_available
+
+    if not _gpu_available():
+        pytest.skip("no usable ModernGL context")
+    layer = DrawLayer()
+    layer.pin_frame(40, 30)
+    paint_dot(layer, 3, 4, size=5, color=RED)
+    paint_dot(layer, 70, -9, size=3)
+    layer.x, layer.rotation = -30.0, 10.0
+    spec = RenderSpec.from_layers([layer], 40, 30)
+    diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
+    assert diff.max() <= 2
+
+
+# --- Canvas tools -------------------------------------------------------------------------
+
+@pytest.fixture
+def painting_window(qapp):
+    from slip.ui.main_window import SlipMainWindow
+
+    window = SlipMainWindow()
+    window.resize(1200, 800)
+    window.show()
+    window.layer_tree.set_canvas_size(64, 48)
+    layer = window.add_layer(DrawLayer.create_layer(window))
+    window.layer_tree.set_selection([layer], primary=layer)
+    window.canvas.resetTransform()
+    window.canvas.scale(8.0, 8.0)  # several screen pixels per document pixel: clicks land on whole pixels
+    window.canvas.centerOn(0.0, 0.0)
+    qapp.processEvents()
+    yield window, layer
+    window.undo_stack.setClean()
+    window.close()
+
+
+def canvas_point(window, x: float, y: float) -> QPoint:
+    """Viewport position of document pixel (x, y)'s center."""
+    return window.canvas.mapFromScene(QPointF(x + 0.5 - 32, y + 0.5 - 24))
+
+
+def drag(window, points, modifiers=Qt.NoModifier):
+    from PySide6.QtTest import QTest
+
+    viewport = window.canvas.viewport()
+    QTest.mousePress(viewport, Qt.LeftButton, modifiers, canvas_point(window, *points[0]))
+    for point in points[1:]:
+        QTest.mouseMove(viewport, canvas_point(window, *point))
+    QTest.mouseRelease(viewport, Qt.LeftButton, modifiers, canvas_point(window, *points[-1]))
+
+
+def alpha_at(layer, x, y):
+    return int(layer.pixels.read(x, y, x + 1, y + 1)[0, 0, 3])
+
+
+def test_a_new_draw_layer_selects_the_brush_and_hides_the_gizmo(painting_window):
+    window, layer = painting_window
+    assert layer.width == 64 and layer.height == 48
+    assert window.canvas.paint.tool_state.tool == "brush"
+    assert not window.canvas.gizmo.isVisible()
+    assert window.tool_options.parentWidget() is window.dock_canvas.widget()  # the tools sit on the canvas
+
+
+def test_brush_strokes_paint_and_undo_in_one_step(painting_window):
+    window, layer = painting_window
+    drag(window, [(10, 10), (14, 10), (20, 10)])
+    assert all(alpha_at(layer, x, 10) == 255 for x in range(10, 21))
+    assert window.undo_stack.undoText() == f"Paint {layer.name}"
+    window.undo_stack.undo()
+    assert layer.pixels.tiles == {}
+
+
+def test_shift_click_draws_a_line_from_the_last_point(painting_window):
+    window, layer = painting_window
+    drag(window, [(5, 5)])
+    drag(window, [(5, 15)], Qt.ShiftModifier)
+    assert all(alpha_at(layer, 5, y) == 255 for y in range(5, 16))
+
+
+def test_line_tool_previews_and_keeps_only_the_final_line(painting_window):
+    window, layer = painting_window
+    window.canvas.paint.tool_state.set_tool("line")
+    drag(window, [(2, 2), (30, 30), (12, 2)])
+    assert alpha_at(layer, 12, 2) == 255 and alpha_at(layer, 20, 20) == 0
+
+
+def test_fill_and_eraser_toggle(painting_window):
+    window, layer = painting_window
+    state = window.canvas.paint.tool_state
+    state.set_tool("fill")
+    drag(window, [(1, 1)])
+    assert alpha_at(layer, 63, 47) == 255 and alpha_at(layer, 64, 47) == 0  # the frame, not past it
+    state.set_tool("eraser")
+    drag(window, [(3, 3)])
+    assert alpha_at(layer, 3, 3) == 0
+    state.set_tool("eraser")  # E again: back to the previous tool
+    assert state.tool == "fill"
+
+
+def test_alt_click_picks_the_composited_color(painting_window, qapp):
+    window, layer = painting_window
+    state = window.canvas.paint.tool_state
+    state.set_foreground(RED)
+    drag(window, [(8, 8)])
+    # The composite the canvas shows, rendered here rather than waiting for the render thread.
+    window.canvas._last_composite_img = SlipRenderer.render(RenderSpec.from_layers(window.layer_tree.root_layers, 64, 48))
+    state.set_foreground(WHITE)
+    drag(window, [(20, 20)], Qt.AltModifier)  # transparent: keeps the color
+    assert state.foreground.name() == "#ffffff"
+    drag(window, [(8, 8)], Qt.AltModifier)
+    assert state.foreground.name() == "#ff0000"
+
+
+def test_tool_shortcuts_need_canvas_focus(painting_window):
+    from PySide6.QtTest import QTest
+
+    window, _ = painting_window
+    state = window.canvas.paint.tool_state
+    window.canvas.setFocus()
+    QTest.keyClick(window.canvas, Qt.Key_L)
+    QTest.keyClick(window.canvas, Qt.Key_BracketRight)
+    QTest.keyClick(window.canvas, Qt.Key_X)
+    assert state.tool == "line" and state.size == 2 and state.foreground.name() == "#000000"

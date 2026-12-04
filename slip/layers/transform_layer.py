@@ -246,18 +246,24 @@ class TransformLayer(BaseLayer):
 
         return widget
 
+    def image_rect(self, parent_w: float, parent_h: float) -> QRectF:
+        """Where frame_image() goes in layer-local pixels: the frame, unless the image
+        covers another area (a draw layer's painted pixels)."""
+        return QRectF(0.0, 0.0, *self.frame_size(parent_w, parent_h))
+
     def render(self, target: QImage, render_child_fn=None):
         """Render transformed image into target buffer."""
         image = self.frame_image(target.width(), target.height())
         if image is None or image.isNull():
             return
 
-        self.draw_in_frame(target, image)
+        self.draw_in_frame(target, image, self.image_rect(target.width(), target.height()))
 
-    def draw_in_frame(self, target: QImage, image: QImage):
-        """Draw `image` stretched over the layer's local frame, placed on `target`
-        (the parent) by local_to_parent with this layer's opacity and blend mode."""
-        frame_w, frame_h = self.frame_size(target.width(), target.height())
+    def draw_in_frame(self, target: QImage, image: QImage, image_rect: QRectF | None = None):
+        """Draw `image` stretched over `image_rect` (default: the layer's local frame), placed
+        on `target` (the parent) by local_to_parent with this layer's opacity and blend mode."""
+        if image_rect is None:
+            image_rect = QRectF(0.0, 0.0, *self.frame_size(target.width(), target.height()))
 
         to_parent = self.local_to_parent(target.width(), target.height())
 
@@ -267,13 +273,14 @@ class TransformLayer(BaseLayer):
             if self.wrap == "Clip":
                 # Rect-based draw: the frame (width/height) declares the drawn size and
                 # resamples the source when it differs from the native image dimensions.
-                painter.drawImage(QRectF(0.0, 0.0, frame_w, frame_h), image)
+                painter.drawImage(image_rect, image)
                 return
             # Repeat / Mirror: fill the whole target with the frame as a tiled brush;
             # Mirror tiles a 2x2 block of the image flipped across each edge.
             tile = image if self.wrap == "Repeat" else _mirror_tile(image)
             brush = QBrush(tile)
-            brush.setTransform(QTransform.fromScale(frame_w / image.width(), frame_h / image.height()))
+            brush.setTransform(QTransform.fromScale(image_rect.width() / image.width(), image_rect.height() / image.height())
+                               * QTransform.fromTranslate(image_rect.x(), image_rect.y()))
             painter.fillRect(to_parent.inverted()[0].mapRect(QRectF(0.0, 0.0, target.width(), target.height())), brush)
 
         paint_blended(target, self.blend_mode, self.opacity, paint)

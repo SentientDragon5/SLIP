@@ -25,6 +25,7 @@ defaults. The same pages open inside SLIP with F1.
   - [Transform Layer](class_transform_layer.md): Abstract base layer with inherent dimensions, position, scale, and rotation.
     - [Crop](class_crop.md) (`crop`): Output transform layer defining the final crop window of the composite image.
       - [Horizon](class_horizon.md) (`horizon`): Rotates the layers below it to level the horizon and crops away the empty corners.
+    - [Draw](class_draw.md) (`draw`): Pixels painted on the canvas with the brush, eraser, line and fill tools.
     - [Group](class_group.md) (`group`): Container layer acting as a folder for child layers, inheriting spatial transforms.
     - [Import Layer](class_import_layer.md) (`import`): Layer representing an imported raster image (PNG, JPG, JPEG) with background loading.
     - [Procedural Layer](class_procedural_layer.md): A layer generated from layer-local coordinates; its size defaults to the parent frame (the canvas).
