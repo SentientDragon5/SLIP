@@ -588,7 +588,7 @@ class CanvasView(QGraphicsView):
             elif self.isVisible():
                 self._empty_state.update_recent_projects()
                 self._empty_state.show()
-                self._empty_state.setGeometry(self.rect())
+                self._empty_state.setGeometry(self.viewport().rect())
 
     def recenter(self):
         """Reset rotation, zoom, and frame document in the viewport center."""

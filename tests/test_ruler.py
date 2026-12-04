@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from slip.core.layer_tree import LayerTree
 from slip.ui.canvas import CanvasView
 from slip.ui.ruler import RULER_THICKNESS, major_step
+from slip.ui.stray_window_guard import show_standalone
 
 
 def test_major_step_is_a_round_number_at_least_sixty_screen_pixels():
@@ -18,7 +19,7 @@ def test_major_step_is_a_round_number_at_least_sixty_screen_pixels():
 def test_rulers_measure_from_the_canvas_top_left(qapp):
     view = CanvasView(layer_tree=LayerTree(400, 300))
     view.resize(800, 600)
-    view.show()
+    show_standalone(view)
     view.resetTransform()
     view.centerOn(0, 0)
     ruler = view.horizontal_ruler
@@ -34,5 +35,5 @@ def test_rulers_measure_from_the_canvas_top_left(qapp):
 
 def test_rulers_hidden_without_a_document(qapp):
     view = CanvasView(layer_tree=LayerTree())  # no output texture yet: the welcome screen shows
-    view.show()
+    show_standalone(view)
     assert not view.vertical_ruler.isVisible()

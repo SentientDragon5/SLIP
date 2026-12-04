@@ -20,6 +20,8 @@ from slip.ui.layer_hierarchy import LayerHierarchy
 from slip.ui.inspector import Inspector
 from slip.ui.text_editor import LayerTextEditor
 from slip.ui.status_bar import SlipStatusBar
+from slip.ui.preferences_window import PreferencesWindow
+from slip.core import preferences
 from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
@@ -159,10 +161,7 @@ class SlipMainWindow(QMainWindow):
             pass
 
     def _get_recent_files(self) -> list[str]:
-        raw = self.settings.value("recent_files", [])
-        if isinstance(raw, str):
-            return [raw] if raw else []
-        return list(raw) if raw else []
+        return list(preferences.editor().get("files.recent"))
 
     def _add_recent_file(self, file_path: str):
         if not file_path:
@@ -170,9 +169,7 @@ class SlipMainWindow(QMainWindow):
         norm = os.path.abspath(file_path)
         recent = [p for p in self._get_recent_files() if os.path.abspath(p) != norm]
         recent.insert(0, norm)
-        recent = recent[:10]
-        self.settings.setValue("recent_files", recent)
-        self._update_recent_menu()
+        preferences.editor().set("files.recent", recent[:10])  # the menu follows editor().changed
 
     def _update_recent_menu(self):
         if not hasattr(self, "recent_menu"):
@@ -190,8 +187,7 @@ class SlipMainWindow(QMainWindow):
             act.setEnabled(False)
 
     def _clear_recent_files(self):
-        self.settings.setValue("recent_files", [])
-        self._update_recent_menu()
+        preferences.editor().reset("files.recent")
 
     def new_project(self):
         """Create a fresh project starting with a default Output Texture as the active workspace."""
@@ -686,6 +682,8 @@ class SlipMainWindow(QMainWindow):
         # Add Layer popup action (Ctrl+Shift+A)
         self.act_add_layer = self.edit_menu.addAction("&Add Layer...", self._popup_add_layer_menu, "Ctrl+Shift+A")
         self.addAction(self.act_add_layer)
+        self.edit_menu.addSeparator()
+        self.edit_menu.addAction("Pre&ferences...", self._show_preferences, "Ctrl+,")
 
         # Dynamic layers (layers without menu metadata are not menu-creatable,
         # e.g. Render Texture layers, which are added via drag-drop or YAML)
@@ -739,12 +737,10 @@ class SlipMainWindow(QMainWindow):
         # the automatic fallback.
         self.act_gpu = self.view_menu.addAction("&GPU Shader Renderer")
         self.act_gpu.setCheckable(True)
-        self.act_gpu.setChecked(
-            str(self.settings.value("renderer/use_gpu", "true")).lower() != "false"
-        )
-        self.act_gpu.toggled.connect(self._toggle_gpu_renderer)
-        if self.act_gpu.isChecked():
-            self.canvas._render_thread.set_use_gpu(True)
+        self.act_gpu.setChecked(preferences.editor().get("renderer.use_gpu"))
+        self.act_gpu.toggled.connect(lambda checked: preferences.editor().set("renderer.use_gpu", checked))
+        self.canvas._render_thread.set_use_gpu(self.act_gpu.isChecked())
+        preferences.editor().changed.connect(self._on_editor_preference_changed)
 
         self.win_menu = mb.addMenu("&Window")
 
@@ -773,9 +769,22 @@ class SlipMainWindow(QMainWindow):
         self.act_onion.setChecked(new_mode == "onion")
         self.canvas.set_comparison_mode(new_mode)
 
-    def _toggle_gpu_renderer(self, checked: bool):
-        self.settings.setValue("renderer/use_gpu", bool(checked))
-        self.canvas._render_thread.set_use_gpu(checked)
+    def _on_editor_preference_changed(self, key: str):
+        if key == "renderer.use_gpu":
+            use_gpu = preferences.editor().get(key)
+            self.act_gpu.setChecked(use_gpu)
+            self.canvas._render_thread.set_use_gpu(use_gpu)
+        elif key == "files.recent":
+            self._update_recent_menu()
+
+    def _show_preferences(self):
+        PreferencesWindow(self.layer_tree, self._commit_project_preference, self).exec()
+
+    def _commit_project_preference(self, description: str):
+        """A project preference changed: refresh views and record it on the document undo stack."""
+        self.layer_tree.variables_changed.emit()
+        self.canvas.request_render()
+        self.commit_undo(description)
 
     def _popup_add_layer_menu(self):
         self.quick_add_palette.show_palette()

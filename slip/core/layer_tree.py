@@ -11,6 +11,7 @@ from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.core.texture_format import TextureFormat
+from slip.core.preferences import PREFERENCES_BY_KEY, PROJECT, validated
 from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
 from slip.core.layer_yaml import LayerYamlMixin, IndentedYamlDumper
 
@@ -42,8 +43,9 @@ class LayerTree(LayerYamlMixin, QObject):
 
         self.output_textures: list[OutputTexture] = []
         self._active_output: OutputTexture | None = None
-        # Project-level default format; each output stores only overrides of it.
-        self.default_texture_format: TextureFormat = TextureFormat()
+        # Project preferences that differ from their default ('textures.bit_depth': 16).
+        # Saved as the `preferences:` block; the default output format comes from here.
+        self.project_preferences: dict = {}
 
         self.variable_groups: list[dict] = [{"name": "Textures", "expanded": True}]
         self.texture_variable_groups: dict[str, str] = {}
@@ -68,11 +70,42 @@ class LayerTree(LayerYamlMixin, QObject):
             self._active_output = initial_out
             self.ensure_variable_group("Outputs")
 
-    def set_default_texture_format(self, fmt: TextureFormat):
-        """Set the project default output format and rebase every output onto it."""
-        self.default_texture_format = fmt
+    def project_preference(self, key: str):
+        pref = PREFERENCES_BY_KEY[key]
+        if pref.scope != PROJECT:
+            raise KeyError(f"{key} is an editor preference; read it from slip.core.preferences.editor()")
+        return self.project_preferences.get(key, pref.default)
+
+    def set_project_preferences(self, values: dict):
+        """Replace the project preferences (validated) and rebase outputs onto the default format."""
+        checked = {key: validated(key, value) for key, value in values.items()}
+        self.project_preferences = {
+            key: value for key, value in checked.items() if value != PREFERENCES_BY_KEY[key].default
+        }
+        fmt = self.default_texture_format
         for out in self.output_textures:
             out.set_default_format(fmt)
+
+    def set_project_preference(self, key: str, value):
+        self.set_project_preferences({**self.project_preferences, key: value})
+
+    @property
+    def default_texture_format(self) -> TextureFormat:
+        """Project default output format; each output stores only overrides of it."""
+        return TextureFormat(
+            channels=self.project_preference("textures.channels"),
+            bit_depth=self.project_preference("textures.bit_depth"),
+            color_space=self.project_preference("textures.color_space"),
+        )
+
+    def set_default_texture_format(self, fmt: TextureFormat):
+        """Set the project default output format and rebase every output onto it."""
+        self.set_project_preferences({
+            **self.project_preferences,
+            "textures.channels": fmt.channels,
+            "textures.bit_depth": fmt.bit_depth,
+            "textures.color_space": fmt.color_space,
+        })
 
     # -------------------------------------------------------------------------
     # Active Output Texture Delegation Properties

@@ -4,6 +4,7 @@ import pytest
 from slip.core.layer_tree import LayerTree
 from slip.ui.field_editors.vector_edit import Vector2Edit
 from slip.ui.inspector import Inspector
+from slip.ui.stray_window_guard import show_standalone
 
 
 def test_canvas_dimensions_use_vector2_edit(qapp):
@@ -25,7 +26,7 @@ def test_every_layer_inspector_fits_without_horizontal_scrolling(qapp, panel_wid
     inspector = Inspector()
     inspector.layer_tree = LayerTree(64, 64)
     inspector.resize(panel_width, 900)
-    inspector.show()
+    show_standalone(inspector)
     overflowing = []
     for layer_class in discover_layer_types():
         if layer_class.__name__ == "OutputTextureLayer":

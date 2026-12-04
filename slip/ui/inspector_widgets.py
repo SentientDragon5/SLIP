@@ -2,7 +2,7 @@
 SLIP Inspector Widgets: Standardized UI components for layer inspectors.
 """
 
-from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtCore import Qt, QSize, Signal, QEvent
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel, QFrame,
@@ -24,17 +24,41 @@ from slip.ui.field_editors import (
 )
 
 
-def make_reset_btn(slot, tooltip="Reset to default") -> QPushButton:
-    """Create a reset button hidden by default."""
-    btn = QPushButton()
-    btn.setFixedSize(16, 16)
-    btn.setCursor(Qt.PointingHandCursor)
-    btn.setToolTip(tooltip)
-    btn.setIcon(get_icon("reset", COLOR_TEXT_SECONDARY, 12))
-    btn.setStyleSheet(ICON_BUTTON_STYLE)
-    btn.clicked.connect(slot)
-    btn.hide()
-    return btn
+class ResetButton(QPushButton):
+    """Reset arrow, shown only while its value differs from the default.
+
+    Inspectors decide its visibility before the row that holds it exists. A
+    parentless widget that is shown opens as its own top-level window (a box that
+    flashes on screen), so while it has no parent the button only remembers the
+    request and applies it once it is placed in a row.
+    """
+
+    def __init__(self, slot, tooltip: str):
+        super().__init__()
+        self._wants_visible = False
+        self.setFixedSize(16, 16)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tooltip)
+        self.setIcon(get_icon("reset", COLOR_TEXT_SECONDARY, 12))
+        self.setStyleSheet(ICON_BUTTON_STYLE)
+        self.clicked.connect(slot)
+        self.hide()
+
+    def setVisible(self, visible: bool):
+        self._wants_visible = bool(visible)
+        if self.parentWidget() is not None:
+            super().setVisible(self._wants_visible)
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QEvent.ParentChange and self.parentWidget() is not None:
+            super().setVisible(self._wants_visible)
+        return result
+
+
+def make_reset_btn(slot, tooltip="Reset to default") -> ResetButton:
+    """Create a reset button hidden by default (see ResetButton)."""
+    return ResetButton(slot, tooltip)
 
 
 def inspector_header(text: str) -> QLabel:
@@ -320,9 +344,11 @@ def inspector_choice_row(label: str, choices, get_val: callable, set_val: callab
     reset = make_reset_btn(lambda: combo.setCurrentText(str(default_val)), f"Reset {label}")
     reset.setVisible(combo.currentText() != str(default_val))
 
+    choice_by_text = {str(choice): choice for choice in choices}  # e.g. "16" -> 16
+
     def on_change(text):
         reset.setVisible(text != str(default_val))
-        set_val(text)
+        set_val(choice_by_text[text])
 
     combo.currentTextChanged.connect(on_change)
     return inspector_row(label, combo, reset, tooltip)

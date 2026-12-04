@@ -17,6 +17,7 @@ from slip.layers.custom_layer import (
     inspect_script, layer_class_for_script, trust_script, write_project_script,
 )
 from slip.layers.import_layer import ImportLayer
+from slip.ui.stray_window_guard import show_standalone
 
 DARKEN_SCRIPT = '''
 from slip.layers.custom_layer import CustomLayer
@@ -227,7 +228,7 @@ def test_script_inspectors_fit_a_narrow_dock(qapp, project, trusted):
     inspector = Inspector()
     inspector.layer_tree = LayerTree(8, 8)
     inspector.resize(200, 900)
-    inspector.show()
+    show_standalone(inspector)
     inspector.set_layer(create_layer_from_dict(dict(LAYER_ENTRY)))
     qapp.processEvents()
     assert inspector.content.width() <= inspector.scroll_area.viewport().width()

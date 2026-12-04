@@ -10,7 +10,9 @@ import yaml
 from PySide6.QtGui import QColor
 from slip.layers.base_layer import BaseLayer
 from slip.layers.group_layer import GroupLayer
-from slip.core.texture_format import TextureFormat
+from slip.core.preferences import PROJECT, from_nested, prefs_in, to_nested
+
+PREFERENCES_BLOCK = "preferences"
 from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
 
 class IndentedYamlDumper(yaml.SafeDumper):
@@ -92,9 +94,9 @@ class LayerYamlMixin:
 
             data[gname] = items
 
-        default_fmt = self.default_texture_format.to_dict()
-        if default_fmt:
-            data["defaults"] = {"texture_format": default_fmt}
+        project_preferences = to_nested(self.project_preferences)
+        if project_preferences:
+            data[PREFERENCES_BLOCK] = project_preferences
 
         return data
 
@@ -288,14 +290,12 @@ class LayerYamlMixin:
             new_fake_users: set[str] = set()
             new_tex_groups: dict[str, str] = {}
 
-            # Project-level defaults are metadata, not a variable group.
-            default_fmt = self.default_texture_format
-            defaults_data = data.get("defaults")
-            if isinstance(defaults_data, dict) and isinstance(defaults_data.get("texture_format"), dict):
-                default_fmt = TextureFormat.from_dict(defaults_data["texture_format"])
+            # Project preferences are metadata, not a variable group. validate_yaml
+            # reports problems; here invalid entries are skipped.
+            project_preferences, _problems = from_nested(data.get(PREFERENCES_BLOCK), PROJECT)
 
             for gname_raw, group_val in data.items():
-                if str(gname_raw) == "defaults":
+                if str(gname_raw) == PREFERENCES_BLOCK:
                     continue
                 gname = str(gname_raw).strip() or "Textures"
                 expanded = old_expanded.get(gname, True)
@@ -459,8 +459,8 @@ class LayerYamlMixin:
                 self.document_bg_changed.emit(self.bg_color)
             if self.export_path != old_exp or self._active_output is not old_active:
                 self.export_path_changed.emit(self.export_path)
-        # Rebase every output's overrides onto the document default.
-        self.set_default_texture_format(default_fmt)
+        # Rebase every output's overrides onto the document default format.
+        self.set_project_preferences(project_preferences)
         self.variables_changed.emit()
         self.topology_changed.emit()
         self.selection_changed.emit(self.selected_layers)
@@ -762,7 +762,14 @@ class LayerYamlMixin:
         if not self._is_legacy_format(data):
             valid_var_types = {"output_texture", "output", "texture", "input_texture", "image"}
             for gname, gval in data.items():
-                if str(gname) == "defaults":
+                if str(gname) == PREFERENCES_BLOCK:
+                    for problem in from_nested(gval, PROJECT)[1]:
+                        l, c = find_loc(PREFERENCES_BLOCK)
+                        errors.append(validation_error(
+                            l, c, f"Project {problem}.",
+                            "Project preferences: " + ", ".join(p.key for p in prefs_in(PROJECT)),
+                            "Invalid project preference",
+                        ))
                     continue
                 if not isinstance(gval, (list, dict)):
                     l, c = find_loc(str(gname))

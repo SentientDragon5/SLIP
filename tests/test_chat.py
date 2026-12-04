@@ -4,13 +4,13 @@ import json
 
 import pytest
 import yaml
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
 from slip.chat import api_key
 from slip.chat.history import CHAT_HISTORY_FILE, change_diff, change_sides, load_history, save_history
-from slip.chat.panel import ChatContext, ChatPanel, ChatSettings, scaled_png, yaml_diff_html
-from slip.chat.worker import DEFAULT_MODEL, TokenUsage, describe_api_error, parse_reply, token_usage
+from slip.chat.panel import ChatContext, ChatPanel, scaled_png, yaml_diff_html
+from slip.chat.worker import TokenUsage, describe_api_error, parse_reply, token_usage
 
 BEFORE = "Textures:\n  - name: Main\n    contrast: 1.0\n"
 AFTER = "Textures:\n  - name: Main\n    contrast: 1.4\n"
@@ -71,16 +71,7 @@ class FakeWorker(QObject):
 
 
 @pytest.fixture
-def isolated_settings(tmp_path, monkeypatch):
-    path = str(tmp_path / "settings.ini")
-    monkeypatch.setattr(
-        "slip.chat.panel.QSettings",
-        lambda *args, **kwargs: QSettings(path, QSettings.Format.IniFormat),
-    )
-
-
-@pytest.fixture
-def panel(qapp, tmp_path, monkeypatch, isolated_settings):
+def panel(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr("slip.chat.panel.load_api_key", lambda: "key")
     monkeypatch.setattr("slip.chat.panel.ChatWorker", FakeWorker)
     FakeWorker.script, FakeWorker.requests = [], []
@@ -394,17 +385,6 @@ def test_api_failure_shows_error_and_unblocks(panel):
 # --- settings, storage, images ------------------------------------------
 
 
-def test_settings_roundtrip(isolated_settings):
-    settings = ChatSettings(model=DEFAULT_MODEL, max_image_size=800, rescale_percent=40, max_changes=8)
-    settings.save()
-    assert ChatSettings.load() == settings
-
-
-def test_unknown_stored_model_falls_back_to_default(isolated_settings):
-    ChatSettings(model="retired-model").save()
-    assert ChatSettings.load().model == DEFAULT_MODEL
-
-
 def test_history_keeps_diffs_of_the_newest_changes_only(tmp_path):
     path = tmp_path / CHAT_HISTORY_FILE
     messages = [{"role": "assistant", "text": f"edit {i}", "change": {"applied": True, "diff": "x\n"}}
@@ -431,7 +411,7 @@ def test_scaled_png_applies_rescale_then_cap(qapp):
     assert scaled_png(image, 0, 50) is None
 
 
-def test_panel_starts_in_setup_mode_without_key(qapp, monkeypatch, isolated_settings):
+def test_panel_starts_in_setup_mode_without_key(qapp, monkeypatch):
     monkeypatch.setattr("slip.chat.panel.load_api_key", lambda: None)
     chat = ChatPanel()
     assert not chat._setup_view.isHidden()

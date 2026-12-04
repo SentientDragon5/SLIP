@@ -16,11 +16,11 @@ from datetime import datetime
 from functools import cache
 from typing import Callable
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QBuffer, QIODevice, QElapsedTimer, Signal
+from PySide6.QtCore import Qt, QTimer, QBuffer, QIODevice, QElapsedTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QComboBox, QScrollArea, QSizePolicy, QApplication,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QApplication,
     QProgressBar,
 )
 
@@ -28,11 +28,13 @@ from slip.layers.reference import layer_catalog_text
 from slip.chat.history import change_diff, change_sides, history_path, load_history, save_history
 from slip.chat.api_key import load_api_key, save_api_key, delete_api_key, KeyringUnavailableError
 from slip.chat.worker import (
-    DEFAULT_MODEL, MODEL_OPTIONS, ChatReply, ChatWorker, TokenUsage, model_turn, user_turn,
+    ChatReply, ChatWorker, TokenUsage, model_turn, user_turn,
 )
 from slip.ui.icons import get_icon
-from slip.ui.field_editors import Slider, DraggableSpinBox
 from slip.ui.inspector_widgets import inspector_row, make_reset_btn
+from slip.ui.preferences_window import preference_rows
+from slip.core import preferences
+from slip.core.preferences import EDITOR, prefs_in
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BORDER, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
     COLOR_TEXT_MUTED, COLOR_HIGHLIGHT, COLOR_WARNING, COLOR_WARNING_BG,
@@ -63,35 +65,6 @@ class ChatContext:
     yaml_text: str
     image: QImage | None = None
     custom_layers: str = ""  # custom layer scripts available to `script:` (one per line)
-
-
-@dataclass
-class ChatSettings:
-    """Locally persisted (never in the project file) chat preferences."""
-
-    model: str = DEFAULT_MODEL
-    max_image_size: int = 1024
-    rescale_percent: int = 50
-    max_changes: int = 16  # newest edits whose diff chat_hist.yaml keeps for revert
-
-    @classmethod
-    def load(cls) -> "ChatSettings":
-        stored = QSettings()
-        defaults = cls()
-        model = str(stored.value("chat/model", defaults.model))
-        return cls(
-            model=model if model in MODEL_OPTIONS else defaults.model,
-            max_image_size=int(stored.value("chat/max_image_size", defaults.max_image_size)),
-            rescale_percent=int(stored.value("chat/rescale_percent", defaults.rescale_percent)),
-            max_changes=int(stored.value("chat/max_changes", defaults.max_changes)),
-        )
-
-    def save(self):
-        stored = QSettings()
-        stored.setValue("chat/model", self.model)
-        stored.setValue("chat/max_image_size", self.max_image_size)
-        stored.setValue("chat/rescale_percent", self.rescale_percent)
-        stored.setValue("chat/max_changes", self.max_changes)
 
 
 @dataclass
@@ -313,7 +286,6 @@ class ChatPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Chat")
-        self.settings = ChatSettings.load()
         self._get_context: Callable[[], ChatContext] | None = None
         self._validate_yaml: Callable[[str], list[dict]] | None = None
         self._apply_yaml: Callable[[str], bool] | None = None
@@ -413,7 +385,7 @@ class ChatPanel(QWidget):
         if path is None:
             return  # unsaved project: the transcript is written on first save
         try:
-            save_history(path, self._messages, self.settings.max_changes)
+            save_history(path, self._messages, preferences.editor().get("chat.max_changes"))
         except OSError as e:
             self.chat_status.setText(f"Could not write {path}: {e}")
 
@@ -513,7 +485,6 @@ class ChatPanel(QWidget):
         layout = QVBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        defaults = ChatSettings()
 
         self.settings_key_edit = QLineEdit()
         self.settings_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
@@ -525,51 +496,8 @@ class ChatPanel(QWidget):
         self.key_reset_btn.setVisible(bool(self._key))
         layout.addWidget(inspector_row("API Key", self.settings_key_edit, self.key_reset_btn))
 
-        self.model_combo = QComboBox()
-        self.model_combo.addItems(MODEL_OPTIONS)
-        self.model_combo.setCurrentText(self.settings.model)
-        self.model_combo.setToolTip("Gemini model used for chat requests.")
-        layout.addWidget(self._setting_row(
-            "Model", self.model_combo, self.model_combo.currentTextChanged,
-            lambda: self.model_combo.currentText() != defaults.model,
-            lambda: self.model_combo.setCurrentText(defaults.model),
-        ))
-
-        self.image_size_spin = DraggableSpinBox()
-        self.image_size_spin.setRange(0, 4096)
-        self.image_size_spin.setSuffix(" px")
-        self.image_size_spin.setValue(self.settings.max_image_size)
-        self.image_size_spin.setToolTip("Longest side of the preview sent to the model. 0 sends no image.")
-        layout.addWidget(self._setting_row(
-            "Max image", self.image_size_spin, self.image_size_spin.valueChanged,
-            lambda: self.image_size_spin.value() != defaults.max_image_size,
-            lambda: self.image_size_spin.setValue(defaults.max_image_size),
-        ))
-
-        self.rescale_slider = Slider(
-            min_val=10.0, max_val=100.0, default_val=float(defaults.rescale_percent),
-            step=1.0, decimals=0, suffix="%", height=24,
-        )
-        self.rescale_slider.setValue(float(self.settings.rescale_percent))
-        self.rescale_slider.setToolTip("Scale applied to the preview before the max-size cap.")
-        layout.addWidget(self._setting_row(
-            "Image scale", self.rescale_slider, self.rescale_slider.valueChanged,
-            lambda: int(self.rescale_slider.value()) != defaults.rescale_percent,
-            lambda: self.rescale_slider.setValue(float(defaults.rescale_percent)),
-        ))
-
-        self.max_changes_spin = DraggableSpinBox()
-        self.max_changes_spin.setRange(1, 256)
-        self.max_changes_spin.setValue(self.settings.max_changes)
-        self.max_changes_spin.setToolTip(
-            "Edits whose diff chat_hist.yaml keeps so they can be reverted after reopening. "
-            "Older messages keep their text."
-        )
-        layout.addWidget(self._setting_row(
-            "Max changes", self.max_changes_spin, self.max_changes_spin.valueChanged,
-            lambda: self.max_changes_spin.value() != defaults.max_changes,
-            lambda: self.max_changes_spin.setValue(defaults.max_changes),
-        ))
+        chat_prefs = preferences.editor()
+        layout.addWidget(preference_rows(prefs_in(EDITOR, "chat"), chat_prefs.get, chat_prefs.set))
 
         usage_title = QLabel("Usage")
         usage_title.setStyleSheet(f"color:{COLOR_TEXT_PRIMARY}; font-weight:600; padding-top:10px;")
@@ -613,18 +541,6 @@ class ChatPanel(QWidget):
         used = usage.prompt / usage.input_limit if usage and usage.input_limit else 0.0
         self.context_bar.setValue(round(min(used, 1.0) * 1000))
 
-    def _setting_row(self, label, editor, changed_signal, differs_from_default, reset) -> QWidget:
-        """Inspector row whose reset arrow shows only while the value is non-default."""
-        reset_btn = make_reset_btn(reset)
-
-        def on_change(*_):
-            reset_btn.setVisible(differs_from_default())
-            self._commit_settings()
-
-        changed_signal.connect(on_change)
-        reset_btn.setVisible(differs_from_default())
-        return inspector_row(label, editor, reset_btn)
-
     def _show_main_view(self):
         self._settings_view.hide()
         self._setup_view.setVisible(not self._key)
@@ -641,13 +557,6 @@ class ChatPanel(QWidget):
     # ------------------------------------------------------------------
     # Settings and key storage
     # ------------------------------------------------------------------
-
-    def _commit_settings(self):
-        self.settings.model = self.model_combo.currentText()
-        self.settings.max_image_size = self.image_size_spin.value()
-        self.settings.rescale_percent = int(self.rescale_slider.value())
-        self.settings.max_changes = self.max_changes_spin.value()
-        self.settings.save()
 
     def _store_key(self, source: QLineEdit):
         status = self.setup_status if source is self.key_edit else self.chat_status
@@ -773,7 +682,8 @@ class ChatPanel(QWidget):
             raise RuntimeError("ChatPanel.bind_document() must be called before sending.")
 
         context = self._get_context()
-        image_png = scaled_png(context.image, self.settings.max_image_size, self.settings.rescale_percent)
+        chat_prefs = preferences.editor()
+        image_png = scaled_png(context.image, chat_prefs.get("chat.max_image_size"), chat_prefs.get("chat.rescale_percent"))
         self._pending = _PendingRequest(
             message=message,
             yaml_before=context.yaml_text,
@@ -788,7 +698,7 @@ class ChatPanel(QWidget):
 
     def _start_worker(self, phase: str):
         contents = self._history[-MAX_HISTORY_TURNS:] + self._pending.turns
-        worker = ChatWorker(self._key, self.settings.model, contents)
+        worker = ChatWorker(self._key, preferences.editor().get("chat.model"), contents)
         worker.thoughtReceived.connect(self._thinking.add_thought)
         worker.answerStarted.connect(lambda: self._thinking.set_phase("Writing the reply"))
         worker.replyReady.connect(self._on_reply)
@@ -914,7 +824,6 @@ class ChatPanel(QWidget):
 
     def shutdown(self):
         """Detach from an in-flight request so closing never waits on the network."""
-        self._commit_settings()
         if self._worker is not None:
             for signal in (self._worker.thoughtReceived, self._worker.answerStarted,
                            self._worker.replyReady, self._worker.requestFailed):

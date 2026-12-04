@@ -5,17 +5,12 @@ Each section lists what it needs ("Needs") so prerequisites land first.
 
 Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert/reapply history (`chat_hist.yaml`) are separate stacks and stay separate. Anything new that edits the document (gizmo, strokes, preferences that live in the project) goes on the document stack only.
 
-## 2. Preferences
-Every preference has a declared default (like `Prop`), is saved only when it differs, and lives in one of two YAML files.
-- [ ] Declare preferences once (key, default, description, range, scope) so the window, validation and saving come from one list, the same way `PROPERTIES` drives the inspector.
-- [ ] Editor preferences (per installation): `<user data>/SLIP/preferences.yaml`. Moves out of QSettings: `renderer/use_gpu`, `chat/model`, `chat/max_image_size`, `chat/rescale_percent`, `chat/max_changes`, recent files. Window layout/geometry and script trust may stay in QSettings (machine state, not preferences); the API key stays in `keyring`.
-- [ ] Project preferences: a `preferences:` block in the project YAML (only overrides), e.g. default new-texture format, default draw-layer resolution, export folder. A project value overrides the editor value where both exist.
-- [ ] Preferences window (Edit > Preferences): Editor / Project tabs, categories on the left, rows built with `inspector_row()` / `make_reset_btn()` so every overridden value shows the reset arrow.
-
 ## 3. Projects as folders
 Needed by: draw layers (pixels need a `textures/` folder).
 - [ ] Project is a folder: `<project>/project.slip` (YAML), `textures/`, `layers/` (custom layer scripts), `chat_hist.yaml`. Opening an old ZIP `.slip` extracts beside it and leaves it untouched; round-trip test before switching the save path.
 - [ ] Optional `git init` and `agents.md` on project creation (like Godot); copy `docs/layers/` in beside `agents.md`.
+- [ ] a .cache folder for the caching of thumbnails. will be used more later.
+- [ ] a .gitignore of which things should not be committed
 
 ## 4. Pivot and anchors (follow-ups)
 - [ ] Gizmo inside a transformed group: the gizmo maps a child to the canvas without the group's own transform (as before).
@@ -27,6 +22,7 @@ Needed by: draw layers (pixels need a `textures/` folder).
 - [ ] Bind generator uniforms from `PROPERTIES` (`u_<name>`) instead of one hand-written binder per layer.
 - [ ] `ProceduralLayer(TransformLayer)` base: size (default the document frame, like Crop), fill color, feather; NumPy CPU oracle and parity test per layer.
 - [ ] Rect layer follow-ups: per-corner bevel, border, feather; move its NumPy SDF into a generator shader once there is a second procedural layer.
+- [ ] text layer: takes a font and renders text
 - [ ] Shape layer: modes circle/ellipse, regular polygon, star, hypocycloid; candidates for more: ring/arc, squircle, cross.
 - [ ] Noise layer. Types: gradient (linear, radial, angular, diamond), simple (value), Perlin, simplex, Voronoi, Voronoi edges. Parameters after Godot's FastNoiseLite / NoiseTexture2D and Blender's Noise / Voronoi / Gradient textures (verify against their current docs): seed, frequency/scale, offset, fractal type (none / fBM / ridged / ping-pong), octaves, lacunarity, gain/roughness, distortion (domain warp), Voronoi randomness/jitter, distance metric (Euclidean / Manhattan / Chebyshev / Minkowski), seamless, invert, normalize. Integer hash (PCG) so a seed matches on CPU and GPU. Two colors (low/high) until the `Gradient` variable type exists.
 - [ ] Freeform polygon (vertex gizmo) on the same base.
@@ -40,7 +36,7 @@ Needs: 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for tools
 - [ ] Canvas tool system: active tool, tool options bar (size, foreground/background color via `ColorPickerBox` / `ColorPickerDialog`, X swaps them, Alt eyedropper), shortcuts active only while the canvas has focus, brush cursor.
 - [ ] Pixel storage in layer space, not canvas space: the layer has its own pixel format, resolution (pixels per document unit, relative to the canvas or absolute) and origin. Changing the resolution resamples in place without moving the drawing; resizing the canvas does not move it either.
 - [ ] Unbounded canvas: store pixels in tiles that are created when painted, so a draw layer can grow past the canvas in any direction (infinite canvas). Saved as tiles or a cropped PNG plus origin in `textures/`.
-- [ ] Format: default RGBA 8-bit sRGB (matches the 8-bit compositing working space and painting). The format is a `TextureFormat`, so a draw layer can be `R` 8-bit (future masks) or 16-bit (heightmaps); a project preference sets the default.
+- [ ] Format: default RGBA 8-bit sRGB (matches the 8-bit compositing working space and painting). The format is a `TextureFormat`, so a draw layer can be `R` 8-bit (future masks) or 16-bit (heightmaps); a project preference sets the default (declare it as a `Pref` with `scope=PROJECT` in `slip/core/preferences.py`, like `textures.bit_depth`; the default draw-layer resolution too).
 - [ ] Tools: B brush, E eraser (toggle; untoggling returns to the previous tool), L line, F flood fill; shift-click draws a line from the last point; hard-edged pixels. Defaults: a new draw layer is transparent; the brush paints opaque white (alpha 255).
 - [ ] Stroke undo on the document stack: one command per stroke storing the changed tiles before/after (not a YAML snapshot). Undoing a draw layer's deletion must restore its unsaved pixels (today reconcile rebuilds it from its file path).
 - [ ] GPU texture cache keyed by a revision counter on the layer instead of hashing the image bytes, so painting stays live.
@@ -66,6 +62,7 @@ Needs: 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for tools
 - [ ] Layer parenting for vector/shape layers; `ArrayModifierLayer` (linear and grid) and `MirrorModifierLayer`.
 
 ## 12. Cleanup (Fail Fast, Delete Aggressively)
+- [ ] No work on the UI thread that can block it: opening and saving projects run synchronously on the GUI thread and `SlipStatusBar` calls `QApplication.processEvents()` to repaint mid-handler (re-entrant: queued signals, including render results, run inside whatever handler started the activity). Move project open/save/export to a worker with results delivered by signal, then delete the `processEvents()` calls.
 - [ ] Audit the 20 `except Exception` sites; keep only real boundaries (render thread, chat network call, file open) and narrow them.
 - [ ] Remove the remaining fallbacks and cut project size; plan the dependency tree first, keep modularity.
 - [ ] Delete `slip_debug.log`; merge `sample_output/` into `examples/`.
@@ -78,16 +75,16 @@ Needs: 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for tools
 - [ ] Highlight the active layer's block in the gutter; header quick actions (move up/down, toggle visibility).
 - [ ] Fold chevrons synchronized with the Layer Hierarchy fold state.
 
-## 14. Graph and tri-modal sync
-- [ ] Node graph editor as an equal view of the compositing topology, synced both ways with Hierarchy and Code.
-- [ ] Selection synced across Hierarchy, Graph and Code, styled "selected here" vs "selected elsewhere".
-
-## 15. Release
+## 14. Release
 - [ ] Track `slip.spec` (it is ignored by `*.spec` in `.gitignore`, so a fresh clone cannot `make build`).
 - [ ] Stop bundling `images/` (personal test photos, `.saves/`); ship a small curated `examples/` folder if the welcome screen needs one.
 - [ ] Prune `hidden_imports` to what PyInstaller cannot see (`google.genai`, `keyring` backends, `moderngl`); drop the deleted `slip.ui.node_graph`.
 - [ ] Smoke test: build, launch `builds/slip.exe` offscreen, check a shader compiles, exit.
 - [ ] Confirm the chat model IDs against the current Gemini list and that the API key never lands in project YAML, `chat_hist.yaml`, `preferences.yaml` or logs.
 - [ ] Bump `slip/__init__.py` (now `0.1.0`), show the version in the title bar / About.
-- [ ] README: feature list, layer list, prerequisites (OpenGL 3.3, optional Gemini key), project-folder format.
+- [ ] README: feature list, layer list, prerequisites (OpenGL 3.3, optional Gemini key), project-folder format. also add a box with link to ai studio and how to get an api key in the tool when there is no api key.
 - [ ] Add a release section to `history.md`, tag, attach `slip.exe` to a GitHub release.
+
+## 15. Graph and tri-modal sync
+- [ ] Node graph editor as an equal view of the compositing topology, synced both ways with Hierarchy and Code.
+- [ ] Selection synced across Hierarchy, Graph and Code, styled "selected here" vs "selected elsewhere".

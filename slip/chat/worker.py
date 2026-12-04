@@ -13,6 +13,9 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QThread, Signal
 
+from slip.core import preferences
+from slip.core.preferences import Pref
+
 # Gemini models that accept this API key (checked with client.models.list()).
 # Flash-Lite is the default: low latency and reliable for whole-document YAML
 # edits, which SLIP validates before applying anyway.
@@ -24,6 +27,17 @@ MODEL_OPTIONS = (
     "gemini-3.8-flash",
 )
 REQUEST_TIMEOUT_MS = 90_000
+
+preferences.register(
+    Pref("model", "choice", DEFAULT_MODEL, "Gemini model used for chat requests.",
+         choices=MODEL_OPTIONS, category="chat"),
+    Pref("max_image_size", "int", 1024, "Longest side of the preview sent to the model. 0 sends no image.",
+         min=0, max=4096, step=64, suffix=" px", category="chat", label="Max Image"),
+    Pref("rescale_percent", "int", 50, "Scale applied to the preview before the max-size cap.",
+         min=10, max=100, step=1, suffix="%", category="chat", label="Image Scale"),
+    Pref("max_changes", "int", 16, "Edits whose diff chat_hist.yaml keeps so they can be reverted after "
+         "reopening. Older messages keep their text.", min=1, max=256, step=1, category="chat"),
+)
 
 SYSTEM_INSTRUCTION = """You are the assistant built into SLIP (Scriptable Layered Image Processor).
 The user edits an image project described by SLIP project YAML. Every request

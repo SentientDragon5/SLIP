@@ -48,7 +48,7 @@ def test_yaml_roundtrip_preserves_defaults_and_overrides():
     tree.active_output.set_format_override("channels", "RGB")
 
     data = tree.to_dict()
-    assert data["defaults"] == {"texture_format": {"bit_depth": 16}}
+    assert data["preferences"] == {"textures": {"bit_depth": 16}}  # only overrides are saved
 
     restored = LayerTree(16, 16)
     restored.from_dict(data)

@@ -8,6 +8,7 @@ import argparse
 from PySide6.QtWidgets import QApplication
 from slip.layers import discover_layer_types, get_layer_class_for_file
 from slip.ui.theme import apply_theme
+from slip.ui import stray_window_guard
 from slip.ui.main_window import SlipMainWindow
 
 
@@ -32,6 +33,7 @@ def main(argv=None):
     app.setOrganizationName("SLIP")
     app.setApplicationName("SLIP")
     apply_theme(app)
+    stray_window_guard.install(app, lambda message: print(f"[SLIP] Stray window: {message}", file=sys.stderr))
 
     window = SlipMainWindow()
     window.show()

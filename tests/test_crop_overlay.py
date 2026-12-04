@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QStyleOptionGraphicsItem
 from slip.layers.crop_layer import CropLayer
 from slip.layers.import_layer import ImportLayer
 from slip.ui.crop_overlay import CropOverlayItem
+from slip.ui.stray_window_guard import show_standalone
 
 DOC = 64
 CROP_W = CROP_H = 32  # crop covers the left half of the document (centered vertically)
@@ -181,7 +182,7 @@ def test_framed_rect_matches_gizmo_rect_across_scale_changes(qapp):
     view.resize(640, 480)
     view.bind_layer_tree(lt)
     lt.set_selection([crop])
-    view.show()
+    show_standalone(view)
     try:
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
@@ -221,7 +222,7 @@ def test_real_canvas_keeps_the_image_inside_the_frame_while_dimming_outside(qapp
     view.resize(400, 300)
     view.bind_layer_tree(tree)
     tree.set_selection([photo])
-    view.show()
+    show_standalone(view)
     try:
         deadline = time.time() + 2.0
         while getattr(view, "_last_composite_img", None) is None and time.time() < deadline:
