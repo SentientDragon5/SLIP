@@ -52,3 +52,18 @@ def test_size_serialization_roundtrip():
     d = crop.to_dict()
     restored = CropLayer.from_dict(d)
     assert (restored.width, restored.height) == (320, 200)
+
+
+def test_crop_rejects_pivot_and_anchors(qapp):
+    from slip.core.layer_tree import LayerTree
+
+    tree = LayerTree(64, 48)
+    tree.add_layer(CropLayer(width=32, height=24))
+    yaml_text = tree.to_yaml()
+    assert "pivot" not in yaml_text and "anchor" not in yaml_text
+    assert tree.validate_yaml(yaml_text) == []
+
+    with_pivot = yaml_text.replace("height: 24", "height: 24\n        pivot: [0, 0]")
+    assert with_pivot != yaml_text
+    problems = [e["problem"] for e in tree.validate_yaml(with_pivot)]
+    assert any("pivot" in problem for problem in problems)

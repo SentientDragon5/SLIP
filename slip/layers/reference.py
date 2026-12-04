@@ -193,6 +193,9 @@ def layer_markdown(layer_class: type[BaseLayer]) -> str:
         lines += ["No properties of its own.", ""]
     if chain:
         lines += ["Also accepts the properties of " + ", ".join(_page_link(cls) for cls in chain) + ".", ""]
+    removed = layer_class.__dict__.get("REMOVED_PROPERTIES", ())
+    if removed:
+        lines += ["Does not accept " + ", ".join(f"`{name}`" for name in removed) + ".", ""]
     if fields:
         lines += ["## YAML Keys", "", "Written in project YAML but edited elsewhere in the editor.", ""]
         lines += [*_summary_table(fields), ""]

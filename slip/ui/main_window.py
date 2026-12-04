@@ -21,7 +21,7 @@ from slip.ui.inspector import Inspector
 from slip.ui.text_editor import LayerTextEditor
 from slip.ui.status_bar import SlipStatusBar
 from slip.ui.preferences_window import PreferencesWindow
-from slip.core import preferences
+from slip.core import preferences, project_folder
 from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
@@ -153,7 +153,7 @@ class SlipMainWindow(QMainWindow):
 
     def _update_window_title(self):
         try:
-            doc_name = os.path.basename(self.current_project_path) if self.current_project_path else "Untitled"
+            doc_name = project_folder.project_name(self.current_project_path) if self.current_project_path else "Untitled"
             self.setWindowTitle(f"SLIP — {doc_name}[*]")
             self.setWindowModified(not self.undo_stack.isClean())
             self._update_export_button_text()
@@ -248,6 +248,14 @@ class SlipMainWindow(QMainWindow):
         if not os.path.isfile(path):
             QMessageBox.warning(self, "Open Error", f"File not found:\n{path}")
             return
+        if project_folder.is_bundle(path):
+            try:
+                converted = str(project_folder.convert_bundle(path))
+            except (ValueError, OSError) as e:
+                QMessageBox.warning(self, "Open Error", f"Could not convert the old project file:\n{e}")
+                return
+            print(f"[SLIP] Converted {path} into the project folder {os.path.dirname(converted)} (the original file is unchanged)")
+            path = converted
 
         ext = os.path.splitext(path)[1].lower()
         act_name = f"Opening {os.path.basename(path)}..."
@@ -288,8 +296,8 @@ class SlipMainWindow(QMainWindow):
                     self.canvas.render_composite(immediate=True)
                     self.canvas.recenter()
                     self.canvas._has_initial_centered = True
-                    self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
-                    self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
+                    self.status_bar.update_activity(100, 100, f"Opened {project_folder.project_name(path)}")
+                    self.status_bar.set_last_action(f"Opened {project_folder.project_name(path)}", can_undo=False)
                     return
                 else:
                     QMessageBox.warning(self, "Open Error", f"Failed to load image from:\n{path}")
@@ -306,8 +314,8 @@ class SlipMainWindow(QMainWindow):
                 self.canvas.render_composite(immediate=True)
                 self.canvas.recenter()
                 self.canvas._has_initial_centered = True
-                self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
-                self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
+                self.status_bar.update_activity(100, 100, f"Opened {project_folder.project_name(path)}")
+                self.status_bar.set_last_action(f"Opened {project_folder.project_name(path)}", can_undo=False)
             else:
                 self._set_project_path(self.current_project_path, keep_transcript=True)  # still the open project
                 QMessageBox.warning(self, "Open Error", f"Failed to load project from:\n{path}")
@@ -325,88 +333,69 @@ class SlipMainWindow(QMainWindow):
 
     def save_project(self) -> bool:
         """Save to current project path, or delegate to save_as if untitled."""
-        if self.current_project_path:
-            act_name = f"Saving {os.path.basename(self.current_project_path)}..."
-            self.status_bar.start_activity(act_name)
-            try:
-                ok = ProjectIO.save_project(self.layer_tree, self.current_project_path)
-                if ok:
-                    self.undo_stack.setClean()
-                    self._update_window_title()
-                    self.status_bar.set_last_action(f"Saved {os.path.basename(self.current_project_path)}", can_undo=self.undo_stack.canUndo())
-                    return True
-                else:
-                    QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{self.current_project_path}")
-                    return False
-            finally:
-                self.status_bar.finish_activity(act_name)
-        return self.save_project_as()
+        if not self.current_project_path:
+            return self.save_project_as()
+        return self._save_to(self.current_project_path, "Saved")
 
     def save_project_as(self) -> bool:
-        """Prompt user for a destination path and save (.slip or .yaml)."""
-        default_name = self.current_project_path or "untitled.slip"
-        path, sel_filter = QFileDialog.getSaveFileName(
-            self,
-            "Save Project As",
-            default_name,
-            "SLIP Bundles (*.slip);;YAML Manifests (*.yaml *.yml);;All Files (*.*)"
-        )
+        """Ask for a project folder (or YAML file) and make it the open project."""
+        path = self._ask_project_file("Save Project As", "")
         if not path:
             return False
-
-        ext = os.path.splitext(path)[1].lower()
-        if not ext:
-            if "YAML" in sel_filter:
-                path += ".yaml"
-            else:
-                path += ".slip"
-
-        act_name = f"Saving {os.path.basename(path)}..."
-        self.status_bar.start_activity(act_name)
-        try:
-            ok = ProjectIO.save_project(self.layer_tree, path)
-            if ok:
-                self._set_project_path(path, keep_transcript=True)
-                self.undo_stack.setClean()
-                self._add_recent_file(path)
-                self._update_window_title()
-                self.status_bar.set_last_action(f"Saved as {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
-                return True
-            else:
-                QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{path}")
-                return False
-        finally:
-            self.status_bar.finish_activity(act_name)
+        if not self._save_to(path, "Saved as"):
+            return False
+        self._set_project_path(path, keep_transcript=True)
+        self._add_recent_file(path)
+        self._update_window_title()
+        return True
 
     def save_project_copy(self) -> bool:
-        """Save a duplicate of the current document without changing active file path."""
-        default_name = "copy_" + (os.path.basename(self.current_project_path) if self.current_project_path else "untitled.slip")
-        path, sel_filter = QFileDialog.getSaveFileName(
-            self,
-            "Save Project Copy",
-            default_name,
-            "SLIP Bundles (*.slip);;YAML Manifests (*.yaml *.yml);;All Files (*.*)"
-        )
+        """Save a duplicate of the current document without changing the open project."""
+        path = self._ask_project_file("Save Project Copy", "copy_")
         if not path:
             return False
+        return self._save_to(path, "Saved copy to", mark_clean=False)
 
-        ext = os.path.splitext(path)[1].lower()
-        if not ext:
-            if "YAML" in sel_filter:
-                path += ".yaml"
-            else:
-                path += ".slip"
+    def _ask_project_file(self, title: str, name_prefix: str) -> str | None:
+        """Ask where to save. A project is a folder: 'Name' becomes Name/project.slip."""
+        if self.current_project_path:
+            current = project_folder.project_file_for(self.current_project_path)
+            default = str(current.parent.parent / f"{name_prefix}{project_folder.project_name(current)}")
+        else:
+            default = f"{name_prefix}Untitled"
+        path, selected_filter = QFileDialog.getSaveFileName(
+            self, title, default, "SLIP Project Folder (*.slip);;YAML File (*.yaml *.yml)"
+        )
+        if not path:
+            return None
+        if "YAML" in selected_filter or os.path.splitext(path)[1].lower() in (".yaml", ".yml"):
+            return path if os.path.splitext(path)[1] else path + ".yaml"
+        project_file = project_folder.project_file_for(path)
+        is_open_project = bool(self.current_project_path) and (
+            os.path.abspath(project_file) == os.path.abspath(self.current_project_path)
+        )
+        if project_file.exists() and not is_open_project:
+            answer = QMessageBox.question(
+                self, title, f"{project_file.parent} already holds a project. Replace its project file?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return None
+        return str(project_file)
 
-        act_name = f"Saving copy {os.path.basename(path)}..."
+    def _save_to(self, path: str, verb: str, mark_clean: bool = True) -> bool:
+        name = project_folder.project_name(path)
+        act_name = f"Saving {name}..."
         self.status_bar.start_activity(act_name)
         try:
-            ok = ProjectIO.save_project(self.layer_tree, path)
-            if ok:
-                self.status_bar.set_last_action(f"Saved copy to {os.path.basename(path)}", can_undo=self.undo_stack.canUndo())
-                return True
-            else:
-                QMessageBox.warning(self, "Save Error", f"Failed to save copy to:\n{path}")
+            if not ProjectIO.save_project(self.layer_tree, path):
+                QMessageBox.warning(self, "Save Error", f"Failed to save project to:\n{path}")
                 return False
+            if mark_clean:
+                self.undo_stack.setClean()
+                self._update_window_title()
+            self.status_bar.set_last_action(f"{verb} {name}", can_undo=self.undo_stack.canUndo())
+            return True
         finally:
             self.status_bar.finish_activity(act_name)
 
@@ -430,8 +419,7 @@ class SlipMainWindow(QMainWindow):
         if self.layer_tree.export_path:
             default_path = self.layer_tree.export_path
         elif self.current_project_path:
-            stem = os.path.splitext(os.path.basename(self.current_project_path))[0]
-            default_path = os.path.join(default_dir, f"{stem}.png")
+            default_path = os.path.join(default_dir, f"{project_folder.project_name(self.current_project_path)}.png")
         else:
             default_path = "output.png"
 
@@ -513,7 +501,7 @@ class SlipMainWindow(QMainWindow):
     def _maybe_save_changes(self) -> bool:
         """Check for unsaved changes and prompt user. Returns True to proceed, False to abort."""
         if not self.undo_stack.isClean() and len(self.layer_tree.all_layers()) > 0:
-            doc_name = os.path.basename(self.current_project_path) if self.current_project_path else "Untitled"
+            doc_name = project_folder.project_name(self.current_project_path) if self.current_project_path else "Untitled"
             res = QMessageBox.question(
                 self,
                 "Unsaved Changes",

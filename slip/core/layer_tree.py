@@ -6,12 +6,13 @@ lives in slip.core.output_texture. Both are re-exported here for API stability.
 
 import os
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QTransform
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.core.texture_format import TextureFormat
 from slip.core.preferences import PREFERENCES_BY_KEY, PROJECT, validated
+from slip.core import project_folder
 from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
 from slip.core.layer_yaml import LayerYamlMixin, IndentedYamlDumper
 
@@ -448,14 +449,14 @@ class LayerTree(LayerYamlMixin, QObject):
 
         An explicit per-output export path wins (relative paths resolve against
         the project file's directory). Otherwise a single exporting output saves
-        as a sibling of the project (<project_stem>.png) and multiple exporting
+        as a sibling of the project file (<project_stem>.png, the project folder name for <folder>/project.slip) and multiple exporting
         outputs save into a <project_stem>_export folder, one file per output
         name. Unsaved projects resolve relative to the working directory with
         the stem "output".
         """
         if project_path:
             project_dir = os.path.dirname(os.path.abspath(project_path))
-            project_stem = os.path.splitext(os.path.basename(project_path))[0]
+            project_stem = project_folder.project_name(project_path)
         else:
             project_dir = os.getcwd()
             project_stem = "output"
@@ -524,6 +525,24 @@ class LayerTree(LayerYamlMixin, QObject):
             if isinstance(l, GroupLayer) and layer in l.layers:
                 return l.layers, l.layers.index(layer)
         return None, -1
+
+    def parent_group(self, layer: BaseLayer) -> GroupLayer | None:
+        """The group directly containing `layer`, or None at the top of the stack."""
+        for candidate in self.all_layers():
+            if isinstance(candidate, GroupLayer) and layer in candidate.layers:
+                return candidate
+        return None
+
+    def parent_to_document(self, layer: BaseLayer) -> QTransform:
+        """Maps the space `layer` is placed in (the canvas, or the frame of its group)
+        to document pixels: the transforms of its enclosing groups, innermost first.
+        A group's frame is the canvas size, so each uses the document size."""
+        transform = QTransform()
+        group = self.parent_group(layer)
+        while group is not None:
+            transform = transform * group.local_to_parent(self.width, self.height)
+            group = self.parent_group(group)
+        return transform
 
     def compute_effective_canvas_dimensions(self) -> tuple[int, int] | None:
         """Live calculate canvas dimensions adapting to the largest item in the layer stack."""

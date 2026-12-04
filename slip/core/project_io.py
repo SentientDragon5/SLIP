@@ -1,18 +1,17 @@
 """
-SLIP Project I/O: Headless Project Serialization, Bundle Archiving, and Image Export.
-Provides full GUI-independent saving, loading, relative-path normalization,
-ZIP-based `.slip` bundling, and high-resolution composite image exporting.
+SLIP Project I/O: headless project saving and loading (project folders and plain
+YAML files), relative-path normalization, and composite image export.
 """
 
+import filecmp
 import os
 import shutil
-import zipfile
-import tempfile
 from pathlib import Path
 
 import yaml
 from PySide6.QtGui import QImage, QColor
 from slip.layers import custom_layer
+from slip.core import preferences, project_folder
 from slip.core.layer_tree import LayerTree, IndentedYamlDumper, OutputTexture
 from slip.core.renderer import SlipRenderer
 from slip.core.render_spec import RenderSpec
@@ -65,47 +64,99 @@ def _walk_dict_paths(data, transform_fn):
     return data
 
 
+def _texture_paths(layer_tree: LayerTree) -> set[str]:
+    """Absolute paths of every image file the project uses."""
+    paths = {os.path.abspath(p) for p in layer_tree.fake_user_textures if os.path.isfile(p)}
+    for layer in layer_tree.all_project_layers():
+        path = getattr(layer, "file_path", None)
+        if path and os.path.isfile(path):
+            paths.add(os.path.abspath(path))
+    return paths
+
+
+def _gather_textures(layer_tree: LayerTree, project_dir: Path) -> dict[str, str]:
+    """Copy images from outside the project folder into textures/; returns old -> new path."""
+    textures_dir = project_dir / project_folder.TEXTURES_DIR
+    moved = {}
+    for source in sorted(_texture_paths(layer_tree)):
+        if Path(source).resolve().is_relative_to(project_dir.resolve()):
+            continue
+        destination = textures_dir / Path(source).name
+        index = 1
+        while destination.exists() and not filecmp.cmp(source, destination, shallow=False):
+            destination = textures_dir / f"{Path(source).stem}_{index}{Path(source).suffix}"
+            index += 1
+        if not destination.exists():
+            shutil.copy2(source, destination)
+        moved[source] = str(destination)
+    return moved
+
+
 class ProjectIO:
-    """Static project manager for saving, loading, bundling, and exporting SLIP projects."""
+    """Static project manager for saving, loading and exporting SLIP projects."""
 
     @classmethod
     def save_project(cls, layer_tree: LayerTree, file_path: str) -> bool:
-        """Save project to file_path (.slip bundle or .yaml / .yml file).
+        """Save to a project file (`.slip`, the document of a project folder) or a plain YAML file.
 
-        Custom layer scripts stay files beside the project (layers/), not inside
-        the bundle; saving to another folder copies the ones the project uses."""
+        A `.slip` makes its folder a project (see slip.core.project_folder): images
+        from elsewhere are copied into textures/ and the saved file points at the
+        copies (the open document is not changed). Custom layer scripts stay files
+        in layers/; saving to another folder copies the ones the project uses."""
         script_refs = {l.script for l in layer_tree.all_project_layers() if getattr(l, "script", "")}
-        destination_dir = os.path.dirname(os.path.abspath(file_path))
+        destination_dir = Path(file_path).resolve().parent
         if script_refs and custom_layer.project_dir() is not None:
-            custom_layer.copy_project_scripts(script_refs, Path(destination_dir))
-        ext = os.path.splitext(file_path)[1].lower()
-        if ext == ".slip":
-            return cls.save_bundle(layer_tree, file_path)
-        return cls.save_yaml(layer_tree, file_path)
+            custom_layer.copy_project_scripts(script_refs, destination_dir)
+        if Path(file_path).suffix.lower() != ".slip":
+            return cls.save_yaml(layer_tree, file_path)
+
+        is_new = project_folder.ensure_layout(destination_dir)
+        moved = _gather_textures(layer_tree, destination_dir)
+        if not cls.save_yaml(layer_tree, file_path, moved):
+            return False
+        if is_new:
+            cls._set_up_new_project(destination_dir)
+        return True
+
+    @staticmethod
+    def _set_up_new_project(project_dir: Path):
+        """Optional extras for a new project folder, chosen in Preferences > Files."""
+        editor = preferences.editor()
+        if editor.get("files.new_project_agents_md"):
+            project_folder.write_agents_guide(project_dir)
+        if editor.get("files.new_project_git"):
+            try:
+                project_folder.git_init(project_dir)
+            except RuntimeError as e:
+                print(f"[ProjectIO] {e}")
 
     @classmethod
     def load_project(cls, layer_tree: LayerTree, file_path: str) -> bool:
-        """Load project from file_path (.slip bundle or .yaml / .yml file).
-        Its folder becomes the project folder custom layer scripts resolve against."""
+        """Load a project file (`.slip`) or plain YAML file.
+        Its folder becomes the project folder custom layer scripts resolve against.
+        An old ZIP `.slip` must be converted first (project_folder.convert_bundle)."""
         if not os.path.isfile(file_path):
             return False
+        if project_folder.is_bundle(file_path):
+            raise ValueError(f"{file_path} is an old single-file project; convert it with project_folder.convert_bundle")
         custom_layer.set_project_dir(os.path.dirname(os.path.abspath(file_path)))
-        ext = os.path.splitext(file_path)[1].lower()
-        if ext == ".slip":
-            return cls.load_bundle(layer_tree, file_path)
         return cls.load_yaml(layer_tree, file_path)
 
     # -------------------------------------------------------------------------
-    # Standalone YAML Files
+    # YAML Files
     # -------------------------------------------------------------------------
 
     @classmethod
-    def save_yaml(cls, layer_tree: LayerTree, file_path: str) -> bool:
-        """Save layer tree document model to a clean declarative YAML file."""
+    def save_yaml(cls, layer_tree: LayerTree, file_path: str, moved_paths: dict | None = None) -> bool:
+        """Save the document to a YAML file with paths relative to it; `moved_paths`
+        (old absolute path -> new) redirects files that were copied for this save."""
+        moved_paths = moved_paths or {}
         try:
             base_dir = os.path.dirname(os.path.abspath(file_path))
             raw_dict = layer_tree.to_dict()
-            rel_dict = _walk_dict_paths(raw_dict, lambda p: _relativize_path(p, base_dir))
+            rel_dict = _walk_dict_paths(
+                raw_dict, lambda p: _relativize_path(moved_paths.get(os.path.abspath(p), p), base_dir)
+            )
 
             yaml_str = yaml.dump(
                 rel_dict,
@@ -142,104 +193,6 @@ class ProjectIO:
             return True
         except Exception as e:
             print(f"[ProjectIO] Error loading YAML {file_path}: {e}")
-            return False
-
-    # -------------------------------------------------------------------------
-    # Bundled .slip ZIP Archives
-    # -------------------------------------------------------------------------
-
-    @classmethod
-    def save_bundle(cls, layer_tree: LayerTree, file_path: str) -> bool:
-        """Package the document manifest and all referenced textures into a portable .slip ZIP bundle."""
-        temp_dir = tempfile.mkdtemp(prefix="slip_bundle_")
-        try:
-            textures_dir = os.path.join(temp_dir, "textures")
-            os.makedirs(textures_dir, exist_ok=True)
-
-            # Collect all texture paths across all output textures in the project
-            all_paths = set()
-            project_layers = layer_tree.all_project_layers() if hasattr(layer_tree, "all_project_layers") else layer_tree.all_layers()
-            for l in project_layers:
-                p = getattr(l, "file_path", None)
-                if p and os.path.isfile(p):
-                    all_paths.add(os.path.abspath(p))
-
-            for fp in layer_tree.fake_user_textures:
-                if os.path.isfile(fp):
-                    all_paths.add(os.path.abspath(fp))
-
-            # Copy textures with sanitized collision-free filenames
-            path_mapping = {}  # original_abs_path -> relative_in_bundle
-            for original_path in all_paths:
-                bname = os.path.basename(original_path)
-                dest_name = bname
-                idx = 1
-                while os.path.exists(os.path.join(textures_dir, dest_name)):
-                    stem, ext = os.path.splitext(bname)
-                    dest_name = f"{stem}_{idx}{ext}"
-                    idx += 1
-
-                dest_path = os.path.join(textures_dir, dest_name)
-                shutil.copy2(original_path, dest_path)
-                path_mapping[original_path] = f"textures/{dest_name}"
-
-            # Prepare bundle manifest
-            raw_dict = layer_tree.to_dict()
-            bundle_dict = _walk_dict_paths(raw_dict, lambda p: path_mapping.get(os.path.abspath(p), p))
-
-            manifest_path = os.path.join(temp_dir, "project.yaml")
-            with open(manifest_path, "w", encoding="utf-8") as f:
-                yaml.dump(
-                    bundle_dict,
-                    f,
-                    Dumper=IndentedYamlDumper,
-                    sort_keys=False,
-                    default_flow_style=False,
-                    indent=2
-                )
-
-            # Zip the directory into target file_path
-            out_dir = os.path.dirname(os.path.abspath(file_path))
-            os.makedirs(out_dir, exist_ok=True)
-
-            with zipfile.ZipFile(file_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for root, _, files in os.walk(temp_dir):
-                    for file in files:
-                        abs_file = os.path.join(root, file)
-                        rel_file = os.path.relpath(abs_file, temp_dir)
-                        zf.write(abs_file, rel_file)
-
-            return True
-        except Exception as e:
-            print(f"[ProjectIO] Error saving bundle {file_path}: {e}")
-            return False
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-    @classmethod
-    def load_bundle(cls, layer_tree: LayerTree, file_path: str, extract_dir: str = None) -> bool:
-        """Extract and load a .slip ZIP bundle into a dedicated project cache directory."""
-        try:
-            if not zipfile.is_zipfile(file_path):
-                return False
-
-            if extract_dir is None:
-                base_name = os.path.splitext(os.path.basename(file_path))[0]
-                extract_dir = os.path.join(tempfile.gettempdir(), "slip_cache", base_name)
-
-            os.makedirs(extract_dir, exist_ok=True)
-            with zipfile.ZipFile(file_path, "r") as zf:
-                zf.extractall(extract_dir)
-
-            manifest_path = os.path.join(extract_dir, "project.yaml")
-            if not os.path.isfile(manifest_path):
-                manifest_path = os.path.join(extract_dir, "manifest.yaml")
-                if not os.path.isfile(manifest_path):
-                    return False
-
-            return cls.load_yaml(layer_tree, manifest_path)
-        except Exception as e:
-            print(f"[ProjectIO] Error loading bundle {file_path}: {e}")
             return False
 
     # -------------------------------------------------------------------------

@@ -44,12 +44,15 @@ class TransformGizmoItem(QGraphicsItem):
 
         # Interaction state
         self._active_mode = self.MODE_NONE
-        self._drag_start_scene = QPointF()
+        # Interaction math runs in the layer's parent space (document pixels, or the
+        # frame of its group); this maps that space to the scene.
+        self._parent_to_scene = QTransform()
+        self._drag_start = QPointF()
         self._initial_pos = (0.0, 0.0)
         self._initial_scale = (1.0, 1.0)
         self._initial_rotation = 0.0
         self._initial_bounds = QRectF()
-        self._initial_scene_pivot = QPointF()
+        self._initial_pivot = QPointF()
         self._initial_local_to_doc = QTransform()
         self._initial_mouse_angle = 0.0
         self._has_moved = False
@@ -84,9 +87,14 @@ class TransformGizmoItem(QGraphicsItem):
 
         self.prepareGeometryChange()
         doc_w, doc_h = self._doc_size()
+        self._parent_to_scene = (
+            self.canvas_view.layer_tree.parent_to_document(self.layer)
+            * QTransform.fromTranslate(-doc_w / 2.0, -doc_h / 2.0)  # scene origin = canvas center
+        )
         pivot = self.layer.pivot_in_parent(doc_w, doc_h)
-        self.setPos(pivot.x() - doc_w / 2.0, pivot.y() - doc_h / 2.0)  # scene origin = canvas center
-        self.setRotation(self.layer.rotation)
+        placement = QTransform()
+        placement.rotate(self.layer.rotation)
+        self.setTransform(placement * QTransform.fromTranslate(pivot.x(), pivot.y()) * self._parent_to_scene)
         self.setVisible(self.layer.visible)
         self.update()
 
@@ -97,6 +105,15 @@ class TransformGizmoItem(QGraphicsItem):
     def _doc_size(self) -> tuple[float, float]:
         tree = getattr(self.canvas_view, "layer_tree", None)
         return (float(tree.width), float(tree.height)) if tree is not None else (0.0, 0.0)
+
+    def _to_parent(self, scene_pos: QPointF) -> QPointF:
+        return self._parent_to_scene.inverted()[0].map(scene_pos)
+
+    def _snaps(self) -> bool:
+        """Snapping targets are in document space: snap only when the parent space
+        is the document itself (not inside a rotated or scaled group)."""
+        return (hasattr(self.canvas_view, "snapping_engine")
+                and not self._parent_to_scene.isRotating() and not self._parent_to_scene.isScaling())
 
     def _get_local_bounds(self) -> QRectF:
         """The layer's scaled content box around its pivot (the gizmo origin), unrotated."""
@@ -272,18 +289,17 @@ class TransformGizmoItem(QGraphicsItem):
         if event.button() == Qt.LeftButton and self.layer:
             self._active_mode = self._hit_test(event.pos())
             if self._active_mode != self.MODE_NONE:
-                self._drag_start_scene = event.scenePos()
+                self._drag_start = self._to_parent(event.scenePos())
                 self._initial_pos = (self.layer.x, self.layer.y)
                 self._initial_scale = (self.layer.scale_x, self.layer.scale_y)
                 self._initial_rotation = self.layer.rotation
                 self._initial_bounds = self._get_local_bounds()
-                self._initial_scene_pivot = self.scenePos()
+                self._initial_pivot = self.layer.pivot_in_parent(*self._doc_size())
                 self._initial_local_to_doc = self.layer.local_to_parent(*self._doc_size())
 
-                # Angle from layer center for rotation
-                center_scene = self.scenePos()
-                dx = event.scenePos().x() - center_scene.x()
-                dy = event.scenePos().y() - center_scene.y()
+                # Angle around the pivot for rotation
+                dx = self._drag_start.x() - self._initial_pivot.x()
+                dy = self._drag_start.y() - self._initial_pivot.y()
                 self._initial_mouse_angle = math.degrees(math.atan2(dy, dx))
                 self._has_moved = False
                 event.accept()
@@ -295,32 +311,33 @@ class TransformGizmoItem(QGraphicsItem):
             super().mouseMoveEvent(event)
             return
 
-        cur_scene = event.scenePos()
-        delta_scene = cur_scene - self._drag_start_scene
+        cur = self._to_parent(event.scenePos())
+        delta = cur - self._drag_start
         self._has_moved = True
 
         if self._active_mode in (self.MODE_MOVE_FREE, self.MODE_MOVE_X, self.MODE_MOVE_Y):
             rot_rad = math.radians(self.layer.rotation)
             if self._active_mode == self.MODE_MOVE_FREE:
-                offset = QPointF(delta_scene)
+                offset = QPointF(delta)
             else:
                 axis = (QPointF(math.cos(rot_rad), math.sin(rot_rad)) if self._active_mode == self.MODE_MOVE_X
                         else QPointF(-math.sin(rot_rad), math.cos(rot_rad)))
-                offset = axis * (delta_scene.x() * axis.x() + delta_scene.y() * axis.y())
+                offset = axis * (delta.x() * axis.x() + delta.y() * axis.y())
 
             # Snap the content box (its center and edges), not the pivot.
             box = self._initial_bounds
-            center0 = self._initial_scene_pivot + box.center()
+            center0 = self._initial_pivot + box.center()
             target = center0 + offset
             unrotated = abs(self.layer.rotation) < 1e-2
-            if hasattr(self.canvas_view, "snapping_engine") and (self._active_mode == self.MODE_MOVE_FREE or unrotated):
+            if self._snaps() and (self._active_mode == self.MODE_MOVE_FREE or unrotated):
                 view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
-                snapped, guides = self.canvas_view.snapping_engine.snap_translation(
-                    target, abs(box.width()) / 2.0, abs(box.height()) / 2.0,
+                snapped_scene, guides = self.canvas_view.snapping_engine.snap_translation(
+                    self._parent_to_scene.map(target), abs(box.width()) / 2.0, abs(box.height()) / 2.0,
                     self.canvas_view.layer_tree, self.layer,
                     view_scale=view_scale,
                     disabled=bool(event.modifiers() & Qt.ControlModifier),
                 )
+                snapped = self._to_parent(snapped_scene)
                 if self._active_mode == self.MODE_MOVE_X:
                     target.setX(snapped.x())
                     guides = [g for g in guides if g.orientation == "V"]
@@ -339,18 +356,15 @@ class TransformGizmoItem(QGraphicsItem):
             doc_w, doc_h = self._doc_size()
             frame_w, frame_h = self.layer.frame_size(doc_w, doc_h)
             if frame_w > 0 and frame_h > 0:
-                mouse_doc = QPointF(cur_scene.x() + doc_w / 2.0, cur_scene.y() + doc_h / 2.0)
-                frame_point = self._initial_local_to_doc.inverted()[0].map(mouse_doc)
+                frame_point = self._initial_local_to_doc.inverted()[0].map(cur)
                 self.layer.pivot = [round(frame_point.x() / frame_w, 4), round(frame_point.y() / frame_h, 4)]
                 self.layer.x, self.layer.y = self._initial_pos
-                drift = mouse_doc - self.layer.pivot_in_parent(doc_w, doc_h)
+                drift = cur - self.layer.pivot_in_parent(doc_w, doc_h)
                 self.layer.set_position(round(self.layer.x + drift.x(), 2), round(self.layer.y + drift.y(), 2))
 
         elif self._active_mode == self.MODE_ROTATE:
-            # Angle relative to layer center
-            center_scene = self.scenePos()
-            dx = cur_scene.x() - center_scene.x()
-            dy = cur_scene.y() - center_scene.y()
+            dx = cur.x() - self._initial_pivot.x()
+            dy = cur.y() - self._initial_pivot.y()
             current_mouse_angle = math.degrees(math.atan2(dy, dx))
             angle_delta = current_mouse_angle - self._initial_mouse_angle
 
@@ -394,11 +408,11 @@ class TransformGizmoItem(QGraphicsItem):
             w0, h0 = box.width(), box.height()
             init_sx, init_sy = self._initial_scale
 
-            # Transform delta_scene into layer's initial unrotated coordinate frame
+            # Transform delta into layer's initial unrotated coordinate frame
             rot_rad = math.radians(self._initial_rotation)
             cos_r, sin_r = math.cos(rot_rad), math.sin(rot_rad)
-            local_dx = delta_scene.x() * cos_r + delta_scene.y() * sin_r
-            local_dy = -delta_scene.x() * sin_r + delta_scene.y() * cos_r
+            local_dx = delta.x() * cos_r + delta.y() * sin_r
+            local_dy = -delta.x() * sin_r + delta.y() * cos_r
 
             scale_from_center = bool(event.modifiers() & Qt.AltModifier)
             is_corner = (sign_x != 0.0 and sign_y != 0.0)
@@ -421,8 +435,8 @@ class TransformGizmoItem(QGraphicsItem):
             view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
             bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
             # Snap the moving edge to targets if unrotated
-            if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
-                fixed_scene = self._initial_scene_pivot + fixed
+            if abs(self.layer.rotation) < 1e-2 and self._snaps() and not bypass_snap:
+                fixed_scene = self._parent_to_scene.map(self._initial_pivot + fixed)
                 snapped_w, snapped_h = new_w, new_h
                 had_snap_x, had_snap_y = False, False
 

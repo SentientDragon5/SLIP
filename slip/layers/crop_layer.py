@@ -43,6 +43,9 @@ class CropLayer(TransformLayer):
         Action("recommend", "Recommend from Preview",
                "Frame the visually interesting content of the image below, keeping the aspect preset."),
     )
+    # The crop is the output window, centered on the canvas: no anchors, and it
+    # rotates about its center.
+    REMOVED_PROPERTIES = ("pivot", "anchor_min", "anchor_max")
     PROPERTIES = (
         Prop("aspect_preset", "choice", "Freeform", "Aspect ratio the crop box is locked to.",
              choices=tuple(name for name, _ratio in ASPECT_RATIO_PRESETS)),

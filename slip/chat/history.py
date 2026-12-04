@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-CHAT_HISTORY_FILE = "chat_hist.yaml"
+from slip.core.project_folder import CHAT_HISTORY_FILE
 
 
 def history_path(project_path: str | None) -> Path | None:

@@ -17,6 +17,8 @@ Output transform layer defining the final crop window of the composite image.
 
 Also accepts the properties of [Transform Layer](class_transform_layer.md), [Layer](class_layer.md).
 
+Does not accept `pivot`, `anchor_min`, `anchor_max`.
+
 ## YAML Keys
 
 Written in project YAML but edited elsewhere in the editor.

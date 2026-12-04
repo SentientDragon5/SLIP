@@ -435,3 +435,17 @@ Research and groundwork for GPU shader rendering (the phased plan, now complete,
 * **Window** (Edit > Preferences, Ctrl+,): Editor and Project tabs, categories on the left, rows from `inspector_property_rows` so off-default values show the reset arrow. The chat panel's settings view uses the same rows (`preference_rows`). Project edits go on the document undo stack.
 * **Choice rows** map the combo text back to the declared choice, so non-text choices (bit depth 8/16/32) keep their type.
 * **Tests**: `tests/test_preferences.py`; every test gets its own preferences file (`isolated_preferences` in `tests/conftest.py`).
+
+## 17. Projects as Folders
+
+* **Format** (`slip/core/project_folder.py`): a project is a folder holding `project.slip` (the document as YAML), `textures/` (images, copied in on save), `layers/` (custom layer scripts), `chat_hist.yaml`, `.cache/` (regenerable data, never needed to open) and a `.gitignore` that ignores `.cache/`. The project's name (title bar, status messages, quick export, export targets) is the folder name.
+* **Saving** (`ProjectIO.save_project`): Save As asks for a name and writes `Name/project.slip`, confirming before replacing another project. Images from outside the folder are copied into `textures/` (same-named different files get `_1`, `_2`, ...) and the saved YAML points at the copies; the open document is left as it was. Plain `.yaml` saves are unchanged. The ZIP bundle writer was removed.
+* **New project extras** (Preferences > Files, both off by default): write `agents.md` and the layer reference (`docs/layers/`) into new projects; run `git init` in new projects.
+* **Old ZIP projects**: opening one converts it into a folder beside it (`Name.slip` -> `Name/project.slip`) and leaves the ZIP untouched; converting again reopens that folder, and a folder of that name that is not a project is refused. `ProjectIO.load_project` rejects an unconverted ZIP.
+* **Tests**: `tests/test_project_folder.py` (path mapping, layout, texture gathering and collisions, extras, conversion round trip, rejection cases).
+
+## 18. Pivot and Anchors Follow-ups
+
+* **Gizmo inside a transformed group**: the gizmo now works in the layer's parent space. `LayerTree.parent_to_document(layer)` composes the transforms of the enclosing groups, the gizmo item carries that transform, and mouse positions are mapped back through it, so a child of a moved, rotated or scaled group is framed where it renders and moves, scales, rotates and re-pivots under the mouse. Snapping (document-space targets) applies only when the parent space is the document itself.
+* **Crop rejects pivot and anchors**: the crop is the output window, centered on the canvas and rotating about its center, so `pivot`, `anchor_min` and `anchor_max` are no longer accepted in its YAML (they were inherited and silently ignored). A class lists inherited properties it does not support in `REMOVED_PROPERTIES`; the layer reference says so.
+* **Tests**: `tests/test_layout.py` (gizmo framing and moving a child of a rotated, scaled group), `tests/test_crop_layer.py` (crop YAML rejects `pivot`).

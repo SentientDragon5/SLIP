@@ -3,9 +3,11 @@
 import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QGraphicsSceneMouseEvent
 
 from helpers import GREEN, RED, image_array, make_solid_image
+from slip.core.layer_tree import LayerTree
 from slip.core.render_spec import RenderSpec
 from slip.core.renderer import SlipRenderer
 from slip.layers import create_layer_from_dict
@@ -106,12 +108,9 @@ def test_gpu_quad_uses_the_same_layout(layout):
 
 # --- Gizmo ---------------------------------------------------------------------
 
-class FakeTree:
-    width, height = DOC_W, DOC_H
-
-
 class FakeCanvas:
-    layer_tree = FakeTree()
+    def __init__(self, layer_tree=None):
+        self.layer_tree = layer_tree or LayerTree(DOC_W, DOC_H)
 
     def window(self):
         return None
@@ -130,10 +129,10 @@ def drag(gizmo, start_scene: QPointF, end_scene: QPointF, modifiers=Qt.NoModifie
     gizmo.mouseMoveEvent(event(QEvent.GraphicsSceneMouseMove, end_scene))
 
 
-def make_gizmo(layer):
+def make_gizmo(layer, layer_tree=None):
     from slip.ui.gizmo import TransformGizmoItem
 
-    gizmo = TransformGizmoItem(FakeCanvas())
+    gizmo = TransformGizmoItem(FakeCanvas(layer_tree))
     gizmo.set_target_layer(layer)
     return gizmo
 
@@ -142,7 +141,8 @@ def test_gizmo_sits_on_the_pivot_and_frames_the_layer(qapp):
     layer = red_square(pivot=[0.0, 0.0])
     apply_anchor_preset(layer, [0.0, 0.0], [0.0, 0.0])
     gizmo = make_gizmo(layer)
-    assert (gizmo.pos().x(), gizmo.pos().y()) == (-DOC_W / 2, -DOC_H / 2)  # canvas top left in scene
+    origin = gizmo.mapToScene(QPointF(0.0, 0.0))
+    assert (origin.x(), origin.y()) == (-DOC_W / 2, -DOC_H / 2)  # canvas top left in scene
     assert gizmo._get_local_bounds().getRect() == (0.0, 0.0, 10.0, 10.0)
 
 
@@ -151,7 +151,7 @@ def test_dragging_the_pivot_keeps_the_image_still(qapp):
     before = opaque_box(layer)
     gizmo = make_gizmo(layer)
     corner = layer.local_to_parent(DOC_W, DOC_H).map(QPointF(0.0, 0.0)) - QPointF(DOC_W / 2, DOC_H / 2)
-    drag(gizmo, gizmo.scenePos(), corner)
+    drag(gizmo, gizmo.mapToScene(QPointF(0.0, 0.0)), corner)
     assert layer.pivot == pytest.approx([0.0, 0.0], abs=1e-3)
     assert opaque_box(layer) == before
 
@@ -164,6 +164,66 @@ def test_scaling_keeps_the_opposite_edge_for_any_pivot(qapp):
     drag(gizmo, east_handle, east_handle + QPointF(10.0, 0.0))
     assert layer.scale_x == pytest.approx(2.0)
     assert opaque_box(layer)[0] == 18  # the west edge stays put
+
+
+def _child_in_transformed_group():
+    child = red_square()
+    group = GroupLayer()
+    group.layers = [child]
+    group.x, group.rotation, group.scale_x, group.scale_y = 4.0, 90.0, 2.0, 2.0
+    tree = LayerTree(DOC_W, DOC_H)
+    tree.add_layer(group)
+    return tree, group, child
+
+
+def test_gizmo_frames_a_child_of_a_transformed_group(qapp):
+    tree, group, child = _child_in_transformed_group()
+    gizmo = make_gizmo(child, tree)
+    child_to_scene = (child.local_to_parent(DOC_W, DOC_H) * group.local_to_parent(DOC_W, DOC_H)
+                      * QTransform.fromTranslate(-DOC_W / 2, -DOC_H / 2))
+    bounds = gizmo._get_local_bounds()
+    for local_corner, frame_corner in ((bounds.topLeft(), QPointF(0, 0)), (bounds.bottomRight(), QPointF(10, 10))):
+        expected = child_to_scene.map(frame_corner)
+        actual = gizmo.mapToScene(local_corner)
+        assert (actual.x(), actual.y()) == pytest.approx((expected.x(), expected.y()))
+
+
+def test_moving_a_child_of_a_transformed_group_follows_the_mouse(qapp):
+    tree, _group, child = _child_in_transformed_group()
+    gizmo = make_gizmo(child, tree)
+    start = gizmo.mapToScene(QPointF(0.0, 0.0))
+    drag(gizmo, start, start + QPointF(10.0, 0.0))
+    # The group is rotated 90 degrees and scaled 2x: 10 px right on screen is 5 px up in the group.
+    assert (child.x, child.y) == pytest.approx((0.0, -5.0))
+    moved = gizmo.mapToScene(QPointF(0.0, 0.0))
+    assert (moved.x(), moved.y()) == pytest.approx((start.x() + 10.0, start.y()))
+
+
+def test_dragging_a_rect_in_the_window_moves_it(qapp):
+    """Real canvas (with snapping), not the fake one: a drag inside the box moves the layer."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from slip.ui.main_window import SlipMainWindow
+
+    window = SlipMainWindow()
+    window.resize(1200, 800)
+    window.show()
+    layer = create_layer_from_dict({"type": "Rect"})
+    layer = window.add_layer(layer) or layer
+    window.layer_tree.set_selection([layer], primary=layer)
+    qapp.processEvents()
+    canvas, gizmo = window.canvas, window.canvas.gizmo
+    bounds = gizmo._get_local_bounds()
+    start = canvas.mapFromScene(gizmo.mapToScene(bounds.center() + QPointF(bounds.width() / 4, bounds.height() / 4)))
+    QTest.mousePress(canvas.viewport(), Qt.LeftButton, Qt.NoModifier, start)
+    for step in range(1, 6):
+        QTest.mouseMove(canvas.viewport(), start + QPoint(10 * step, 0))
+    QTest.mouseRelease(canvas.viewport(), Qt.LeftButton, Qt.NoModifier, start + QPoint(50, 0))
+    try:
+        assert layer.x > 10.0 and abs(layer.y) < 1.0
+    finally:
+        window.undo_stack.setClean()
+        window.close()
 
 
 # --- Rect layer ------------------------------------------------------------------

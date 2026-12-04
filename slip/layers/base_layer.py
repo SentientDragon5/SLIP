@@ -111,6 +111,8 @@ class BaseLayer(QObject):
 
     # Attributes serialized by the generic YAML path (see slip.layers.properties).
     PROPERTIES: tuple[Prop, ...] = ()
+    # Inherited PROPERTIES this class does not support: its YAML rejects them.
+    REMOVED_PROPERTIES: tuple[str, ...] = ()
     # YAML keys a subclass reads with its own code (e.g. 'position'), not attributes.
     YAML_FIELDS: tuple[Prop, ...] = ()
     # Operations computed from the image below (see slip.layers.properties.Action).
@@ -147,11 +149,15 @@ class BaseLayer(QObject):
 
     @classmethod
     def _collect_specs(cls, attribute: str) -> tuple[Prop, ...]:
-        """Merge Prop declarations along the MRO; a subclass redeclaring a name wins."""
+        """Merge Prop declarations along the MRO; a subclass redeclaring a name wins
+        and REMOVED_PROPERTIES drops inherited ones."""
         specs: dict[str, Prop] = {}
         for base in reversed(cls.__mro__):
             for spec in base.__dict__.get(attribute, ()):
                 specs[spec.name] = spec
+            if attribute == "PROPERTIES":
+                for name in base.__dict__.get("REMOVED_PROPERTIES", ()):
+                    specs.pop(name)
         return tuple(specs.values())
 
     @classmethod
