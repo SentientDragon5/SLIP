@@ -7,6 +7,7 @@ from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
 from slip.layers.group_layer import GroupLayer
+from slip.layers.rect_layer import RectLayer
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.saturation_layer import SaturationLayer
 from slip.layers.colorize_layer import ColorizeLayer
@@ -30,6 +31,7 @@ from slip.layers.custom_layer import layer_class_for_script
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
     GroupLayer,
+    RectLayer,
     CropLayer,
     UpscaleLayer,
     OutputTextureLayer,

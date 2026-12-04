@@ -6,7 +6,6 @@ Each section lists what it needs ("Needs") so prerequisites land first.
 Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert/reapply history (`chat_hist.yaml`) are separate stacks and stay separate. Anything new that edits the document (gizmo, strokes, preferences that live in the project) goes on the document stack only.
 
 ## 1. Foundations (unblock everything below)
-- [ ] One layer transform function: `layer_to_document(layer, doc_w, doc_h) -> QTransform` replaces the copies in `transform_layer.py`, `group_layer.py`, `output_texture_layer.py`, `gpu_engine._fragment_to_image_transform` and the gizmo's center math; group bounds and snapping use it too. CPU/GPU parity test.
 - [ ] Tests use temporary QSettings: closing the main window in tests currently overwrites the user's saved layout.
 - [ ] Fix the `QMouseEvent.pos()` deprecations (`position().toPoint()`) in `variables_panel.py` and the tests.
 
@@ -22,21 +21,17 @@ Needed by: draw layers (pixels need a `textures/` folder).
 - [ ] Project is a folder: `<project>/project.slip` (YAML), `textures/`, `layers/` (custom layer scripts), `chat_hist.yaml`. Opening an old ZIP `.slip` extracts beside it and leaves it untouched; round-trip test before switching the save path.
 - [ ] Optional `git init` and `agents.md` on project creation (like Godot); copy `docs/layers/` in beside `agents.md`.
 
-## 4. Pivot and anchors
-Needs: 1 (one transform function).
-- [ ] `pivot` on every `TransformLayer`: rotation/scale origin as a fraction of the layer, default `[0.5, 0.5]`.
-- [ ] `anchor`: the point on the parent that `position` is measured from, as a fraction, default `[0.5, 0.5]` (both defaults reproduce today's layout, so old YAML is unchanged).
-- [ ] Parent of a layer inside a group: the group's explicit size if it has one, else the canvas (group bounds come from the children, so anchoring to them would be circular).
-- [ ] Inspector: 9-point anchor preset grid (Godot-style); gizmo: draggable pivot handle.
-- [ ] Later, only if needed: Godot stretch anchors (left/top/right/bottom with offsets).
+## 4. Pivot and anchors (follow-ups)
+- [ ] Gizmo inside a transformed group: the gizmo maps a child to the canvas without the group's own transform (as before).
+- [ ] Crop accepts `pivot`/`anchor_*` in YAML (inherited) but ignores them; either honor them in `get_crop_rect` or reject them.
+- [ ] Rotated-quad edge parity: Qt and the GPU disagree on one or two outer edge pixels of a rotated image (pre-existing; the tests allow two pixels).
 
 ## 5. Procedural layers on the GPU
 Needs: 1.
-- [ ] GPU dispatch by capability, not type name: any layer with an `image` draws as a raster quad (today only `"Import Layer"` does).
-- [ ] Generator pass: a shader computes color in layer-local coordinates, then blends with the quad's blend code (move the blend functions into `common.glsl` so both use them).
+- [ ] Generator pass (today the rect renders its image on the CPU and the GPU draws it as a quad): a shader computes color in layer-local coordinates, then blends with the quad's blend code (move the blend functions into `common.glsl` so both use them).
 - [ ] Bind generator uniforms from `PROPERTIES` (`u_<name>`) instead of one hand-written binder per layer.
 - [ ] `ProceduralLayer(TransformLayer)` base: size (default the document frame, like Crop), fill color, feather; NumPy CPU oracle and parity test per layer.
-- [ ] Rect layer: per-corner radius or bevel, border, feather (SDF).
+- [ ] Rect layer follow-ups: per-corner bevel, border, feather; move its NumPy SDF into a generator shader once there is a second procedural layer.
 - [ ] Shape layer: modes circle/ellipse, regular polygon, star, hypocycloid; candidates for more: ring/arc, squircle, cross.
 - [ ] Noise layer. Types: gradient (linear, radial, angular, diamond), simple (value), Perlin, simplex, Voronoi, Voronoi edges. Parameters after Godot's FastNoiseLite / NoiseTexture2D and Blender's Noise / Voronoi / Gradient textures (verify against their current docs): seed, frequency/scale, offset, fractal type (none / fBM / ridged / ping-pong), octaves, lacunarity, gain/roughness, distortion (domain warp), Voronoi randomness/jitter, distance metric (Euclidean / Manhattan / Chebyshev / Minkowski), seamless, invert, normalize. Integer hash (PCG) so a seed matches on CPU and GPU. Two colors (low/high) until the `Gradient` variable type exists.
 - [ ] Freeform polygon (vertex gizmo) on the same base.

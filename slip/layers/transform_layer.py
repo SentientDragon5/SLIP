@@ -2,8 +2,8 @@
 SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transform.
 """
 
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QImage, QPainter, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer, get_composition_mode
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
@@ -22,6 +22,15 @@ class TransformLayer(BaseLayer):
         Prop("scale_x", "float", 1.0, "Horizontal scale. Usually written as scale: [x, y].", min=0.01, max=1000.0),
         Prop("scale_y", "float", 1.0, "Vertical scale. Usually written as scale: [x, y].", min=0.01, max=1000.0),
         Prop("rotation", "float", 0.0, "Rotation in degrees.", min=-360.0, max=360.0, suffix=" deg"),
+        Prop("pivot", "vector2", [0.5, 0.5],
+             "Point of the layer that position places and that rotation and scale turn around, "
+             "as a fraction of its size: [0, 0] top left, [1, 1] bottom right."),
+        Prop("anchor_min", "vector2", [0.5, 0.5],
+             "Top-left anchor on the parent (the canvas, or the frame of the group the layer is in) "
+             "as a fraction of its size. Equal to anchor_max on an axis: position is measured from that point."),
+        Prop("anchor_max", "vector2", [0.5, 0.5],
+             "Bottom-right anchor on the parent. Different from anchor_min on an axis: the layer stretches "
+             "to span the anchors on that axis (scale multiplies the span) and the pivot is placed between them."),
     )
     YAML_FIELDS = (
         Prop("position", "vector2", [0.0, 0.0], "Offset in pixels as [x, y]."),
@@ -37,6 +46,53 @@ class TransformLayer(BaseLayer):
         self.scale_x = 1.0
         self.scale_y = 1.0
         self.rotation = 0.0  # Degrees
+        self.pivot = [0.5, 0.5]
+        self.anchor_min = [0.5, 0.5]
+        self.anchor_max = [0.5, 0.5]
+
+    # ------------------------------------------------------------------
+    # Layout: the one place that maps layer pixels onto the parent
+    # ------------------------------------------------------------------
+
+    def frame_size(self, parent_w: float, parent_h: float) -> tuple[float, float]:
+        """Size of the layer's local pixel frame (its image), before scale."""
+        return float(self.width), float(self.height)
+
+    def content_rect(self, parent_w: float, parent_h: float) -> QRectF:
+        """Area of the local frame that holds content (the gizmo box and snap edges)."""
+        frame_w, frame_h = self.frame_size(parent_w, parent_h)
+        return QRectF(0.0, 0.0, frame_w, frame_h)
+
+    def frame_image(self, parent_w: float, parent_h: float) -> QImage | None:
+        """Pixels drawn over the local frame: the raster image, or one a procedural
+        layer generates. The GPU draws any layer that has one as a textured quad."""
+        return getattr(self, "image", None)
+
+    def pivot_in_parent(self, parent_w: float, parent_h: float) -> QPointF:
+        """Where the pivot sits on the parent: its anchor point plus position."""
+        anchor_x = _lerp(self.anchor_min[0], self.anchor_max[0], self.pivot[0]) * parent_w
+        anchor_y = _lerp(self.anchor_min[1], self.anchor_max[1], self.pivot[1]) * parent_h
+        return QPointF(anchor_x + self.x, anchor_y + self.y)
+
+    def scale_about_pivot(self, parent_w: float, parent_h: float) -> QTransform:
+        """Local pixels -> unrotated offsets from the pivot: moves the pivot to the
+        origin, then scales (stretched axes span the anchors, times scale)."""
+        frame_w, frame_h = self.frame_size(parent_w, parent_h)
+        scale_x = self.scale_x * _stretch(self.anchor_min[0], self.anchor_max[0], parent_w, frame_w)
+        scale_y = self.scale_y * _stretch(self.anchor_min[1], self.anchor_max[1], parent_h, frame_h)
+        return QTransform.fromTranslate(-self.pivot[0] * frame_w, -self.pivot[1] * frame_h) * QTransform.fromScale(scale_x, scale_y)
+
+    def local_to_parent(self, parent_w: float, parent_h: float) -> QTransform:
+        """Layer-local pixels (0..frame) -> parent pixels. Every renderer, the GPU quad,
+        the gizmo and snapping use this, so they cannot disagree."""
+        pivot = self.pivot_in_parent(parent_w, parent_h)
+        rotation = QTransform()
+        rotation.rotate(self.rotation)
+        return self.scale_about_pivot(parent_w, parent_h) * rotation * QTransform.fromTranslate(pivot.x(), pivot.y())
+
+    def parent_rect(self, parent_w: float, parent_h: float) -> QRectF:
+        """Axis-aligned bounds of the layer's content on the parent."""
+        return self.local_to_parent(parent_w, parent_h).mapRect(self.content_rect(parent_w, parent_h))
 
     def set_position(self, x: float, y: float):
         self.x = float(x)
@@ -52,7 +108,7 @@ class TransformLayer(BaseLayer):
         self.rotation = float(deg)
         self.changed.emit()
 
-    def create_inspector_widget(self, parent=None, show_size: bool = True) -> QWidget:
+    def create_inspector_widget(self, parent=None, show_size: bool = True, show_layout: bool = True) -> QWidget:
         widget = QWidget(parent)
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -108,6 +164,19 @@ class TransformLayer(BaseLayer):
         scale_edit.valueChanged.connect(on_scale)
         layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
 
+        layout_rows = []
+        if show_layout:
+            from slip.ui.inspector_widgets import anchor_preset_row, fraction_pair_row
+
+            layout_rows = [
+                fraction_pair_row(self, "pivot", "Pivot"),
+                fraction_pair_row(self, "anchor_min", "Anchor Min"),
+                fraction_pair_row(self, "anchor_max", "Anchor Max"),
+            ]
+            layout.addWidget(anchor_preset_row(self))
+            for row in layout_rows:
+                layout.addWidget(row)
+
         # Size (editable for raster layers: width/height resample the source)
         if show_size:
             native_w, native_h = self._native_dimensions()
@@ -149,6 +218,8 @@ class TransformLayer(BaseLayer):
                 rot_reset.setVisible(abs(self.rotation) > 1e-3)
                 scale_edit.set_values(self.scale_x, self.scale_y)
                 scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+                for row in layout_rows:
+                    row.sync()
             finally:
                 widget._internal_updating = False
 
@@ -165,21 +236,24 @@ class TransformLayer(BaseLayer):
 
     def render(self, target: QImage, render_child_fn=None):
         """Render transformed image into target buffer."""
-        if not hasattr(self, "image") or self.image.isNull():
+        image = self.frame_image(target.width(), target.height())
+        if image is None or image.isNull():
             return
 
-        w, h = target.width(), target.height()
+        self.draw_in_frame(target, image)
+
+    def draw_in_frame(self, target: QImage, image: QImage):
+        """Draw `image` stretched over the layer's local frame, placed on `target`
+        (the parent) by local_to_parent with this layer's opacity and blend mode."""
+        frame_w, frame_h = self.frame_size(target.width(), target.height())
         painter = QPainter(target)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.setOpacity(self.opacity)
         painter.setCompositionMode(get_composition_mode(self.blend_mode))
-
-        painter.translate(w / 2.0 + self.x, h / 2.0 + self.y)
-        painter.rotate(self.rotation)
-        painter.scale(self.scale_x, self.scale_y)
-        # Rect-based draw: width/height declare the drawn size and resample the
-        # source when they differ from the native image dimensions.
-        painter.drawImage(QRectF(-self.width / 2.0, -self.height / 2.0, self.width, self.height), self.image)
+        painter.setTransform(self.local_to_parent(target.width(), target.height()))
+        # Rect-based draw: the frame (width/height) declares the drawn size and
+        # resamples the source when it differs from the native image dimensions.
+        painter.drawImage(QRectF(0.0, 0.0, frame_w, frame_h), image)
         painter.end()
 
     def _native_dimensions(self) -> tuple[int, int]:
@@ -228,6 +302,9 @@ class TransformLayer(BaseLayer):
         new_l.scale_x = self.scale_x
         new_l.scale_y = self.scale_y
         new_l.rotation = self.rotation
+        new_l.pivot = list(self.pivot)
+        new_l.anchor_min = list(self.anchor_min)
+        new_l.anchor_max = list(self.anchor_max)
         if hasattr(self, "image") and not self.image.isNull():
             new_l.image = self.image.copy()
         return new_l
@@ -283,8 +360,32 @@ class TransformLayer(BaseLayer):
             self.scale_x, self.scale_y = nsx, nsy
             changed = True
 
+        for name in ("pivot", "anchor_min", "anchor_max"):
+            setattr(self, name, _fraction_pair(name, getattr(self, name)))
+
         if changed:
             self.changed.emit()
         return changed
 
 
+
+
+def _lerp(start: float, end: float, fraction: float) -> float:
+    return start + (end - start) * fraction
+
+
+def _stretch(anchor_start: float, anchor_end: float, parent_extent: float, frame_extent: float) -> float:
+    """Scale that makes the frame span the anchors on one axis (1 when they are equal)."""
+    span = (anchor_end - anchor_start) * parent_extent
+    if abs(anchor_end - anchor_start) < 1e-9 or frame_extent <= 0:
+        return 1.0
+    return span / frame_extent
+
+
+def _fraction_pair(name: str, value) -> list[float]:
+    """[x, y] floats from YAML (one number means both)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [float(value), float(value)]
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return [float(value[0]), float(value[1])]
+    raise ValueError(f"{name} must be [x, y], got {value!r}")

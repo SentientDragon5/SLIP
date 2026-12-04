@@ -1,0 +1,217 @@
+"""Pivot and anchors: one layer-to-parent transform shared by renderers, GPU and gizmo."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtWidgets import QGraphicsSceneMouseEvent
+
+from helpers import GREEN, RED, image_array, make_solid_image
+from slip.core.render_spec import RenderSpec
+from slip.core.renderer import SlipRenderer
+from slip.layers import create_layer_from_dict
+from slip.layers.group_layer import GroupLayer
+from slip.layers.import_layer import ImportLayer
+from slip.ui.inspector_widgets import apply_anchor_preset
+
+DOC_W, DOC_H = 40, 30
+
+
+def red_square(size=10, **layout) -> ImportLayer:
+    layer = ImportLayer(image=make_solid_image(size, size, RED))
+    for key, value in layout.items():
+        setattr(layer, key, value)
+    return layer
+
+
+def opaque_box(layer, doc_w=DOC_W, doc_h=DOC_H) -> tuple[int, int, int, int]:
+    """(left, top, right, bottom) of the opaque pixels after rendering the layer alone."""
+    alpha = image_array(SlipRenderer.render(RenderSpec.from_layers([layer], doc_w, doc_h), include_background=False))[:, :, 3]
+    ys, xs = np.nonzero(alpha > 128)
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def test_defaults_center_the_layer_like_before():
+    assert opaque_box(red_square()) == (15, 10, 25, 20)
+    assert opaque_box(red_square(x=3.0, y=-2.0)) == (18, 8, 28, 18)
+
+
+def test_top_left_anchor_and_pivot_put_the_layer_in_the_corner():
+    layer = red_square()
+    apply_anchor_preset(layer, [0.0, 0.0], [0.0, 0.0])
+    assert opaque_box(layer) == (0, 0, 10, 10)
+    layer.x, layer.y = 2.0, 3.0  # position is measured from the anchor
+    assert opaque_box(layer) == (2, 3, 12, 13)
+
+
+def test_bottom_right_anchor_follows_the_canvas_size():
+    layer = red_square()
+    apply_anchor_preset(layer, [1.0, 1.0], [1.0, 1.0])
+    assert opaque_box(layer) == (30, 20, 40, 30)
+    assert opaque_box(layer, 60, 50) == (50, 40, 60, 50)
+
+
+def test_full_rect_stretches_over_the_parent():
+    layer = red_square()
+    apply_anchor_preset(layer, [0.0, 0.0], [1.0, 1.0])
+    assert opaque_box(layer) == (0, 0, DOC_W, DOC_H)
+    layer.scale_x = 0.5  # scale multiplies the stretched span, around the pivot
+    assert opaque_box(layer) == (10, 0, 30, DOC_H)
+
+
+def test_top_wide_stretches_one_axis_only():
+    layer = red_square()
+    apply_anchor_preset(layer, [0.0, 0.0], [1.0, 0.0])
+    assert opaque_box(layer) == (0, 0, DOC_W, 10)
+
+
+def test_pivot_is_the_rotation_center():
+    layer = red_square(pivot=[0.0, 0.0], rotation=90.0)
+    # The top-left corner stays on the canvas center; the square swings to its left.
+    assert opaque_box(layer) == (10, 15, 20, 25)
+
+
+def test_children_of_a_group_anchor_to_the_canvas_and_move_with_it():
+    child = red_square()
+    apply_anchor_preset(child, [0.0, 0.0], [0.0, 0.0])
+    group = GroupLayer()
+    group.layers = [child]
+    group.x = 5.0
+    assert opaque_box(group) == (5, 0, 15, 10)
+    assert group.content_rect(DOC_W, DOC_H).getRect() == (0.0, 0.0, 10.0, 10.0)
+
+
+def test_yaml_keeps_defaults_out_and_round_trips_layout():
+    assert not {"pivot", "anchor_min", "anchor_max"} & set(red_square().to_dict())
+    entry = {"name": "Logo", "type": "import_layer", "pivot": [1, 0], "anchor_min": [1, 0], "anchor_max": 1}
+    layer = create_layer_from_dict(entry)
+    assert (layer.pivot, layer.anchor_min, layer.anchor_max) == ([1.0, 0.0], [1.0, 0.0], [1.0, 1.0])
+    assert layer.to_dict()["anchor_max"] == [1.0, 1.0]
+    assert layer.clone().anchor_min == [1.0, 0.0]
+
+
+@pytest.mark.parametrize("layout", [
+    {"pivot": [0.0, 1.0], "anchor_min": [0.0, 1.0], "anchor_max": [0.0, 1.0], "x": 3.0, "rotation": 20.0},
+    {"anchor_min": [0.0, 0.0], "anchor_max": [1.0, 1.0], "scale_x": 0.8},
+])
+def test_gpu_quad_uses_the_same_layout(layout):
+    from test_gpu_parity import GpuRenderer_render, requires_gpu, _gpu_available
+
+    if not _gpu_available():
+        pytest.skip("no usable ModernGL context")
+    layer = red_square(size=16, **layout)
+    spec = RenderSpec.from_layers([layer], DOC_W, DOC_H)
+    diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
+    assert diff.max() <= 2, f"max channel diff {diff.max()}"
+
+
+# --- Gizmo ---------------------------------------------------------------------
+
+class FakeTree:
+    width, height = DOC_W, DOC_H
+
+
+class FakeCanvas:
+    layer_tree = FakeTree()
+
+    def window(self):
+        return None
+
+
+def drag(gizmo, start_scene: QPointF, end_scene: QPointF, modifiers=Qt.NoModifier):
+    def event(kind, scene_pos):
+        e = QGraphicsSceneMouseEvent(kind)
+        e.setButton(Qt.LeftButton)
+        e.setScenePos(scene_pos)
+        e.setPos(gizmo.mapFromScene(scene_pos))
+        e.setModifiers(modifiers)
+        return e
+
+    gizmo.mousePressEvent(event(QEvent.GraphicsSceneMousePress, start_scene))
+    gizmo.mouseMoveEvent(event(QEvent.GraphicsSceneMouseMove, end_scene))
+
+
+def make_gizmo(layer):
+    from slip.ui.gizmo import TransformGizmoItem
+
+    gizmo = TransformGizmoItem(FakeCanvas())
+    gizmo.set_target_layer(layer)
+    return gizmo
+
+
+def test_gizmo_sits_on_the_pivot_and_frames_the_layer(qapp):
+    layer = red_square(pivot=[0.0, 0.0])
+    apply_anchor_preset(layer, [0.0, 0.0], [0.0, 0.0])
+    gizmo = make_gizmo(layer)
+    assert (gizmo.pos().x(), gizmo.pos().y()) == (-DOC_W / 2, -DOC_H / 2)  # canvas top left in scene
+    assert gizmo._get_local_bounds().getRect() == (0.0, 0.0, 10.0, 10.0)
+
+
+def test_dragging_the_pivot_keeps_the_image_still(qapp):
+    layer = red_square(rotation=30.0, scale_x=2.0)
+    before = opaque_box(layer)
+    gizmo = make_gizmo(layer)
+    corner = layer.local_to_parent(DOC_W, DOC_H).map(QPointF(0.0, 0.0)) - QPointF(DOC_W / 2, DOC_H / 2)
+    drag(gizmo, gizmo.scenePos(), corner)
+    assert layer.pivot == pytest.approx([0.0, 0.0], abs=1e-3)
+    assert opaque_box(layer) == before
+
+
+def test_scaling_keeps_the_opposite_edge_for_any_pivot(qapp):
+    layer = red_square(pivot=[0.2, 0.5])
+    gizmo = make_gizmo(layer)
+    bounds = gizmo._get_local_bounds()
+    east_handle = gizmo.mapToScene(QPointF(bounds.right(), bounds.center().y()))
+    drag(gizmo, east_handle, east_handle + QPointF(10.0, 0.0))
+    assert layer.scale_x == pytest.approx(2.0)
+    assert opaque_box(layer)[0] == 18  # the west edge stays put
+
+
+# --- Rect layer ------------------------------------------------------------------
+
+def test_rect_defaults_to_a_white_fill_of_the_whole_canvas():
+    from slip.layers.rect_layer import RectLayer
+
+    rect = RectLayer()
+    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    assert (pixels == 255).all()
+    assert rect.to_dict() == {"name": "Rect", "type": "rect"}
+
+
+@pytest.mark.parametrize("shape, corner_alpha_max", [("Chamfer", 0), ("Round", 0)])
+def test_rect_bevel_cuts_the_corners(shape, corner_alpha_max):
+    from slip.layers.rect_layer import RectLayer
+
+    rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [20, 10], "bevel": 4,
+                                   "bevel_shape": shape, "color": "#FF0000"})
+    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    assert opaque_box(rect) == (10, 10, 30, 20)
+    assert pixels[10, 10, 3] <= corner_alpha_max  # the corner pixel is cut away
+    assert tuple(pixels[15, 20]) == (0, 0, 255, 255)  # red, opaque in the middle
+    assert tuple(pixels[10, 20]) == (0, 0, 255, 255)  # the top edge between the corners is untouched
+    assert rect.to_dict()["size"] == [20, 10]
+
+
+def test_rect_follows_the_canvas_and_does_not_size_it():
+    from slip.core.layer_tree import LayerTree
+    from slip.layers.rect_layer import RectLayer
+
+    rect = RectLayer()
+    assert rect.frame_size(64, 48) == (64.0, 48.0)
+    tree = LayerTree(8, 8)
+    tree.add_output_texture("Main", width=8, height=8)
+    tree.add_layer(rect)
+    assert tree.compute_effective_canvas_dimensions() is None
+
+
+def test_rect_draws_on_the_gpu_like_the_cpu():
+    from test_gpu_parity import GpuRenderer_render, _gpu_available
+
+    if not _gpu_available():
+        pytest.skip("no usable ModernGL context")
+    rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [24, 14], "bevel": 5,
+                                   "bevel_shape": "Round", "rotation": 12.0, "color": "#40C0FF"})
+    spec = RenderSpec.from_layers([rect], DOC_W, DOC_H)
+    diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
+    # Rotated quads: Qt's fixed-point sampler and the GPU disagree on a pixel or
+    # two along the outer edge (also true for plain image layers); the rest match.
+    assert (diff.max(axis=2) > 2).sum() <= 2 and diff.mean() < 0.1

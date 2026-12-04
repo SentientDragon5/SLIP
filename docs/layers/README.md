@@ -27,6 +27,7 @@ defaults. The same pages open inside SLIP with F1.
       - [Horizon](class_horizon.md) (`horizon`): Rotates the layers below it to level the horizon and crops away the empty corners.
     - [Group](class_group.md) (`group`): Container layer acting as a folder for child layers, inheriting spatial transforms.
     - [Import Layer](class_import_layer.md) (`import`): Layer representing an imported raster image (PNG, JPG, JPEG) with background loading.
+    - [Rect](class_rect.md) (`rect`): A filled rectangle; its size defaults to the parent frame (the canvas).
     - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Texture.
   - [Upscale](class_upscale.md) (`upscale`): Full-frame resample layer: scales the composite below it by scale_x/scale_y.
   - [Vignette](class_vignette.md) (`vignette`): Filter layer applying optical vignette shading towards image corners.

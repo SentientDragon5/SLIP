@@ -39,3 +39,16 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 - **Website**: [https://lucide.dev/](https://lucide.dev/) | [https://feathericons.com/](https://feathericons.com/)
 - **License**: MIT License
 - **Usage**: Clean vector SVG path geometry used in `slip/ui/icons.py` for layer visibility eyes, aspect ratio chain links, reset indicators, chevron arrows, and layer type markers.
+
+---
+
+## Design Inspirations
+
+### Godot Engine
+- **Website**: [https://godotengine.org/](https://godotengine.org/)
+- **License**: MIT License
+- **Usage**: Inspiration only (no code copied): Control-node anchors and their preset grid (point and stretch presets), pivot handling, and the inspector's reset arrows and Vector2 fields.
+
+### Signed distance functions (Inigo Quilez)
+- **Website**: [https://iquilezles.org/articles/distfunctions2d/](https://iquilezles.org/articles/distfunctions2d/)
+- **Usage**: The rounded-box distance formula used by the Rect layer's Round bevel.

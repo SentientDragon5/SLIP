@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QImage
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
+from slip.layers.transform_layer import TransformLayer
 from slip.core.texture_format import TextureFormat
 from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
 from slip.core.layer_yaml import LayerYamlMixin, IndentedYamlDumper
@@ -501,17 +502,13 @@ class LayerTree(LayerYamlMixin, QObject):
         max_w, max_h = 0, 0
         max_area = 0
         for l in all_l:
-            if getattr(l, "LAYER_TYPE", None) != "Crop" and getattr(l, "visible", True):
-                if hasattr(l, "render_dimensions"):
-                    w, h = l.render_dimensions()
-                else:
-                    w = getattr(l, "width", 0)
-                    h = getattr(l, "height", 0)
+            # Stretched layers follow the canvas, so they cannot size it.
+            if (isinstance(l, TransformLayer) and l.LAYER_TYPE != "Crop" and l.visible
+                    and l.anchor_min == l.anchor_max):
+                w, h = l.frame_size(0.0, 0.0)
                 if w > 0 and h > 0:
-                    sx = getattr(l, "scale_x", 1.0)
-                    sy = getattr(l, "scale_y", 1.0)
-                    scaled_w = int(round(float(w) * float(sx)))
-                    scaled_h = int(round(float(h) * float(sy)))
+                    scaled_w = int(round(w * l.scale_x))
+                    scaled_h = int(round(h * l.scale_y))
                     area = scaled_w * scaled_h
                     if area > max_area:
                         max_area = area

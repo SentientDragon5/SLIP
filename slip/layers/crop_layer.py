@@ -247,10 +247,10 @@ class CropLayer(TransformLayer):
 
         # Initial visibility: deferred until the widget has a window to resolve
         # the layer tree from (it is unparented at construction time).
-        QTimer.singleShot(0, update_reset_visibility)
+        QTimer.singleShot(0, widget, update_reset_visibility)
 
         # Include standard Transform controls (Position, Rotation, Scale)
-        transform_widget = super().create_inspector_widget(parent=widget, show_size=False)
+        transform_widget = super().create_inspector_widget(parent=widget, show_size=False, show_layout=False)
         if transform_widget:
             layout.addWidget(transform_widget)
 

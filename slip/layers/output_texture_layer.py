@@ -10,10 +10,9 @@ A) are detected at spec-build time; cyclic layers render as transparent.
 
 import copy
 
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLabel, QLineEdit, QPushButton
 from slip.layers.transform_layer import TransformLayer
-from slip.layers.base_layer import get_composition_mode
 from slip.ui.inspector_widgets import inspector_header, inspector_row
 from slip.layers.properties import Prop
 
@@ -234,6 +233,13 @@ class OutputTextureLayer(TransformLayer):
             return [self.output_name] if self.output_name else []
         return [o.name for o in tree.output_textures]
 
+    def frame_size(self, parent_w: float, parent_h: float) -> tuple[float, float]:
+        """The referenced output's size (the resolved spec while rendering)."""
+        if self.nested_spec is not None:
+            return float(self.nested_spec.width), float(self.nested_spec.height)
+        width, height = self.render_dimensions()
+        return float(width), float(height)
+
     def render_dimensions(self) -> tuple[int, int]:
         """Dimensions this layer paints at (the referenced output's canvas size)."""
         tree = getattr(self, "_layer_tree_ref", None)
@@ -255,16 +261,7 @@ class OutputTextureLayer(TransformLayer):
         if nested.isNull():
             return
 
-        w, h = target.width(), target.height()
-        painter = QPainter(target)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.setOpacity(self.opacity)
-        painter.setCompositionMode(get_composition_mode(self.blend_mode))
-        painter.translate(w / 2.0 + self.x, h / 2.0 + self.y)
-        painter.rotate(self.rotation)
-        painter.scale(self.scale_x, self.scale_y)
-        painter.drawImage(-nested.width() / 2.0, -nested.height() / 2.0, nested)
-        painter.end()
+        self.draw_in_frame(target, nested)
 
     def clone(self) -> "OutputTextureLayer":
         new_l = super().clone()

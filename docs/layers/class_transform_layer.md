@@ -2,7 +2,7 @@
 
 **Inherits:** [Layer](class_layer.md)
 
-**Inherited By:** [Import Layer](class_import_layer.md), [Group](class_group.md), [Crop](class_crop.md), [Render Texture](class_render_texture.md)
+**Inherited By:** [Import Layer](class_import_layer.md), [Group](class_group.md), [Rect](class_rect.md), [Crop](class_crop.md), [Render Texture](class_render_texture.md)
 
 Abstract base layer with inherent dimensions, position, scale, and rotation.
 
@@ -15,6 +15,9 @@ Abstract base layer with inherent dimensions, position, scale, and rotation.
 | float | [scale_x](#property-scale-x) | `1.0` |
 | float | [scale_y](#property-scale-y) | `1.0` |
 | float | [rotation](#property-rotation) | `0.0` |
+| Vector2 | [pivot](#property-pivot) | `[0.5, 0.5]` |
+| Vector2 | [anchor_min](#property-anchor-min) | `[0.5, 0.5]` |
+| Vector2 | [anchor_max](#property-anchor-max) | `[0.5, 0.5]` |
 
 Also accepts the properties of [Layer](class_layer.md).
 
@@ -72,6 +75,30 @@ float **rotation** = `0.0`
 - Range: -360 to 360 deg
 
 Rotation in degrees.
+
+---
+
+<a id="property-pivot"></a>
+
+Vector2 **pivot** = `[0.5, 0.5]`
+
+Point of the layer that position places and that rotation and scale turn around, as a fraction of its size: [0, 0] top left, [1, 1] bottom right.
+
+---
+
+<a id="property-anchor-min"></a>
+
+Vector2 **anchor_min** = `[0.5, 0.5]`
+
+Top-left anchor on the parent (the canvas, or the frame of the group the layer is in) as a fraction of its size. Equal to anchor_max on an axis: position is measured from that point.
+
+---
+
+<a id="property-anchor-max"></a>
+
+Vector2 **anchor_max** = `[0.5, 0.5]`
+
+Bottom-right anchor on the parent. Different from anchor_min on an axis: the layer stretches to span the anchors on that axis (scale multiplies the span) and the pivot is placed between them.
 
 ---
 

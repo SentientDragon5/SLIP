@@ -49,7 +49,7 @@ _QUAD_FRAGMENT_SHADER = """
 uniform sampler2D u_texture;        // source quad
 uniform sampler2D u_dst;            // accumulated buffer, premultiplied BGRA
 uniform mat3 u_inverse_transform;   // fragment coords -> image-local pixel coords
-uniform vec2 u_image_size;
+uniform vec2 u_frame_size;
 uniform float u_opacity;
 uniform bool u_source_premultiplied;
 uniform int u_blend_mode;           // 0 Normal, 1 Multiply, 2 Screen, 3 Overlay, 4 Darken, 5 Lighten
@@ -82,7 +82,7 @@ void main() {
     vec4 dst = texture(u_dst, dst_uv);
 
     vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy;
-    vec2 uv = (local + u_image_size * 0.5) / u_image_size;
+    vec2 uv = local / u_frame_size;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
         frag_color = dst;  // outside the source rect: destination unchanged
         return;
@@ -215,9 +215,10 @@ class GpuRenderer:
 
     def _render_view(self, view, accumulated: moderngl.Framebuffer) -> moderngl.Framebuffer:
         layer_type = getattr(view, "LAYER_TYPE", "")
-        if layer_type == "Import Layer":
-            image = getattr(view, "image", None)
-            if image is None or image.isNull():
+        frame_image = getattr(view, "frame_image", None)
+        image = frame_image(*accumulated.viewport[2:4]) if frame_image is not None else None
+        if image is not None:
+            if image.isNull():
                 return accumulated  # QPainter drawImage of a null image is a no-op
             return self._draw_quad(view, image, accumulated)
 
@@ -267,7 +268,10 @@ class GpuRenderer:
         self._quad_program["u_texture"].value = 0
         self._quad_program["u_dst"].value = 1
         self._quad_program["u_inverse_transform"].value = inverse
-        self._quad_program["u_image_size"].value = (float(image.width()), float(image.height()))
+        frame_w, frame_h = view.frame_size(width, height)
+        if frame_w <= 0 or frame_h <= 0:
+            return target
+        self._quad_program["u_frame_size"].value = (float(frame_w), float(frame_h))
         self._quad_program["u_opacity"].value = float(view.opacity)
         self._quad_program["u_source_premultiplied"].value = (
             image.format() == QImage.Format_ARGB32_Premultiplied
@@ -284,13 +288,10 @@ class GpuRenderer:
     def _fragment_to_image_transform(view, doc_width: int, doc_height: int) -> tuple[float, ...]:
         """Mat3 mapping gl_FragCoord space -> image-local pixel coords.
 
-        Mirrors QPainter: translate(canvas center + x/y), rotate, scale, draw at
-        (-w/2, -h/2); folded with the framebuffer y-flip.
+        The same local_to_parent the CPU renderer draws with, folded with the
+        framebuffer y-flip.
         """
-        to_doc = QTransform()
-        to_doc.translate(doc_width / 2.0 + view.x, doc_height / 2.0 + view.y)
-        to_doc.rotate(view.rotation)
-        to_doc.scale(view.scale_x, view.scale_y)
+        to_doc = view.local_to_parent(doc_width, doc_height)
         fragment_to_doc = QTransform().translate(0.0, doc_height).scale(1.0, -1.0)
         # QTransform composition applies the left factor first: flip fragcoords
         # into top-down doc space, then map doc -> image-local pixels.

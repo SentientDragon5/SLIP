@@ -423,3 +423,113 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
         else:
             raise ValueError(f"No inspector editor for {spec.kind!r} property {spec.name!r}")
     return widget
+
+
+def fraction_pair_row(layer, attribute: str, label: str) -> QWidget:
+    """Vector2 row for a [x, y] fraction attribute (pivot, anchors) declared as a Prop.
+    The returned row has sync() to re-read the layer after gizmo or undo edits."""
+    spec = layer.field_spec(attribute)
+    default = list(spec.default)
+    edit = Vector2Edit(single_step=0.05, min_val=-10.0, max_val=10.0)
+    reset = make_reset_btn(lambda: apply(*default), f"Reset {label}")
+
+    def show_reset():
+        reset.setVisible(any(abs(a - b) > 1e-6 for a, b in zip(getattr(layer, attribute), default)))
+
+    def apply(x, y):
+        setattr(layer, attribute, [float(x), float(y)])
+        show_reset()
+        layer.changed.emit()
+
+    def sync():
+        edit.blockSignals(True)
+        edit.set_values(*getattr(layer, attribute))
+        edit.blockSignals(False)
+        show_reset()
+
+    edit.valueChanged.connect(apply)
+    row = inspector_row(label, edit, reset, spec.description)
+    row.sync = sync
+    sync()
+    return row
+
+
+# Godot-style anchor presets: (tooltip, anchor_min, anchor_max). The pivot follows
+# the anchor so the layer sits inside that corner/edge with position [0, 0].
+ANCHOR_POINT_PRESETS = tuple(
+    (f"{row_name} {column_name}".replace("Center Center", "Center"), [fx, fy], [fx, fy])
+    for fy, row_name in ((0.0, "Top"), (0.5, "Center"), (1.0, "Bottom"))
+    for fx, column_name in ((0.0, "Left"), (0.5, "Center"), (1.0, "Right"))
+)
+ANCHOR_STRETCH_PRESETS = (
+    ("Full Rect", [0.0, 0.0], [1.0, 1.0]),
+    ("Top Wide", [0.0, 0.0], [1.0, 0.0]),
+    ("Center Wide", [0.0, 0.5], [1.0, 0.5]),
+    ("Bottom Wide", [0.0, 1.0], [1.0, 1.0]),
+    ("Left Tall", [0.0, 0.0], [0.0, 1.0]),
+    ("Center Tall", [0.5, 0.0], [0.5, 1.0]),
+    ("Right Tall", [1.0, 0.0], [1.0, 1.0]),
+)
+
+
+def apply_anchor_preset(layer, anchor_min: list[float], anchor_max: list[float]):
+    """Anchor the layer and move it there: the pivot follows the anchors and
+    position returns to [0, 0] (Godot's "anchors and offsets" preset)."""
+    layer.anchor_min = list(anchor_min)
+    layer.anchor_max = list(anchor_max)
+    layer.pivot = [
+        anchor_min[0] if anchor_min[0] == anchor_max[0] else 0.5,
+        anchor_min[1] if anchor_min[1] == anchor_max[1] else 0.5,
+    ]
+    layer.x = layer.y = 0.0
+    layer.changed.emit()
+
+
+def _anchor_preset_svg(anchor_min, anchor_max) -> str:
+    """Box outline with the anchored point, edge or area filled."""
+    left, top = 4 + anchor_min[0] * 12, 4 + anchor_min[1] * 12
+    right, bottom = 4 + anchor_max[0] * 12, 4 + anchor_max[1] * 12
+    return (
+        '<svg viewBox="0 0 20 20" fill="none" stroke="{color}" stroke-width="1">'
+        '<rect x="3.5" y="3.5" width="13" height="13" rx="1" stroke-opacity="0.5"/>'
+        f'<rect x="{left - 2}" y="{top - 2}" width="{right - left + 4}" height="{bottom - top + 4}" '
+        'rx="1" fill="{color}" stroke="none"/></svg>'
+    )
+
+
+def anchor_preset_row(layer) -> QWidget:
+    """3x3 grid of point anchors plus a row of stretch presets."""
+    from PySide6.QtWidgets import QGridLayout
+    from slip.ui.icons import render_svg_pixmap
+    from PySide6.QtGui import QIcon
+
+    def preset_button(tooltip, anchor_min, anchor_max):
+        button = QPushButton()
+        button.setFixedSize(22, 22)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip(tooltip)
+        button.setIcon(QIcon(render_svg_pixmap(_anchor_preset_svg(anchor_min, anchor_max), COLOR_TEXT_PRIMARY, 18)))
+        button.setIconSize(QSize(18, 18))
+        button.setStyleSheet(ICON_BUTTON_STYLE)
+        button.clicked.connect(lambda: apply_anchor_preset(layer, anchor_min, anchor_max))
+        return button
+
+    box = QWidget()
+    column = QVBoxLayout(box)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(4)
+    grid = QGridLayout()
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setSpacing(2)
+    for index, preset in enumerate(ANCHOR_POINT_PRESETS):
+        grid.addWidget(preset_button(*preset), index // 3, index % 3)
+    grid.setColumnStretch(3, 1)
+    column.addLayout(grid)
+    stretch_grid = QGridLayout()
+    stretch_grid.setContentsMargins(0, 0, 0, 0)
+    stretch_grid.setSpacing(2)
+    for index, preset in enumerate(ANCHOR_STRETCH_PRESETS):
+        stretch_grid.addWidget(preset_button(*preset), index // 4, index % 4)
+    stretch_grid.setColumnStretch(4, 1)
+    column.addLayout(stretch_grid)
+    return inspector_row("Anchors", box, tooltip="Anchor the layer to a point, edge or the whole parent (canvas or group).")

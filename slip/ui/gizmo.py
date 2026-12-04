@@ -7,7 +7,7 @@ for TransformLayer instances, fully synchronized with the Inspector and YAML Tex
 import math
 from PySide6.QtCore import Qt, QRectF, QPointF, QLineF
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QBrush, QPolygonF,
+    QTransform, QPainter, QColor, QPen, QBrush, QPolygonF,
     QPainterPath, QCursor
 )
 from PySide6.QtWidgets import QGraphicsItem
@@ -32,6 +32,7 @@ class TransformGizmoItem(QGraphicsItem):
     MODE_SCALE_E = 10
     MODE_SCALE_W = 11
     MODE_ROTATE = 12
+    MODE_PIVOT = 13
 
     def __init__(self, canvas_view, parent=None):
         super().__init__(parent)
@@ -47,6 +48,9 @@ class TransformGizmoItem(QGraphicsItem):
         self._initial_pos = (0.0, 0.0)
         self._initial_scale = (1.0, 1.0)
         self._initial_rotation = 0.0
+        self._initial_bounds = QRectF()
+        self._initial_scene_pivot = QPointF()
+        self._initial_local_to_doc = QTransform()
         self._initial_mouse_angle = 0.0
         self._has_moved = False
 
@@ -79,7 +83,9 @@ class TransformGizmoItem(QGraphicsItem):
             return
 
         self.prepareGeometryChange()
-        self.setPos(self.layer.x, self.layer.y)
+        doc_w, doc_h = self._doc_size()
+        pivot = self.layer.pivot_in_parent(doc_w, doc_h)
+        self.setPos(pivot.x() - doc_w / 2.0, pivot.y() - doc_h / 2.0)  # scene origin = canvas center
         self.setRotation(self.layer.rotation)
         self.setVisible(self.layer.visible)
         self.update()
@@ -88,13 +94,16 @@ class TransformGizmoItem(QGraphicsItem):
     # Coordinate and Geometry Helpers
     # -------------------------------------------------------------------------
 
+    def _doc_size(self) -> tuple[float, float]:
+        tree = getattr(self.canvas_view, "layer_tree", None)
+        return (float(tree.width), float(tree.height)) if tree is not None else (0.0, 0.0)
+
     def _get_local_bounds(self) -> QRectF:
-        """Get the scaled local bounding rectangle of the target layer."""
+        """The layer's scaled content box around its pivot (the gizmo origin), unrotated."""
         if not self.layer:
             return QRectF()
-        w = float(self.layer.width) * float(self.layer.scale_x)
-        h = float(self.layer.height) * float(self.layer.scale_y)
-        return QRectF(-w / 2.0, -h / 2.0, w, h)
+        doc_w, doc_h = self._doc_size()
+        return self.layer.scale_about_pivot(doc_w, doc_h).mapRect(self.layer.content_rect(doc_w, doc_h))
 
     def boundingRect(self) -> QRectF:
         """Bounding rect enclosing bounding box, scale handles, rotation knob, and axes."""
@@ -121,7 +130,7 @@ class TransformGizmoItem(QGraphicsItem):
     def _get_rotation_knob_pos(self) -> QPointF:
         """Local position of the rotation knob above top-center."""
         b = self._get_local_bounds()
-        return QPointF(0, b.top() - self._stem_length)
+        return QPointF(b.center().x(), b.top() - self._stem_length)
 
     # -------------------------------------------------------------------------
     # Rendering
@@ -144,7 +153,7 @@ class TransformGizmoItem(QGraphicsItem):
         rot_pos = self._get_rotation_knob_pos()
         stem_pen = QPen(QColor(COLOR_HIGHLIGHT), 1.2, Qt.SolidLine)
         painter.setPen(stem_pen)
-        painter.drawLine(QPointF(0, b.top()), rot_pos)
+        painter.drawLine(QPointF(rot_pos.x(), b.top()), rot_pos)
 
         # Rotation Knob Circle
         knob_radius = 5.0
@@ -191,11 +200,10 @@ class TransformGizmoItem(QGraphicsItem):
         painter.setPen(Qt.NoPen)
         painter.drawPolygon(y_tip)
 
-        # Center Origin Box (Studio Blue)
-        c_box = QRectF(-4, -4, 8, 8)
+        # Pivot handle: rotation and scale turn around it; drag it to move the pivot
         painter.setPen(QPen(QColor("#FFFFFF"), 1.5))
         painter.setBrush(QBrush(QColor(COLOR_HIGHLIGHT)))
-        painter.drawRect(c_box)
+        painter.drawEllipse(QPointF(0, 0), 4.5, 4.5)
 
     # -------------------------------------------------------------------------
     # Hit Testing
@@ -208,15 +216,15 @@ class TransformGizmoItem(QGraphicsItem):
         if (local_pos - rot_pos).manhattanLength() <= 8.0:
             return self.MODE_ROTATE
 
-        # 2. Scale handles
+        # 2. Pivot handle (before the scale handles, which crowd it on small layers)
+        if QRectF(-6, -6, 12, 12).contains(local_pos):
+            return self.MODE_PIVOT
+
+        # 3. Scale handles
         handles = self._get_scale_handles()
         for mode, r in handles.items():
             if r.adjusted(-3, -3, 3, 3).contains(local_pos):
                 return mode
-
-        # 3. Center Origin Box
-        if QRectF(-6, -6, 12, 12).contains(local_pos):
-            return self.MODE_MOVE_FREE
 
         # 4. X Axis Arrow
         x_rect = QRectF(0, -6, self._axis_length + 6, 12)
@@ -255,7 +263,7 @@ class TransformGizmoItem(QGraphicsItem):
             self.setCursor(Qt.SizeVerCursor)
         elif mode in (self.MODE_SCALE_E, self.MODE_SCALE_W):
             self.setCursor(Qt.SizeHorCursor)
-        elif mode == self.MODE_ROTATE:
+        elif mode in (self.MODE_ROTATE, self.MODE_PIVOT):
             self.setCursor(Qt.PointingHandCursor)
         else:
             self.setCursor(Qt.ArrowCursor)
@@ -268,6 +276,9 @@ class TransformGizmoItem(QGraphicsItem):
                 self._initial_pos = (self.layer.x, self.layer.y)
                 self._initial_scale = (self.layer.scale_x, self.layer.scale_y)
                 self._initial_rotation = self.layer.rotation
+                self._initial_bounds = self._get_local_bounds()
+                self._initial_scene_pivot = self.scenePos()
+                self._initial_local_to_doc = self.layer.local_to_parent(*self._doc_size())
 
                 # Angle from layer center for rotation
                 center_scene = self.scenePos()
@@ -288,86 +299,52 @@ class TransformGizmoItem(QGraphicsItem):
         delta_scene = cur_scene - self._drag_start_scene
         self._has_moved = True
 
-        if self._active_mode == self.MODE_MOVE_FREE:
-            # Free move in scene coordinates
-            nx = self._initial_pos[0] + delta_scene.x()
-            ny = self._initial_pos[1] + delta_scene.y()
+        if self._active_mode in (self.MODE_MOVE_FREE, self.MODE_MOVE_X, self.MODE_MOVE_Y):
+            rot_rad = math.radians(self.layer.rotation)
+            if self._active_mode == self.MODE_MOVE_FREE:
+                offset = QPointF(delta_scene)
+            else:
+                axis = (QPointF(math.cos(rot_rad), math.sin(rot_rad)) if self._active_mode == self.MODE_MOVE_X
+                        else QPointF(-math.sin(rot_rad), math.cos(rot_rad)))
+                offset = axis * (delta_scene.x() * axis.x() + delta_scene.y() * axis.y())
 
-            # Magnetic Snapping (Center, Edges, Corners)
-            b = self._get_local_bounds()
-            half_w = abs(b.width()) / 2.0
-            half_h = abs(b.height()) / 2.0
-            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
-            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
-
-            if hasattr(self.canvas_view, "snapping_engine"):
-                snapped_pos, guides = self.canvas_view.snapping_engine.snap_translation(
-                    QPointF(nx, ny), half_w, half_h,
+            # Snap the content box (its center and edges), not the pivot.
+            box = self._initial_bounds
+            center0 = self._initial_scene_pivot + box.center()
+            target = center0 + offset
+            unrotated = abs(self.layer.rotation) < 1e-2
+            if hasattr(self.canvas_view, "snapping_engine") and (self._active_mode == self.MODE_MOVE_FREE or unrotated):
+                view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
+                snapped, guides = self.canvas_view.snapping_engine.snap_translation(
+                    target, abs(box.width()) / 2.0, abs(box.height()) / 2.0,
                     self.canvas_view.layer_tree, self.layer,
                     view_scale=view_scale,
-                    disabled=bypass_snap
+                    disabled=bool(event.modifiers() & Qt.ControlModifier),
                 )
-                nx, ny = snapped_pos.x(), snapped_pos.y()
+                if self._active_mode == self.MODE_MOVE_X:
+                    target.setX(snapped.x())
+                    guides = [g for g in guides if g.orientation == "V"]
+                elif self._active_mode == self.MODE_MOVE_Y:
+                    target.setY(snapped.y())
+                    guides = [g for g in guides if g.orientation == "H"]
+                else:
+                    target = snapped
                 if hasattr(self.canvas_view, "snap_indicator"):
                     self.canvas_view.snap_indicator.set_guides(guides)
+            offset = target - center0
+            self.layer.set_position(round(self._initial_pos[0] + offset.x(), 1), round(self._initial_pos[1] + offset.y(), 1))
 
-            self.layer.set_position(round(nx, 1), round(ny, 1))
-
-        elif self._active_mode == self.MODE_MOVE_X:
-            # Constrained move along local X axis
-            rot_rad = math.radians(self.layer.rotation)
-            unit_x = QPointF(math.cos(rot_rad), math.sin(rot_rad))
-            dot = delta_scene.x() * unit_x.x() + delta_scene.y() * unit_x.y()
-            nx = self._initial_pos[0] + dot * unit_x.x()
-            ny = self._initial_pos[1] + dot * unit_x.y()
-
-            b = self._get_local_bounds()
-            half_w = abs(b.width()) / 2.0
-            half_h = abs(b.height()) / 2.0
-            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
-            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
-
-            if hasattr(self.canvas_view, "snapping_engine") and abs(self.layer.rotation) < 1e-2:
-                snapped_pos, guides = self.canvas_view.snapping_engine.snap_translation(
-                    QPointF(nx, ny), half_w, half_h,
-                    self.canvas_view.layer_tree, self.layer,
-                    view_scale=view_scale,
-                    disabled=bypass_snap
-                )
-                nx = snapped_pos.x()
-                v_guides = [g for g in guides if g.orientation == "V"]
-                if hasattr(self.canvas_view, "snap_indicator"):
-                    self.canvas_view.snap_indicator.set_guides(v_guides)
-
-            self.layer.set_position(round(nx, 1), round(ny, 1))
-
-        elif self._active_mode == self.MODE_MOVE_Y:
-            # Constrained move along local Y axis
-            rot_rad = math.radians(self.layer.rotation)
-            unit_y = QPointF(-math.sin(rot_rad), math.cos(rot_rad))
-            dot = delta_scene.x() * unit_y.x() + delta_scene.y() * unit_y.y()
-            nx = self._initial_pos[0] + dot * unit_y.x()
-            ny = self._initial_pos[1] + dot * unit_y.y()
-
-            b = self._get_local_bounds()
-            half_w = abs(b.width()) / 2.0
-            half_h = abs(b.height()) / 2.0
-            view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
-            bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
-
-            if hasattr(self.canvas_view, "snapping_engine") and abs(self.layer.rotation) < 1e-2:
-                snapped_pos, guides = self.canvas_view.snapping_engine.snap_translation(
-                    QPointF(nx, ny), half_w, half_h,
-                    self.canvas_view.layer_tree, self.layer,
-                    view_scale=view_scale,
-                    disabled=bypass_snap
-                )
-                ny = snapped_pos.y()
-                h_guides = [g for g in guides if g.orientation == "H"]
-                if hasattr(self.canvas_view, "snap_indicator"):
-                    self.canvas_view.snap_indicator.set_guides(h_guides)
-
-            self.layer.set_position(round(nx, 1), round(ny, 1))
+        elif self._active_mode == self.MODE_PIVOT:
+            # Move the pivot under the mouse without moving the image.
+            doc_w, doc_h = self._doc_size()
+            frame_w, frame_h = self.layer.frame_size(doc_w, doc_h)
+            if frame_w > 0 and frame_h > 0:
+                mouse_doc = QPointF(cur_scene.x() + doc_w / 2.0, cur_scene.y() + doc_h / 2.0)
+                frame_point = self._initial_local_to_doc.inverted()[0].map(mouse_doc)
+                self.layer.pivot = [round(frame_point.x() / frame_w, 4), round(frame_point.y() / frame_h, 4)]
+                self.layer.x, self.layer.y = self._initial_pos
+                drift = mouse_doc - self.layer.pivot_in_parent(doc_w, doc_h)
+                self.layer.set_position(round(self.layer.x + drift.x(), 2), round(self.layer.y + drift.y(), 2))
 
         elif self._active_mode == self.MODE_ROTATE:
             # Angle relative to layer center
@@ -413,11 +390,9 @@ class TransformGizmoItem(QGraphicsItem):
             }
             sign_x, sign_y = handle_dirs.get(self._active_mode, (0.0, 0.0))
 
-            base_w = float(self.layer.width) if self.layer.width > 0 else 100.0
-            base_h = float(self.layer.height) if self.layer.height > 0 else 100.0
+            box = self._initial_bounds
+            w0, h0 = box.width(), box.height()
             init_sx, init_sy = self._initial_scale
-            w0 = base_w * init_sx
-            h0 = base_h * init_sy
 
             # Transform delta_scene into layer's initial unrotated coordinate frame
             rot_rad = math.radians(self._initial_rotation)
@@ -428,143 +403,75 @@ class TransformGizmoItem(QGraphicsItem):
             scale_from_center = bool(event.modifiers() & Qt.AltModifier)
             is_corner = (sign_x != 0.0 and sign_y != 0.0)
             preserve_aspect = is_corner or bool(event.modifiers() & Qt.ShiftModifier)
+            # The point that stays put, in gizmo coordinates (pivot at the origin).
+            fixed = QPointF(
+                box.center().x() if scale_from_center or sign_x == 0.0 else (box.left() if sign_x > 0 else box.right()),
+                box.center().y() if scale_from_center or sign_y == 0.0 else (box.top() if sign_y > 0 else box.bottom()),
+            )
+            span_factor = 2.0 if scale_from_center else 1.0
+
+            new_w = max(2.0, w0 + span_factor * sign_x * local_dx) if sign_x != 0.0 else w0
+            new_h = max(2.0, h0 + span_factor * sign_y * local_dy) if sign_y != 0.0 else h0
+            if preserve_aspect and w0 > 0 and h0 > 0:
+                scale_factor = max(new_w / w0, new_h / h0)
+                new_w = max(2.0, w0 * scale_factor)
+                new_h = max(2.0, h0 * scale_factor)
 
             scale_guides = []
             view_scale = self.canvas_view.get_zoom_factor() if hasattr(self.canvas_view, "get_zoom_factor") else 1.0
             bypass_snap = bool(event.modifiers() & Qt.ControlModifier)
+            # Snap the moving edge to targets if unrotated
+            if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
+                fixed_scene = self._initial_scene_pivot + fixed
+                snapped_w, snapped_h = new_w, new_h
+                had_snap_x, had_snap_y = False, False
 
-            if scale_from_center:
-                # Symmetrical scale from center (Godot Alt behavior)
-                new_w = max(2.0, w0 + 2.0 * sign_x * local_dx) if sign_x != 0.0 else w0
-                new_h = max(2.0, h0 + 2.0 * sign_y * local_dy) if sign_y != 0.0 else h0
-                if preserve_aspect and w0 > 0 and h0 > 0:
-                    scale_factor = max(new_w / w0, new_h / h0)
-                    new_w = max(2.0, w0 * scale_factor)
-                    new_h = max(2.0, h0 * scale_factor)
+                if sign_x != 0.0:
+                    moving_x = fixed_scene.x() + sign_x * new_w / span_factor
+                    snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
+                        moving_x, is_horizontal_axis=True, layer_tree=self.canvas_view.layer_tree,
+                        active_layer=self.layer, view_scale=view_scale
+                    )
+                    if gx:
+                        snapped_w = max(2.0, abs(snapped_x - fixed_scene.x()) * span_factor)
+                        scale_guides.append(gx)
+                        had_snap_x = True
 
-                # Snap moving edge to targets if unrotated
-                if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
-                    cx, cy = self.layer.x, self.layer.y
-                    snapped_w, snapped_h = new_w, new_h
-                    had_snap_x, had_snap_y = False, False
-
-                    if sign_x != 0.0:
-                        moving_x = cx + sign_x * (new_w / 2.0)
-                        snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
-                            moving_x, is_horizontal_axis=True, layer_tree=self.canvas_view.layer_tree,
-                            active_layer=self.layer, view_scale=view_scale
-                        )
-                        if gx:
-                            snapped_w = max(2.0, abs(snapped_x - cx) * 2.0)
-                            scale_guides.append(gx)
-                            had_snap_x = True
-
-                    if sign_y != 0.0:
-                        moving_y = cy + sign_y * (new_h / 2.0)
-                        snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
-                            moving_y, is_horizontal_axis=False, layer_tree=self.canvas_view.layer_tree,
-                            active_layer=self.layer, view_scale=view_scale
-                        )
-                        if gy:
-                            snapped_h = max(2.0, abs(snapped_y - cy) * 2.0)
-                            scale_guides.append(gy)
-                            had_snap_y = True
-
-                    if preserve_aspect and w0 > 0 and h0 > 0:
-                        if had_snap_x and not had_snap_y:
-                            new_w = snapped_w
-                            new_h = max(2.0, new_w * (h0 / w0))
-                        elif had_snap_y and not had_snap_x:
-                            new_h = snapped_h
-                            new_w = max(2.0, new_h * (w0 / h0))
-                        elif had_snap_x and had_snap_y:
-                            new_w = snapped_w
-                            new_h = max(2.0, new_w * (h0 / w0))
-                    else:
-                        if had_snap_x:
-                            new_w = snapped_w
-                        if had_snap_y:
-                            new_h = snapped_h
-
-                new_sx = new_w / base_w
-                new_sy = new_h / base_h
-                self.layer.set_scale(round(new_sx, 3), round(new_sy, 3))
-            else:
-                # Godot default: Opposite handle/corner is anchored and does NOT move
-                p_handle0 = (sign_x * w0 / 2.0, sign_y * h0 / 2.0)
-                p_anchor0 = (-sign_x * w0 / 2.0, -sign_y * h0 / 2.0)
-
-                p_handle_new_x = p_handle0[0] + local_dx
-                p_handle_new_y = p_handle0[1] + local_dy
-
-                new_w = max(2.0, (p_handle_new_x - p_anchor0[0]) * sign_x) if sign_x != 0.0 else w0
-                new_h = max(2.0, (p_handle_new_y - p_anchor0[1]) * sign_y) if sign_y != 0.0 else h0
+                if sign_y != 0.0:
+                    moving_y = fixed_scene.y() + sign_y * new_h / span_factor
+                    snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
+                        moving_y, is_horizontal_axis=False, layer_tree=self.canvas_view.layer_tree,
+                        active_layer=self.layer, view_scale=view_scale
+                    )
+                    if gy:
+                        snapped_h = max(2.0, abs(snapped_y - fixed_scene.y()) * span_factor)
+                        scale_guides.append(gy)
+                        had_snap_y = True
 
                 if preserve_aspect and w0 > 0 and h0 > 0:
-                    scale_factor = max(new_w / w0, new_h / h0)
-                    new_w = max(2.0, w0 * scale_factor)
-                    new_h = max(2.0, h0 * scale_factor)
+                    if had_snap_x:
+                        new_w = snapped_w
+                        new_h = max(2.0, new_w * (h0 / w0))
+                    elif had_snap_y:
+                        new_h = snapped_h
+                        new_w = max(2.0, new_h * (w0 / h0))
+                else:
+                    if had_snap_x:
+                        new_w = snapped_w
+                    if had_snap_y:
+                        new_h = snapped_h
 
-                cl_x = p_anchor0[0] + sign_x * (new_w / 2.0) if sign_x != 0.0 else 0.0
-                cl_y = p_anchor0[1] + sign_y * (new_h / 2.0) if sign_y != 0.0 else 0.0
-
-                new_scene_x = self._initial_pos[0] + (cl_x * cos_r - cl_y * sin_r)
-                new_scene_y = self._initial_pos[1] + (cl_x * sin_r + cl_y * cos_r)
-
-                # Snap moving edge to targets if unrotated
-                if abs(self.layer.rotation) < 1e-2 and hasattr(self.canvas_view, "snapping_engine") and not bypass_snap:
-                    anchor_scene_x = self._initial_pos[0] + (p_anchor0[0] * cos_r - p_anchor0[1] * sin_r)
-                    anchor_scene_y = self._initial_pos[1] + (p_anchor0[0] * sin_r + p_anchor0[1] * cos_r)
-                    snapped_w, snapped_h = new_w, new_h
-                    had_snap_x, had_snap_y = False, False
-
-                    if sign_x != 0.0:
-                        moving_x = anchor_scene_x + sign_x * new_w
-                        snapped_x, gx = self.canvas_view.snapping_engine.snap_scale_edge(
-                            moving_x, is_horizontal_axis=True, layer_tree=self.canvas_view.layer_tree,
-                            active_layer=self.layer, view_scale=view_scale
-                        )
-                        if gx:
-                            snapped_w = max(2.0, abs(snapped_x - anchor_scene_x))
-                            scale_guides.append(gx)
-                            had_snap_x = True
-
-                    if sign_y != 0.0:
-                        moving_y = anchor_scene_y + sign_y * new_h
-                        snapped_y, gy = self.canvas_view.snapping_engine.snap_scale_edge(
-                            moving_y, is_horizontal_axis=False, layer_tree=self.canvas_view.layer_tree,
-                            active_layer=self.layer, view_scale=view_scale
-                        )
-                        if gy:
-                            snapped_h = max(2.0, abs(snapped_y - anchor_scene_y))
-                            scale_guides.append(gy)
-                            had_snap_y = True
-
-                    if preserve_aspect and w0 > 0 and h0 > 0:
-                        if had_snap_x and not had_snap_y:
-                            new_w = snapped_w
-                            new_h = max(2.0, new_w * (h0 / w0))
-                        elif had_snap_y and not had_snap_x:
-                            new_h = snapped_h
-                            new_w = max(2.0, new_h * (w0 / h0))
-                        elif had_snap_x and had_snap_y:
-                            new_w = snapped_w
-                            new_h = max(2.0, new_w * (h0 / w0))
-                    else:
-                        if had_snap_x:
-                            new_w = snapped_w
-                        if had_snap_y:
-                            new_h = snapped_h
-
-                    if had_snap_x or had_snap_y:
-                        new_scene_x = anchor_scene_x + sign_x * (new_w / 2.0)
-                        new_scene_y = anchor_scene_y + sign_y * (new_h / 2.0)
-
-                new_sx = new_w / base_w
-                new_sy = new_h / base_h
-
-                self.layer.set_position(round(new_scene_x, 1), round(new_scene_y, 1))
-                self.layer.set_scale(round(new_sx, 3), round(new_sy, 3))
+            if w0 > 0 and h0 > 0:
+                factor_x, factor_y = new_w / w0, new_h / h0
+                # Scaling turns around the pivot, so the fixed point would move from
+                # `fixed` to `fixed * factor`; shift the position to put it back.
+                shift_x = fixed.x() * (1.0 - factor_x)
+                shift_y = fixed.y() * (1.0 - factor_y)
+                self.layer.set_position(
+                    round(self._initial_pos[0] + shift_x * cos_r - shift_y * sin_r, 1),
+                    round(self._initial_pos[1] + shift_x * sin_r + shift_y * cos_r, 1),
+                )
+                self.layer.set_scale(round(init_sx * factor_x, 3), round(init_sy * factor_y, 3))
 
             if hasattr(self.canvas_view, "snap_indicator"):
                 self.canvas_view.snap_indicator.set_guides(scale_guides)

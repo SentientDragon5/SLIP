@@ -138,11 +138,13 @@ class SnappingEngine:
             if l is active_layer or not getattr(l, "visible", True):
                 continue
 
-            if isinstance(l, TransformLayer) and l.width > 0 and l.height > 0:
-                lx = float(l.x)
-                ly = float(l.y)
-                l_hw = (float(l.width) * float(l.scale_x)) / 2.0
-                l_hh = (float(l.height) * float(l.scale_y)) / 2.0
+            bounds = l.parent_rect(cw, ch) if isinstance(l, TransformLayer) else None
+            if bounds is not None and bounds.width() > 0 and bounds.height() > 0:
+                # Scene coordinates: origin at the canvas center.
+                lx = bounds.center().x() - cw / 2.0
+                ly = bounds.center().y() - ch / 2.0
+                l_hw = bounds.width() / 2.0
+                l_hh = bounds.height() / 2.0
 
                 v_targets.append((lx, "layer", f"{l.name} Center"))
                 v_targets.append((lx - l_hw, "layer", f"{l.name} Left"))
