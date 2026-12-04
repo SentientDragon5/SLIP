@@ -12,6 +12,7 @@ from slip.ui.inspector_widgets import (
     make_reset_btn
 )
 from slip.layers.properties import Prop
+from slip.ui.theme import COLOR_TEXT_SECONDARY
 
 
 class TransformLayer(BaseLayer):
@@ -203,7 +204,7 @@ class TransformLayer(BaseLayer):
                 layout.addWidget(inspector_row("Size", size_edit, size_reset))
             else:
                 size_lbl = QLabel(f"{self.width} x {self.height} px")
-                size_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
+                size_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
                 layout.addWidget(inspector_row("Size", size_lbl))
 
         # Real-time synchronization when gizmo or undo changes the layer properties

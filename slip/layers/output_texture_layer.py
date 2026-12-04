@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLab
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row
 from slip.layers.properties import Prop
+from slip.ui.theme import COLOR_CAUTION, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY
 
 
 class OutputTextureLayer(TransformLayer):
@@ -73,7 +74,7 @@ class OutputTextureLayer(TransformLayer):
 
         if self.nested_spec is None and self.output_name:
             warn = QLabel("Target unresolvable or cyclic (renders transparent).")
-            warn.setStyleSheet("color: #E5A640; font-size: 10px;")
+            warn.setStyleSheet(f"color: {COLOR_CAUTION}; font-size: 10px;")
             layout.addWidget(warn)
 
         layout.addWidget(inspector_header("Prefab Overrides"))
@@ -81,7 +82,7 @@ class OutputTextureLayer(TransformLayer):
             "Override properties of layers inside the referenced output, like a Godot scene instance."
         )
         self._override_hint.setWordWrap(True)
-        self._override_hint.setStyleSheet("color: #8E94A5; font-size: 10px;")
+        self._override_hint.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 10px;")
         layout.addWidget(self._override_hint)
 
         self._override_list = QVBoxLayout()
@@ -103,7 +104,7 @@ class OutputTextureLayer(TransformLayer):
         layout.addLayout(add_row)
 
         self._override_status = QLabel("")
-        self._override_status.setStyleSheet("color: #E5A640; font-size: 10px;")
+        self._override_status.setStyleSheet(f"color: {COLOR_CAUTION}; font-size: 10px;")
         layout.addWidget(self._override_status)
 
         self._override_layer_combo.currentTextChanged.connect(self._on_override_layer_changed)
@@ -173,7 +174,7 @@ class OutputTextureLayer(TransformLayer):
         row = QHBoxLayout()
         row.setSpacing(4)
         label = QLabel(f"{layer_name}.{prop}")
-        label.setStyleSheet("color: #E4E7EE; font-size: 10px;")
+        label.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 10px;")
         row.addWidget(label, 1)
 
         editor = QLineEdit(str(value))

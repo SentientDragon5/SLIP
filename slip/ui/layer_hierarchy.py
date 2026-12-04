@@ -19,7 +19,8 @@ from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
 from slip.ui.theme import (
     TREE_VIEW_STYLE, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_BG_HOVER,
-    BUTTON_STYLE, COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_FOCUS
+    BUTTON_STYLE, COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_FOCUS,
+    COLOR_SELECTION, COLOR_TEXT_INVERSE,
 )
 
 
@@ -89,8 +90,8 @@ class LayerItemWidget(QWidget):
         self._rename_cancelled = False
         editor = QLineEdit(self.layer.name, self)
         editor.setStyleSheet(
-            "QLineEdit { background: #121316; border: 1px solid #4C8BF5; border-radius: 3px;"
-            " color: #FFFFFF; font-size: 11px; padding: 0 4px; selection-background-color: #4C8BF5; }"
+            f"QLineEdit {{ background: {COLOR_BG_INPUT}; border: 1px solid {COLOR_HIGHLIGHT}; border-radius: 3px;"
+            f" color: {COLOR_TEXT_INVERSE}; font-size: 11px; padding: 0 4px; selection-background-color: {COLOR_HIGHLIGHT}; }}"
         )
         editor.setFixedHeight(20)
         editor.setGeometry(self.name_lbl.geometry())
@@ -154,10 +155,10 @@ class LayerItemWidget(QWidget):
         self.is_multi = bool(is_multi)
         if is_selected and is_primary:
             self.setStyleSheet(
-                "#LayerItemWidget { background-color: #27436E; border: 1px solid #4C8BF5; border-radius: 4px; }"
+                f"#LayerItemWidget {{ background-color: {COLOR_SELECTION}; border: 1px solid {COLOR_HIGHLIGHT}; border-radius: 4px; }}"
                 "#LayerItemWidget QLabel { background: transparent; border: none; }"
             )
-            self.name_lbl.setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: 700; background: transparent; border: none;")
+            self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_INVERSE}; font-size: 11px; font-weight: 700; background: transparent; border: none;")
         elif is_selected:
             self.setStyleSheet(
                 "#LayerItemWidget { background-color: rgba(76, 139, 245, 0.14); border: 1px dashed rgba(76, 139, 245, 0.45); border-radius: 4px; }"
@@ -368,7 +369,7 @@ class LayerHierarchy(QWidget):
         self.empty_hint.setAlignment(Qt.AlignCenter)
         self.empty_hint.setWordWrap(True)
         self.empty_hint.setContentsMargins(12, 12, 12, 12)
-        self.empty_hint.setStyleSheet("color: #717686; font-size: 11px; line-height: 1.5; background: transparent;")
+        self.empty_hint.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 11px; line-height: 1.5; background: transparent;")
         self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.tree.viewport().installEventFilter(self)
 

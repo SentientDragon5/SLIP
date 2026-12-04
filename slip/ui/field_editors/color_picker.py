@@ -4,7 +4,7 @@ Features:
 - Anti-aliased circular HSV color wheel disc with crosshair handle.
 - Value/Brightness slider supporting HDR values (> 1.0).
 - Alpha slider with transparency checkerboard background.
-- Screen Eyedropper tool with live crosshair magnifier.
+- Screen eyedropper: live preview under the cursor, click to pick.
 - Hex code display with alpha (#RRGGBBAA).
 - Copy / Paste support (Hex or Color(r, g, b, a) for HDR).
 - Seamless YAML serialization and parsing compatibility.
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from slip.ui.theme import (
     COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER,
     COLOR_BORDER, COLOR_BORDER_LIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
-    COLOR_TEXT_MUTED, COLOR_HIGHLIGHT, BUTTON_STYLE
+    COLOR_TEXT_MUTED, COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER, COLOR_BORDER_FOCUS, COLOR_TEXT_INVERSE, BUTTON_STYLE
 )
 from slip.ui.icons import get_pixmap
 
@@ -314,7 +314,7 @@ class ValueBarWidget(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 3, 3)
         p.fillPath(path, grad)
-        p.strokePath(path, QPen(QColor("#1A1A1A"), 1.0))
+        p.strokePath(path, QPen(QColor(COLOR_BORDER), 1.0))
 
         clamped_v = min(1.0, max(0.0, self.value))
         hy = (self.bar_height - 8) * (1.0 - clamped_v) + 4
@@ -334,13 +334,13 @@ class ValueBarWidget(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._is_dragging = True
-            pos = event.position() if hasattr(event, "position") else event.pos()
+            pos = event.position()
             self._update_from_pos(pos.y())
             event.accept()
 
     def mouseMoveEvent(self, event):
         if self._is_dragging:
-            pos = event.position() if hasattr(event, "position") else event.pos()
+            pos = event.position()
             self._update_from_pos(pos.y())
             event.accept()
 
@@ -419,7 +419,7 @@ class ColorWheelWidget(QWidget):
         center = radius
 
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor("#1A1A1A"), 1.0))
+        painter.setPen(QPen(QColor(COLOR_BORDER), 1.0))
         painter.drawEllipse(QPointF(center, center), radius - 0.5, radius - 0.5)
 
         rad_angle = math.radians(self.hue)
@@ -448,107 +448,17 @@ class ColorWheelWidget(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._is_dragging = True
-            self._update_from_pos(event.position() if hasattr(event, "position") else event.pos())
+            self._update_from_pos(event.position())
             event.accept()
 
     def mouseMoveEvent(self, event):
         if self._is_dragging:
-            self._update_from_pos(event.position() if hasattr(event, "position") else event.pos())
+            self._update_from_pos(event.position())
             event.accept()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._is_dragging = False
-            event.accept()
-
-
-# -----------------------------------------------------------------------------
-# Eyedropper Screen Grabber Overlay
-# -----------------------------------------------------------------------------
-
-class EyedropperOverlay(QWidget):
-    """Full-screen interactive overlay capturing exact screen pixels."""
-
-    colorPicked = Signal(Color)
-
-    def __init__(self, parent=None):
-        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setCursor(Qt.CrossCursor)
-        self.setMouseTracking(True)
-        self._screen_pixmap = None
-        self._current_pos = QPoint(0, 0)
-
-    def grab_and_show(self):
-        screen = QGuiApplication.primaryScreen()
-        if screen:
-            self._screen_pixmap = screen.grabWindow(0)
-            self.setGeometry(screen.geometry())
-        self.showFullScreen()
-        self.grabMouse()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        pos = self._current_pos
-        lx = pos.x() + 20
-        ly = pos.y() + 20
-
-        if lx + 90 > self.width():
-            lx = pos.x() - 100
-        if ly + 90 > self.height():
-            ly = pos.y() - 100
-
-        sample_color = QColor("#000000")
-        if self._screen_pixmap:
-            img = self._screen_pixmap.toImage()
-            if 0 <= pos.x() < img.width() and 0 <= pos.y() < img.height():
-                sample_color = img.pixelColor(pos.x(), pos.y())
-
-        loupe_rect = QRectF(lx, ly, 80, 80)
-        path = QPainterPath()
-        path.addRoundedRect(loupe_rect, 40, 40)
-
-        painter.setBrush(sample_color)
-        painter.setPen(QPen(QColor("#FFFFFF"), 2.0))
-        painter.drawPath(path)
-
-        badge_rect = QRectF(lx - 10, ly + 86, 100, 18)
-        painter.setBrush(QColor("#1A1C23"))
-        painter.setPen(QPen(QColor(COLOR_BORDER), 1.0))
-        painter.drawRoundedRect(badge_rect, 4, 4)
-
-        painter.setPen(QColor("#FFFFFF"))
-        painter.setFont(QApplication.font())
-        painter.drawText(badge_rect, Qt.AlignCenter, sample_color.name().upper())
-        painter.end()
-
-    def mouseMoveEvent(self, event):
-        self._current_pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
-        self.update()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
-            sample_color = QColor("#000000")
-            if self._screen_pixmap:
-                img = self._screen_pixmap.toImage()
-                if 0 <= pos.x() < img.width() and 0 <= pos.y() < img.height():
-                    sample_color = img.pixelColor(pos.x(), pos.y())
-            self.releaseMouse()
-            self.close()
-            self.colorPicked.emit(Color.from_any(sample_color))
-            event.accept()
-        elif event.button() == Qt.RightButton:
-            self.releaseMouse()
-            self.close()
-            event.accept()
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
-            self.releaseMouse()
-            self.close()
             event.accept()
 
 
@@ -564,12 +474,12 @@ class ColorPickerDialog(QDialog):
     def __init__(self, initial_color=None, parent=None):
         super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #282828;
-                border: 1px solid #1C1C1C;
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {COLOR_BG_PANEL};
+                border: 1px solid {COLOR_BORDER_LIGHT};
                 border-radius: 5px;
-            }
+            }}
         """)
         self.setFixedWidth(190)
 
@@ -580,6 +490,9 @@ class ColorPickerDialog(QDialog):
         self.alpha = self.current_color.a
         self.mode = "HSL"  # Default to HSL like Blender
         self._updating = False
+        self._color_before_eyedropper = None  # set while the eyedropper is active
+        self._screen_snapshots = {}
+        self._swallow_next_release = False
 
         self._build_ui()
         self._set_mode("HSL")
@@ -653,22 +566,21 @@ class ColorPickerDialog(QDialog):
         self.hex_edit = QLineEdit(self.sliders_container)
         self.hex_edit.setFixedHeight(18)
         self.hex_edit.setPlaceholderText("#RRGGBBAA")
-        self.hex_edit.setStyleSheet("""
-            QLineEdit {
-                background-color: #545454;
-                color: #FFFFFF;
-                border: 1px solid #383838;
+        self.hex_edit.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: {COLOR_BG_INPUT};
+                color: {COLOR_TEXT_PRIMARY};
+                border: 1px solid {COLOR_BORDER};
                 border-top-left-radius: 3px;
                 border-top-right-radius: 3px;
                 border-bottom-left-radius: 0px;
                 border-bottom-right-radius: 0px;
                 padding: 1px 4px;
                 font-size: 11px;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            }
-            QLineEdit:focus {
-                border-color: #4772B3;
-            }
+            }}
+            QLineEdit:focus {{
+                border-color: {COLOR_BORDER_FOCUS};
+            }}
         """)
         self.hex_edit.textEdited.connect(self._on_hex_edited)
 
@@ -697,26 +609,26 @@ class ColorPickerDialog(QDialog):
         self.btn_eyedropper.setFixedSize(22, 37)
         self.btn_eyedropper.setCursor(Qt.PointingHandCursor)
         self.btn_eyedropper.setToolTip("Sample screen color (Eyedropper)\nShortcut: E")
-        self.btn_eyedropper.setStyleSheet("""
-            QPushButton {
-                background-color: #545454;
-                border: 1px solid #383838;
+        self.btn_eyedropper.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLOR_BG_ELEVATED};
+                border: 1px solid {COLOR_BORDER};
                 border-radius: 3px;
                 padding: 2px;
-            }
-            QPushButton:hover {
-                background-color: #5E5E5E;
-                border-color: #4772B3;
-            }
-            QPushButton:pressed {
-                background-color: #3E3E3E;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {COLOR_BG_HOVER};
+                border-color: {COLOR_HIGHLIGHT};
+            }}
+            QPushButton:pressed {{
+                background-color: {COLOR_BG_INPUT};
+            }}
         """)
         pipette_pix = QPixmap(18, 18)
         pipette_pix.fill(Qt.transparent)
         pp = QPainter(pipette_pix)
         pp.setRenderHint(QPainter.Antialiasing)
-        pp.setPen(QPen(QColor("#FFFFFF"), 1.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        pp.setPen(QPen(QColor(COLOR_TEXT_PRIMARY), 1.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
 
         pp.drawLine(QPointF(11.5, 5.5), QPointF(6.5, 10.5))
         pp.drawLine(QPointF(13.0, 7.0), QPointF(8.0, 12.0))
@@ -737,16 +649,15 @@ class ColorPickerDialog(QDialog):
 
     def _set_mode(self, mode: str):
         self.mode = mode
-        base_style = """
-            QPushButton {
+        base_style = f"""
+            QPushButton {{
                 font-size: 11px;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                border: 1px solid #383838;
-            }
+                border: 1px solid {COLOR_BORDER};
+            }}
         """
         def get_btn_style(is_active, position):
-            bg = "#4772B3" if is_active else "#545454"
-            col = "#FFFFFF" if is_active else "#D0D0D0"
+            bg = COLOR_HIGHLIGHT if is_active else COLOR_BG_ELEVATED
+            col = COLOR_TEXT_INVERSE if is_active else COLOR_TEXT_SECONDARY
             radius_style = ""
             if position == "left":
                 radius_style = "border-top-left-radius: 3px; border-bottom-left-radius: 3px; border-right: none;"
@@ -762,7 +673,7 @@ class ColorPickerDialog(QDialog):
                     {radius_style}
                 }}
                 QPushButton:hover {{
-                    background-color: {'#527DC2' if is_active else '#5E5E5E'};
+                    background-color: {COLOR_HIGHLIGHT_HOVER if is_active else COLOR_BG_HOVER};
                 }}
             """
 
@@ -893,15 +804,18 @@ class ColorPickerDialog(QDialog):
         self._sync_ui()
         self.colorChanged.emit(self.current_color)
 
+    def _apply_color(self, color: "Color"):
+        """Show `color` in every control without emitting colorChanged."""
+        self.current_color = color
+        self.hue, self.sat_hsv, self.val = rgb_to_hsv(color.r, color.g, color.b)
+        _, self.sat_hsl, self.lit = rgb_to_hsl(color.r, color.g, color.b)
+        self.alpha = color.a
+        self._sync_ui()
+
     def _on_hex_edited(self, text: str):
         if self._updating:
             return
-        parsed = Color.from_any(text)
-        self.current_color = parsed
-        self.hue, self.sat_hsv, self.val = rgb_to_hsv(parsed.r, parsed.g, parsed.b)
-        _, self.sat_hsl, self.lit = rgb_to_hsl(parsed.r, parsed.g, parsed.b)
-        self.alpha = parsed.a
-        self._sync_ui()
+        self._apply_color(Color.from_any(text))
         self.colorChanged.emit(self.current_color)
 
     def _copy_color(self):
@@ -913,31 +827,99 @@ class ColorPickerDialog(QDialog):
     def _paste_color(self):
         cb = QApplication.clipboard()
         if cb:
-            txt = cb.text().strip()
-            parsed = Color.from_any(txt)
-            self.current_color = parsed
-            self.hue, self.sat_hsv, self.val = rgb_to_hsv(parsed.r, parsed.g, parsed.b)
-            _, self.sat_hsl, self.lit = rgb_to_hsl(parsed.r, parsed.g, parsed.b)
-            self.alpha = parsed.a
-            self._sync_ui()
+            self._apply_color(Color.from_any(cb.text().strip()))
             self.colorChanged.emit(self.current_color)
+
+    # -- Eyedropper ---------------------------------------------------------
+    # The dialog is a popup, which already receives every mouse event (that is
+    # how a click outside closes it), so it must not grab or release the mouse
+    # itself: releasing would also drop the popup's own grab. While active, an
+    # application event filter takes the mouse events meant for this dialog:
+    # moves preview the color under the cursor, left click picks it, right
+    # click or Escape restores the color from before. The release that ends the
+    # pick is swallowed too, so it cannot click the control under the cursor.
 
     def _start_eyedropper(self):
-        self.hide()
-        overlay = EyedropperOverlay()
-        def on_picked(col: Color):
-            self.current_color = col
-            self.hue, self.sat_hsv, self.val = rgb_to_hsv(col.r, col.g, col.b)
-            _, self.sat_hsl, self.lit = rgb_to_hsl(col.r, col.g, col.b)
-            self.alpha = col.a
-            self._sync_ui()
-            self.colorChanged.emit(self.current_color)
-            self.show()
+        if self._is_eyedropping():
+            return
+        self._color_before_eyedropper = self.current_color
+        self._screen_snapshots = {}
+        QApplication.instance().installEventFilter(self)
+        QGuiApplication.setOverrideCursor(Qt.CrossCursor)
 
-        overlay.colorPicked.connect(on_picked)
-        overlay.grab_and_show()
+    def _stop_eyedropper(self):
+        if not self._is_eyedropping():
+            return
+        QGuiApplication.restoreOverrideCursor()
+        self._color_before_eyedropper = None
+        self._screen_snapshots = {}
+        self._swallow_next_release = True
+
+    def _is_eyedropping(self) -> bool:
+        return self._color_before_eyedropper is not None
+
+    def _sample_screen(self, global_pos: QPoint) -> "Color":
+        """Color of the screen pixel at `global_pos`, keeping the current alpha."""
+        screen = QGuiApplication.screenAt(global_pos)
+        if screen is None:
+            return self.current_color
+        if screen not in self._screen_snapshots:
+            self._screen_snapshots[screen] = screen.grabWindow(0).toImage()
+        snapshot = self._screen_snapshots[screen]
+        geometry = screen.geometry()
+        pixels_per_point = snapshot.width() / geometry.width()
+        x = int((global_pos.x() - geometry.x()) * pixels_per_point)
+        y = int((global_pos.y() - geometry.y()) * pixels_per_point)
+        if not (0 <= x < snapshot.width() and 0 <= y < snapshot.height()):
+            return self.current_color
+        sampled = Color.from_any(snapshot.pixelColor(x, y))
+        sampled.a = self.alpha
+        return sampled
+
+    def eventFilter(self, watched, event):
+        if not isinstance(watched, QWidget) or watched.window() is not self:
+            return False
+        event_type = event.type()
+        if event_type == QEvent.MouseButtonRelease and self._swallow_next_release:
+            self._swallow_next_release = False
+            QApplication.instance().removeEventFilter(self)
+            return True
+        if not self._is_eyedropping():
+            return False
+        if event_type == QEvent.MouseMove:
+            self._apply_color(self._sample_screen(event.globalPosition().toPoint()))
+            return True
+        if event_type in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            if event.button() == Qt.LeftButton:
+                picked = self._sample_screen(event.globalPosition().toPoint())
+                self._stop_eyedropper()
+                self._apply_color(picked)
+                self.colorChanged.emit(self.current_color)
+            else:
+                self._cancel_eyedropper()
+            return True
+        if event_type == QEvent.MouseButtonRelease:
+            return True
+        return False
+
+    def _cancel_eyedropper(self):
+        previous = self._color_before_eyedropper
+        self._stop_eyedropper()
+        self._apply_color(previous)
+
+    def hideEvent(self, event):
+        # Closing mid-pick must not leave the crosshair cursor or the filter behind.
+        if self._is_eyedropping():
+            self._cancel_eyedropper()
+        QApplication.instance().removeEventFilter(self)
+        self._swallow_next_release = False
+        super().hideEvent(event)
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self._is_eyedropping():
+            self._cancel_eyedropper()
+            event.accept()
+            return
         if event.modifiers() & Qt.ControlModifier:
             if event.key() == Qt.Key_C:
                 self._copy_color()
@@ -959,18 +941,6 @@ class ColorPickerDialog(QDialog):
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu {
-                background-color: #282828;
-                color: #FFFFFF;
-                border: 1px solid #1C1C1C;
-                border-radius: 4px;
-                padding: 4px;
-            }
-            QMenu::item:selected {
-                background-color: #4772B3;
-            }
-        """)
         act_copy = menu.addAction("Copy Color (Ctrl+C)")
         act_paste = menu.addAction("Paste Color (Ctrl+V)")
         act_eyedrop = menu.addAction("Eyedropper (E)")

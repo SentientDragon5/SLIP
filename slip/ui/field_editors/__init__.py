@@ -5,7 +5,7 @@ SLIP UI Field Editors Package: Standardized property field editors.
 from slip.ui.field_editors.slider import Slider, FloatSliderSpinBox, _FloatCallable
 from slip.ui.field_editors.color_picker import (
     Color, ColorPickerDialog, ColorWheelWidget,
-    ValueBarWidget, EyedropperOverlay, rgb_to_hsv, hsv_to_rgb, rgb_to_hsl, hsl_to_rgb
+    ValueBarWidget, rgb_to_hsv, hsv_to_rgb, rgb_to_hsl, hsl_to_rgb
 )
 from slip.ui.field_editors.color_box import ColorPickerBox, ColorBox, ColorButton
 from slip.ui.field_editors.spinbox import (
@@ -24,7 +24,6 @@ __all__ = [
     "ColorPickerDialog",
     "ColorWheelWidget",
     "ValueBarWidget",
-    "EyedropperOverlay",
     "ColorPickerBox",
     "ColorBox",
     "ColorButton",

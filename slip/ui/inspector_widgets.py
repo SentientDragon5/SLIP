@@ -166,7 +166,7 @@ def inspector_row(label: str, field: QWidget, reset_btn: QPushButton = None, too
     lbl = QLabel(label)
     lbl.setFixedWidth(ROW_LABEL_WIDTH)
     lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-    lbl.setStyleSheet("color: #8E95A5; font-size: 11px; padding-top: 3px;")
+    lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px; padding-top: 3px;")
     lbl.setContextMenuPolicy(Qt.CustomContextMenu)
     lbl.customContextMenuRequested.connect(lambda pos, l=lbl, f=field, r=reset_btn: _show_property_menu(l, f, r))
     if tooltip:

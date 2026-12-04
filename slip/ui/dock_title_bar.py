@@ -45,10 +45,10 @@ class DockTabBarFilter(QObject):
 
         if event.type() == QEvent.MouseButtonPress:
             if event.button() == Qt.LeftButton:
-                self._press_pos = event.pos()
-                self._tab_idx = watched.tabAt(event.pos())
+                self._press_pos = event.position().toPoint()
+                self._tab_idx = watched.tabAt(event.position().toPoint())
             elif event.button() == Qt.RightButton:
-                idx = watched.tabAt(event.pos())
+                idx = watched.tabAt(event.position().toPoint())
                 if idx >= 0:
                     dock = self._find_dock_by_title(watched.tabText(idx))
                     if dock:
@@ -57,7 +57,7 @@ class DockTabBarFilter(QObject):
 
         elif event.type() == QEvent.MouseButtonDblClick:
             if event.button() == Qt.LeftButton:
-                idx = watched.tabAt(event.pos())
+                idx = watched.tabAt(event.position().toPoint())
                 if idx >= 0:
                     dock = self._find_dock_by_title(watched.tabText(idx))
                     if dock:
@@ -67,10 +67,10 @@ class DockTabBarFilter(QObject):
 
         elif event.type() == QEvent.MouseMove:
             if (event.buttons() & Qt.LeftButton) and self._press_pos is not None and self._tab_idx >= 0:
-                dist = (event.pos() - self._press_pos).manhattanLength()
+                dist = (event.position().toPoint() - self._press_pos).manhattanLength()
                 # If dragged vertically out of tab bar or moved significantly
                 tab_rect = watched.rect()
-                is_outside = not tab_rect.adjusted(-5, -15, 5, 15).contains(event.pos())
+                is_outside = not tab_rect.adjusted(-5, -15, 5, 15).contains(event.position().toPoint())
                 if dist > 20 or is_outside:
                     dock = self._find_dock_by_title(watched.tabText(self._tab_idx))
                     if dock:

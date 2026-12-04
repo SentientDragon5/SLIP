@@ -29,6 +29,7 @@ def main(argv=None):
     args, _ = parser.parse_known_args(argv)
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setOrganizationName("SLIP")
     app.setApplicationName("SLIP")
     apply_theme(app)
 

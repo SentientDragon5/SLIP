@@ -102,7 +102,7 @@ def is_project_script(ref: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def _trust_settings() -> QSettings:
-    return QSettings("SLIP", "SLIP")
+    return QSettings()
 
 
 def file_digest(path: Path) -> str:

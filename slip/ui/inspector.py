@@ -29,7 +29,8 @@ from slip.ui.variables_panel import render_thumbnail
 from slip.ui.theme import (
     COLOR_BG_ELEVATED, COLOR_BG_INPUT, COLOR_BORDER, COLOR_HIGHLIGHT,
     COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
-    COLOR_THUMB_BG, BUTTON_STYLE, BUTTON_PRIMARY_STYLE
+    COLOR_THUMB_BG, BUTTON_STYLE, BUTTON_PRIMARY_STYLE,
+    COLOR_ACCENT_HOVER, COLOR_BORDER_LIGHT, COLOR_CAUTION, COLOR_HIGHLIGHT_MUTED,
 )
 
 BIT_DEPTH_LABELS = {"8-bit": 8, "16-bit": 16, "32-bit Float": 32}
@@ -256,7 +257,7 @@ class Inspector(QWidget):
         ol.addWidget(inspector_row("Color Space", self.out_colorspace_combo, self.out_colorspace_reset))
 
         self.out_format_warn = QLabel()
-        self.out_format_warn.setPixmap(get_pixmap("warning", "#E5A640", 14))
+        self.out_format_warn.setPixmap(get_pixmap("warning", COLOR_CAUTION, 14))
         self.out_format_warn.setToolTip("Manual format overridden by the layer stack")
         self.out_format_warn.setFixedSize(16, 16)
         self.out_format_warn.hide()
@@ -441,7 +442,7 @@ class Inspector(QWidget):
             self.description_lbl.setVisible(not is_multi and bool(self.description_lbl.text()))
             if is_multi:
                 self.badge_lbl.setText(f"{len(valid_layers)} Layers")
-                self.badge_lbl.setStyleSheet("color: #4C8BF5; font-size: 10px; font-weight: 700; background: #1B2940; padding: 2px 6px; border-radius: 3px; border: 1px solid #314C74;")
+                self.badge_lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 10px; font-weight: 700; background: {COLOR_HIGHLIGHT_MUTED}; padding: 2px 6px; border-radius: 3px; border: 1px solid {COLOR_ACCENT_HOVER};")
             else:
                 self.badge_lbl.setText("Layer")
                 self.badge_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-weight: 500; background: transparent; border: none; padding: 0px;")
@@ -793,8 +794,8 @@ class Inspector(QWidget):
         fg = "#000000" if lum > 128 else "#FFFFFF"
         self.out_color_btn.setText(f" {h} ")
         self.out_color_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {h}; color: {fg}; font-weight: 600; border: 1px solid #363A48; border-radius: 3px; padding: 4px; }} "
-            f"QPushButton:disabled {{ background-color: #22242B; color: #555968; border: 1px solid #2B2E37; }}"
+            f"QPushButton {{ background-color: {h}; color: {fg}; font-weight: 600; border: 1px solid {COLOR_BORDER_LIGHT}; border-radius: 3px; padding: 4px; }} "
+            f"QPushButton:disabled {{ background-color: {COLOR_BG_ELEVATED}; color: {COLOR_TEXT_MUTED}; border: 1px solid {COLOR_BORDER}; }}"
         )
 
     def _on_export_output_clicked(self):

@@ -170,14 +170,14 @@ class VariableCardBase(QFrame):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self._drag_start_pos = event.pos()
+            self._drag_start_pos = event.position().toPoint()
             self._dragging = False
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if not (event.buttons() & Qt.LeftButton) or not self._drag_start_pos:
             return
-        if (event.pos() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
+        if (event.position().toPoint() - self._drag_start_pos).manhattanLength() < QApplication.startDragDistance():
             return
         self._dragging = True
         drag = QDrag(self)
@@ -190,7 +190,7 @@ class VariableCardBase(QFrame):
         if event.button() == Qt.LeftButton and self._drag_start_pos is not None:
             # Only a press+release inside the card selects it. Dragging the card
             # as a prefab (or releasing outside) must not change the view.
-            if not self._dragging and self.rect().contains(event.pos()):
+            if not self._dragging and self.rect().contains(event.position().toPoint()):
                 self._emit_selected()
             self._drag_start_pos = None
             self._dragging = False

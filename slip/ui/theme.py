@@ -27,6 +27,7 @@ COLOR_HIGHLIGHT = "#4C8BF5"        # Primary studio blue accent
 COLOR_HIGHLIGHT_HOVER = "#5E98F8"  # Slightly brighter on hover
 COLOR_HIGHLIGHT_MUTED = "#222D40"  # Subtle blue tint for active tab/selection backgrounds
 COLOR_SELECTION = "#263B59"        # Soft blue-slate selection background
+COLOR_VALUE_FILL = "#4772B3"       # Filled portion of slider / value bars
 
 # Status & Diagnostic Colors
 COLOR_SUCCESS = "#4EAA79"          # Soft muted green for valid states
@@ -34,6 +35,7 @@ COLOR_WARNING = "#E56872"          # Soft coral red for errors / warnings
 COLOR_WARNING_BG = "#2B1A20"       # Background for error badges / panels
 COLOR_WARNING_BORDER = "#5C2630"   # Border for error badges
 COLOR_INFO = "#E5C07B"             # Warm amber for unapplied / modified states
+COLOR_CAUTION = "#E5A640"          # Orange for cautions (lossy format, override notes)
 
 # Typography Tokens
 COLOR_TEXT_PRIMARY = "#E4E7EE"     # High-contrast readable off-white

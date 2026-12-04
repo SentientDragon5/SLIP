@@ -15,7 +15,8 @@ from slip.ui.icons import get_icon
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_FOCUS,
     COLOR_TEXT_PRIMARY, COLOR_TEXT_MUTED, COLOR_TEXT_SECONDARY,
-    ICON_BUTTON_STYLE
+    ICON_BUTTON_STYLE,
+    COLOR_BG_HOVER, COLOR_BORDER_LIGHT,
 )
 
 
@@ -42,11 +43,11 @@ class TextField(QLineEdit):
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             }}
             QLineEdit:hover {{
-                border-color: #454958;
+                border-color: {COLOR_BORDER_LIGHT};
             }}
             QLineEdit:focus {{
                 border-color: {COLOR_BORDER_FOCUS};
-                background-color: #20222A;
+                background-color: {COLOR_BG_HOVER};
             }}
         """)
 

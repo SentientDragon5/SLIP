@@ -76,7 +76,7 @@ class ChatSettings:
 
     @classmethod
     def load(cls) -> "ChatSettings":
-        stored = QSettings("SLIP", "SLIP")
+        stored = QSettings()
         defaults = cls()
         model = str(stored.value("chat/model", defaults.model))
         return cls(
@@ -87,7 +87,7 @@ class ChatSettings:
         )
 
     def save(self):
-        stored = QSettings("SLIP", "SLIP")
+        stored = QSettings()
         stored.setValue("chat/model", self.model)
         stored.setValue("chat/max_image_size", self.max_image_size)
         stored.setValue("chat/rescale_percent", self.rescale_percent)

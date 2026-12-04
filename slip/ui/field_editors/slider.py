@@ -16,7 +16,11 @@ Features:
 from PySide6.QtCore import Qt, Signal, QRectF, QPointF
 from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont, QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import QWidget, QLineEdit, QSizePolicy
-from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_BORDER, COLOR_BG_INPUT
+from slip.ui.theme import (
+    COLOR_HIGHLIGHT, COLOR_BORDER, COLOR_BORDER_LIGHT, COLOR_BORDER_FOCUS, COLOR_BG_INPUT, COLOR_BG_ELEVATED,
+    COLOR_VALUE_FILL, COLOR_TEXT_PRIMARY, COLOR_TEXT_INVERSE,
+)
+from slip.ui.field_editors.scrub import SLIDER_PIXELS_PER_RANGE, fine_factor
 
 
 class _FloatCallable(float):
@@ -41,7 +45,7 @@ class Slider(QWidget):
         suffix: str = "",
         corner_mode: str = "all",
         height: int | None = None,
-        fill_color: QColor | str = "#4772B3",
+        fill_color: QColor | str = COLOR_VALUE_FILL,
         bg_color: QColor | str | None = None,
         parent=None,
     ):
@@ -57,12 +61,12 @@ class Slider(QWidget):
         is_stacked = corner_mode in ("top", "bottom", "none")
         self._decimals = int(3 if is_stacked else 2) if decimals is None else int(decimals)
         actual_height = int(18 if is_stacked else 22) if height is None else int(height)
-        actual_bg = ("#545454" if is_stacked else "#2B2D35") if bg_color is None else bg_color
+        actual_bg = COLOR_BG_ELEVATED if bg_color is None else bg_color
 
         self._val = float(default_val)
         self._fill_color = QColor(fill_color)
         self._bg_color = QColor(actual_bg)
-        self._border_color = QColor("#383838" if is_stacked else "#22242B")
+        self._border_color = QColor(COLOR_BORDER)
         self._hover = False
         self._is_dragging = False
         self._drag_start_x = 0.0
@@ -78,7 +82,7 @@ class Slider(QWidget):
         self.line_edit.setStyleSheet(f"""
             QLineEdit {{
                 background-color: {COLOR_BG_INPUT};
-                color: #FFFFFF;
+                color: {COLOR_TEXT_PRIMARY};
                 border: 1px solid {COLOR_HIGHLIGHT};
                 border-radius: 3px;
                 padding: 0 4px;
@@ -206,19 +210,19 @@ class Slider(QWidget):
             p.restore()
 
         # 3. 1px border
-        border_c = QColor("#4C8BF5") if self._is_dragging else (QColor("#454958") if self._hover else self._border_color)
+        border_c = QColor(COLOR_BORDER_FOCUS) if self._is_dragging else (QColor(COLOR_BORDER_LIGHT) if self._hover else self._border_color)
         p.strokePath(path, QPen(border_c, 1.0))
 
         # 4. Text Display
         # Label on left if present
         if self._label:
             p.setFont(QFont("-apple-system, BlinkMacSystemFont, Segoe UI, Roboto", 8, QFont.Bold))
-            p.setPen(QColor("#E1E4EA"))
+            p.setPen(QColor(COLOR_TEXT_PRIMARY))
             p.drawText(QRectF(8, 0, 50, h), Qt.AlignLeft | Qt.AlignVCenter, self._label)
 
         # Value text on right (or centered if no label)
         p.setFont(QFont("-apple-system, BlinkMacSystemFont, Segoe UI, Roboto", 8, QFont.DemiBold))
-        p.setPen(QColor("#FFFFFF"))
+        p.setPen(QColor(COLOR_TEXT_INVERSE))
 
         if self._decimals == 0:
             val_str = f"{int(round(self._val))}{self._suffix}"
@@ -240,7 +244,7 @@ class Slider(QWidget):
         if event.button() == Qt.LeftButton:
             self.setFocus()
             self._is_dragging = True
-            pos = event.position() if hasattr(event, "position") else event.pos()
+            pos = event.position()
             self._drag_start_x = pos.x()
             self._drag_start_val = self._val
             self.update()
@@ -248,14 +252,11 @@ class Slider(QWidget):
 
     def mouseMoveEvent(self, event):
         if self._is_dragging:
-            pos = event.position() if hasattr(event, "position") else event.pos()
+            pos = event.position()
             dx = pos.x() - self._drag_start_x
             span = self._max - self._min if self._max > self._min else 1.0
 
-            # Normal: ~200px across full range; Shift: 0.1x fine scrub
-            speed = 0.1 if (event.modifiers() & Qt.ShiftModifier) else 1.0
-            step = (span / 200.0) * speed
-            new_val = self._drag_start_val + dx * step
+            new_val = self._drag_start_val + dx * span / SLIDER_PIXELS_PER_RANGE * fine_factor(event.modifiers())
 
             # Ctrl: Snap to step
             if event.modifiers() & Qt.ControlModifier:

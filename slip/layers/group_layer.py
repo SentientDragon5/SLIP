@@ -9,6 +9,7 @@ from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row
 from slip.layers.properties import Prop
+from slip.ui.theme import COLOR_TEXT_SECONDARY
 
 
 class GroupLayer(TransformLayer):
@@ -73,7 +74,7 @@ class GroupLayer(TransformLayer):
         layout.addWidget(inspector_header("Group Info"))
 
         count_lbl = QLabel(f"{len(self.layers)} child layer(s)")
-        count_lbl.setStyleSheet("color: #8E95A5; font-size: 11px;")
+        count_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
         layout.addWidget(inspector_row("Contents", count_lbl))
 
         # Include standard Transform controls (Position, Rotation, Scale)

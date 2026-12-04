@@ -5,10 +5,6 @@ Each section lists what it needs ("Needs") so prerequisites land first.
 
 Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert/reapply history (`chat_hist.yaml`) are separate stacks and stay separate. Anything new that edits the document (gizmo, strokes, preferences that live in the project) goes on the document stack only.
 
-## 1. Foundations (unblock everything below)
-- [ ] Tests use temporary QSettings: closing the main window in tests currently overwrites the user's saved layout.
-- [ ] Fix the `QMouseEvent.pos()` deprecations (`position().toPoint()`) in `variables_panel.py` and the tests.
-
 ## 2. Preferences
 Every preference has a declared default (like `Prop`), is saved only when it differs, and lives in one of two YAML files.
 - [ ] Declare preferences once (key, default, description, range, scope) so the window, validation and saving come from one list, the same way `PROPERTIES` drives the inspector.
@@ -27,7 +23,6 @@ Needed by: draw layers (pixels need a `textures/` folder).
 - [ ] Rotated-quad edge parity: Qt and the GPU disagree on one or two outer edge pixels of a rotated image (pre-existing; the tests allow two pixels).
 
 ## 5. Procedural layers on the GPU
-Needs: 1.
 - [ ] Generator pass (today the rect renders its image on the CPU and the GPU draws it as a quad): a shader computes color in layer-local coordinates, then blends with the quad's blend code (move the blend functions into `common.glsl` so both use them).
 - [ ] Bind generator uniforms from `PROPERTIES` (`u_<name>`) instead of one hand-written binder per layer.
 - [ ] `ProceduralLayer(TransformLayer)` base: size (default the document frame, like Crop), fill color, feather; NumPy CPU oracle and parity test per layer.
@@ -41,7 +36,7 @@ The point of subtextures: combine draw textures with procedural textures (e.g. a
 - [ ] Add `Add`, `Subtract`, `Difference` and `Clip` (destination-in: keep what is below only where this layer has alpha), on both QPainter and the GPU blend shader, with parity tests. `Clip` covers cutouts until masks exist.
 
 ## 7. Draw layer
-Needs: 1, 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for tools, Substance Painter for tool settings.
+Needs: 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for tools, Substance Painter for tool settings.
 - [ ] Canvas tool system: active tool, tool options bar (size, foreground/background color via `ColorPickerBox` / `ColorPickerDialog`, X swaps them, Alt eyedropper), shortcuts active only while the canvas has focus, brush cursor.
 - [ ] Pixel storage in layer space, not canvas space: the layer has its own pixel format, resolution (pixels per document unit, relative to the canvas or absolute) and origin. Changing the resolution resamples in place without moving the drawing; resizing the canvas does not move it either.
 - [ ] Unbounded canvas: store pixels in tiles that are created when painted, so a draw layer can grow past the canvas in any direction (infinite canvas). Saved as tiles or a cropped PNG plus origin in `textures/`.
@@ -59,6 +54,7 @@ Needs: 1, 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for to
 - [ ] Bind layer fields to project variables; reference them in fields as `$variable`.
 
 ## 10. Custom layer workflow
+- [ ] Custom layers in the documentation viewer: their fields (`PROPERTIES`) and actions should appear in the Layer Reference like built-in layers (project and library scripts, read statically without running untrusted code).
 - [ ] Custom layers in the Add Layer menu / quick-add palette (today they are added through YAML or the chat).
 - [ ] Code viewer tab beside the Canvas for custom layer scripts (for now: Open in VS Code).
 - [ ] Layer packages from a git repo (system-wide or per project), and a way to make a git repo from a group of scripts.
@@ -95,10 +91,3 @@ Needs: 1, 3 (`textures/`), 6 is useful for combining. Reference: Aseprite for to
 - [ ] Bump `slip/__init__.py` (now `0.1.0`), show the version in the title bar / About.
 - [ ] README: feature list, layer list, prerequisites (OpenGL 3.3, optional Gemini key), project-folder format.
 - [ ] Add a release section to `history.md`, tag, attach `slip.exe` to a GitHub release.
-
-
-To sort:
-- currently custom layers are not showing up in documentation. the fields and parameters should be able to be viewed thru the documentation viewer.
-- the sensitivity on dragging a number or slider (any of them) is too high.
-- the color wheel's background of the menu is inconsistant with the theme of the project. lets review how the theme works, fix this instance and any other spots that could have issues.
-- the canvas is missing some classic features of canvases, such as how photoshop does the ruler to view size on sides.

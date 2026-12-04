@@ -19,14 +19,15 @@ from slip.ui.icons import get_layer_pixmap
 from slip.ui.theme import (
     COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER,
     COLOR_BORDER, COLOR_BORDER_FOCUS, COLOR_HIGHLIGHT,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED
+    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
+    COLOR_BORDER_LIGHT, COLOR_TEXT_INVERSE,
 )
 
 
 PALETTE_STYLE = f"""
 QDialog {{
     background-color: {COLOR_BG_PANEL};
-    border: 1px solid #383D4A;
+    border: 1px solid {COLOR_BORDER_LIGHT};
     border-radius: 8px;
 }}
 QLineEdit {{
@@ -58,7 +59,7 @@ QListWidget::item:hover {{
 }}
 QListWidget::item:selected {{
     background-color: {COLOR_BG_ELEVATED};
-    color: #FFFFFF;
+    color: {COLOR_TEXT_INVERSE};
 }}
 """
 

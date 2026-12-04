@@ -86,7 +86,7 @@ class SlipMainWindow(QMainWindow):
 
         # Document File State & Dirty Tracking
         self.current_project_path: str | None = None
-        self.settings = QSettings("SLIP", "SLIP")
+        self.settings = QSettings()
         self._update_window_title()
 
         # VS Code-Style Quick-Add Layer Command Palette (Ctrl+Shift+A)
@@ -656,7 +656,7 @@ class SlipMainWindow(QMainWindow):
         corner_layout.addLayout(export_btn_row)
 
         self.export_path_lbl = QLabel(self)
-        self.export_path_lbl.setStyleSheet("color: #717686; font-size: 10px; background: transparent;")
+        self.export_path_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; background: transparent;")
         self.export_path_lbl.setAlignment(Qt.AlignRight)
         corner_layout.addWidget(self.export_path_lbl, 0, Qt.AlignRight)
 
@@ -709,6 +709,11 @@ class SlipMainWindow(QMainWindow):
         self.act_snap.setChecked(True)
         self.act_snap.setShortcut(QKeySequence("Ctrl+Shift+;"))
         self.act_snap.toggled.connect(self._toggle_snapping)
+        self.act_rulers = self.view_menu.addAction("&Rulers")
+        self.act_rulers.setCheckable(True)
+        self.act_rulers.setChecked(True)
+        self.act_rulers.setShortcut(QKeySequence("Ctrl+R"))
+        self.act_rulers.toggled.connect(self.canvas.set_rulers_visible)
 
         # Before/After comparison: bypass modes and presentation modes.
         self.view_menu.addSeparator()

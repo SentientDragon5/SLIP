@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBu
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_LIGHT,
-    COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY
+    COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
+    COLOR_HIGHLIGHT_MUTED,
 )
 from slip.ui.field_editors.spinbox import DraggableDoubleSpinBox
 
@@ -93,7 +94,7 @@ class Vector2Edit(QWidget):
     def _update_link(self):
         icon = "chain_linked" if self.is_locked else "chain_unlinked"
         color = COLOR_HIGHLIGHT if self.is_locked else COLOR_TEXT_SECONDARY
-        bg = "#232938" if self.is_locked else "transparent"
+        bg = COLOR_HIGHLIGHT_MUTED if self.is_locked else "transparent"
         border = COLOR_HIGHLIGHT if self.is_locked else COLOR_BORDER
         self.link_btn.setIcon(get_icon(icon, color, 14))
         self.link_btn.setToolTip(f"Lock Aspect Ratio ({'Locked' if self.is_locked else 'Unlocked'})")

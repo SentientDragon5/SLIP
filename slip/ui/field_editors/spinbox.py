@@ -6,15 +6,17 @@ from PySide6.QtCore import Qt, QPoint, QEvent
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QDoubleSpinBox, QSpinBox
 
+from slip.ui.field_editors.scrub import PIXELS_PER_STEP, COARSE_FACTOR, fine_factor
+
 
 class ScrubMixin:
     """Mixin providing Blender-style click-and-drag horizontal number scrubbing."""
 
-    def __init__(self, *args, sensitivity: float = 0.2, **kwargs):
+    def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._dragging = False
         self._drag_start_pos = QPoint()
-        self._sensitivity = sensitivity
+        self._scrub_remainder = 0.0  # drag not yet applied because it is below the field's resolution
         self.setCursor(Qt.SizeHorCursor)
         self.lineEdit().setCursor(Qt.SizeHorCursor)
         self.lineEdit().installEventFilter(self)
@@ -25,6 +27,7 @@ class ScrubMixin:
             if etype == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
                 self._drag_start_pos = event.globalPosition().toPoint()
                 self._dragging = False
+                self._scrub_remainder = 0.0
 
             elif etype == QEvent.MouseMove and (event.buttons() & Qt.LeftButton):
                 dx = event.globalPosition().toPoint().x() - self._drag_start_pos.x()
@@ -34,20 +37,14 @@ class ScrubMixin:
                     self.lineEdit().deselect()
 
                 if self._dragging and dx != 0:
-                    step = self.singleStep()
-                    if event.modifiers() & Qt.ShiftModifier:
-                        step *= 0.1
-                    elif event.modifiers() & Qt.ControlModifier:
-                        step *= 5.0
-
-                    delta = dx * step * self._sensitivity
-                    if isinstance(self, QSpinBox):
-                        idelta = int(round(delta))
-                        if idelta == 0 and dx != 0:
-                            idelta = 1 if dx > 0 else -1
-                        self.setValue(self.value() + idelta)
-                    else:
-                        self.setValue(self.value() + delta)
+                    speed = COARSE_FACTOR if event.modifiers() & Qt.ControlModifier else fine_factor(event.modifiers())
+                    self._scrub_remainder += dx / PIXELS_PER_STEP * self.singleStep() * speed
+                    resolution = 1 if isinstance(self, QSpinBox) else 10 ** -self.decimals()
+                    whole_units = int(round(self._scrub_remainder / resolution, 6))  # round off float drift before truncating
+                    if whole_units:
+                        applied = whole_units * resolution
+                        self._scrub_remainder -= applied
+                        self.setValue(self.value() + applied)
 
                     QCursor.setPos(self._drag_start_pos)
                     return True

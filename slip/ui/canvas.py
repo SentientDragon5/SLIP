@@ -16,8 +16,12 @@ from slip.ui.gizmo import TransformGizmoItem
 from slip.ui.crop_overlay import CropOverlayItem
 from slip.ui.horizon_overlay import HorizonOverlayItem
 from slip.ui.comparison import ComparisonState, ComparisonItem, comparison_layers
-from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER
+from slip.ui.theme import (
+    COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER, COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BORDER, COLOR_BORDER_LIGHT,
+    COLOR_TEXT_MUTED, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
+)
 from slip.ui.status_bar import SlipStatusBar
+from slip.ui.ruler import CanvasRuler, RULER_THICKNESS
 
 
 class CanvasEmptyOverlay(QWidget):
@@ -35,18 +39,18 @@ class CanvasEmptyOverlay(QWidget):
 
         title = QLabel("SLIP")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size: 32px; font-weight: 700; color: #E1E4EA; letter-spacing: 2px;")
+        title.setStyleSheet(f"font-size: 32px; font-weight: 700; color: {COLOR_TEXT_PRIMARY}; letter-spacing: 2px;")
         layout.addWidget(title)
 
         subtitle = QLabel("Scriptable Layered Image Processor")
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setStyleSheet("font-size: 13px; color: #717686; margin-bottom: 12px;")
+        subtitle.setStyleSheet(f"font-size: 13px; color: {COLOR_TEXT_SECONDARY}; margin-bottom: 12px;")
         layout.addWidget(subtitle)
 
         actions_box = QWidget()
         actions_box.setMinimumWidth(540)
         actions_box.setStyleSheet(
-            "background-color: #1A1C23; border: 1px solid #282A36; border-radius: 8px;"
+            f"background-color: {COLOR_BG_PANEL}; border: 1px solid {COLOR_BORDER}; border-radius: 8px;"
         )
         box_layout = QVBoxLayout(actions_box)
         box_layout.setContentsMargins(22, 20, 22, 20)
@@ -86,7 +90,7 @@ class CanvasEmptyOverlay(QWidget):
 
         hint_drop = QLabel("or drag and drop an image / project anywhere")
         hint_drop.setAlignment(Qt.AlignCenter)
-        hint_drop.setStyleSheet("font-size: 11px; color: #555A68; margin-top: 6px;")
+        hint_drop.setStyleSheet(f"font-size: 11px; color: {COLOR_TEXT_MUTED}; margin-top: 6px;")
         box_layout.addWidget(hint_drop)
 
         layout.addWidget(actions_box, alignment=Qt.AlignCenter)
@@ -112,7 +116,7 @@ class CanvasEmptyOverlay(QWidget):
 
         self.recent_box.show()
         header = QLabel("RECENT")
-        header.setStyleSheet("color: #656A7A; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; margin-top: 2px;")
+        header.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; margin-top: 2px;")
         self.recent_layout.addWidget(header)
 
         for path in existing:
@@ -185,7 +189,7 @@ class CanvasView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorViewCenter)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
         self.setObjectName("CentralWorkspace")
-        self.setBackgroundBrush(QBrush(QColor("#141519")))
+        self.setBackgroundBrush(QBrush(QColor(COLOR_BG_DARK)))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setAcceptDrops(True)
@@ -248,11 +252,35 @@ class CanvasView(QGraphicsView):
         self._throttle_timer.timeout.connect(self._post_render_request)
         self._throttle_interval_ms = 33
 
+        self.horizontal_ruler = CanvasRuler(self, Qt.Horizontal)
+        self.vertical_ruler = CanvasRuler(self, Qt.Vertical)
+        self.set_rulers_visible(True)
+
         # Welcome Menu / VS Code-Style Start Overlay
         self._empty_state = CanvasEmptyOverlay(self)
 
         if layer_tree:
             self.bind_layer_tree(layer_tree)
+
+    def set_rulers_visible(self, visible: bool):
+        self._rulers_visible = visible
+        margin = RULER_THICKNESS if visible else 0
+        self.setViewportMargins(margin, margin, 0, 0)
+        self._place_rulers()
+
+    def _place_rulers(self):
+        viewport = self.viewport().geometry()
+        show = self._rulers_visible and bool(self.layer_tree and self.layer_tree.active_output is not None)
+        self.horizontal_ruler.setGeometry(viewport.x(), viewport.y() - RULER_THICKNESS, viewport.width(), RULER_THICKNESS)
+        self.vertical_ruler.setGeometry(viewport.x() - RULER_THICKNESS, viewport.y(), RULER_THICKNESS, viewport.height())
+        self.horizontal_ruler.setVisible(show)
+        self.vertical_ruler.setVisible(show)
+
+    def drawForeground(self, painter, rect):
+        # Every viewport repaint (pan, zoom, rotate, resize) keeps the rulers in step.
+        super().drawForeground(painter, rect)
+        self.horizontal_ruler.update()
+        self.vertical_ruler.update()
 
     def get_zoom_factor(self) -> float:
         """Get the current viewport scale factor for zoom-adaptive thresholds."""
@@ -349,7 +377,7 @@ class CanvasView(QGraphicsView):
         if self._bg_rect_item is None:
             self._bg_rect_item = self.scene().addRect(
                 self._doc_rect,
-                QPen(QColor("#363A48"), 1),
+                QPen(QColor(COLOR_BORDER_LIGHT), 1),
                 bg_brush
             )
             self._bg_rect_item.setZValue(-1000)
@@ -553,13 +581,14 @@ class CanvasView(QGraphicsView):
             self._bg_rect_item.setVisible(has_output)
         if self._composite_item is not None:
             self._composite_item.setVisible(has_output)
+        self._place_rulers()
         if hasattr(self, "_empty_state"):
             if has_output:
                 self._empty_state.hide()
             elif self.isVisible():
                 self._empty_state.update_recent_projects()
                 self._empty_state.show()
-                self._empty_state.setGeometry(self.viewport().rect())
+                self._empty_state.setGeometry(self.rect())
 
     def recenter(self):
         """Reset rotation, zoom, and frame document in the viewport center."""
@@ -577,6 +606,7 @@ class CanvasView(QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._place_rulers()
         self._update_empty_state()
         if not self._has_initial_centered and self._doc_rect and self.canvas_width > 0 and self.canvas_height > 0:
             self.recenter()
@@ -632,7 +662,7 @@ class CanvasView(QGraphicsView):
     def mousePressEvent(self, event):
         if event.button() == Qt.MiddleButton:
             self._is_panning = True
-            self._pan_start = event.pos()
+            self._pan_start = event.position().toPoint()
             self.setCursor(Qt.ClosedHandCursor)
             event.accept()
             return
@@ -640,8 +670,8 @@ class CanvasView(QGraphicsView):
 
     def mouseMoveEvent(self, event):
         if self._is_panning:
-            delta = event.pos() - self._pan_start
-            self._pan_start = event.pos()
+            delta = event.position().toPoint() - self._pan_start
+            self._pan_start = event.position().toPoint()
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
             event.accept()

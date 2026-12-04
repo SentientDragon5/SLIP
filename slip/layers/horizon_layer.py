@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from slip.layers.crop_layer import CropLayer
 from slip.layers.properties import Action, Prop
 from slip.ui.inspector_widgets import inspector_action_buttons, inspector_header, inspector_property_rows
+from slip.ui.theme import COLOR_TEXT_SECONDARY
 
 MAX_LEVEL_ANGLE = 45.0
 
@@ -210,7 +211,7 @@ class HorizonLayer(CropLayer):
         confidence_label = QLabel(
             f"Confidence: {self.confidence:.0%}" if self.confidence else "Not detected yet"
         )
-        confidence_label.setStyleSheet("color: #8E94A5; font-size: 10px;")
+        confidence_label.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 10px;")
         layout.addWidget(confidence_label)
 
         layout.addWidget(inspector_header("Crop"))

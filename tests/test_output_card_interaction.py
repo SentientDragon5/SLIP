@@ -8,8 +8,9 @@ from slip.ui.variables_panel import OutputTextureCardWidget, VariablesPanel
 
 
 def click(card, position, handler):
+    local_position = QPointF(*position)
     event = QMouseEvent(
-        QEvent.Type.MouseButtonPress, QPointF(*position),
+        QEvent.Type.MouseButtonPress, local_position, card.mapToGlobal(local_position),
         Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
     )
     getattr(card, handler)(event)
