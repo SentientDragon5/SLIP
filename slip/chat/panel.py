@@ -1,20 +1,20 @@
 """SLIP chat panel: ask Gemini for edits to the project YAML.
 
-Self-contained (see slip.chat). The host binds three callables with
-`bind_document`: one that snapshots the current context, one that validates YAML
-without applying it, and one that applies YAML. The panel only applies YAML that
-passed validation, and every applied change can be reverted and reapplied.
+Self-contained (see slip.chat). The host binds callables with `bind_document`:
+one that snapshots the current context, one that validates YAML without applying
+it, one that applies YAML, one that runs layer actions and one that writes custom
+layer scripts. The panel only applies YAML that passed validation, and every
+applied change can be reverted and reapplied. The transcript and the change
+diffs live in chat_hist.yaml beside the project (see slip.chat.history).
 """
 
 import difflib
 import html
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
-from pathlib import Path
 from typing import Callable
-
-import yaml
 
 from PySide6.QtCore import Qt, QSettings, QTimer, QBuffer, QIODevice, QElapsedTimer, Signal
 from PySide6.QtGui import QImage
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from slip.layers.reference import layer_catalog_text
+from slip.chat.history import change_diff, change_sides, history_path, load_history, save_history
 from slip.chat.api_key import load_api_key, save_api_key, delete_api_key, KeyringUnavailableError
 from slip.chat.worker import (
     DEFAULT_MODEL, MODEL_OPTIONS, ChatReply, ChatWorker, TokenUsage, model_turn, user_turn,
@@ -40,7 +41,6 @@ from slip.ui.theme import (
 
 MAX_REPAIR_ATTEMPTS = 1     # times the model may fix YAML that failed validation
 MAX_HISTORY_TURNS = 20      # earlier turns resent for conversational context
-SAVES_DIR_NAME = ".saves"
 
 # Starter prompts shown while the chat is empty: (link text, message sent).
 SUGGESTIONS = (
@@ -62,7 +62,7 @@ class ChatContext:
     output_name: str
     yaml_text: str
     image: QImage | None = None
-    project_path: str | None = None
+    custom_layers: str = ""  # custom layer scripts available to `script:` (one per line)
 
 
 @dataclass
@@ -72,7 +72,7 @@ class ChatSettings:
     model: str = DEFAULT_MODEL
     max_image_size: int = 1024
     rescale_percent: int = 50
-    max_saves: int = 16
+    max_changes: int = 16  # newest edits whose diff chat_hist.yaml keeps for revert
 
     @classmethod
     def load(cls) -> "ChatSettings":
@@ -83,7 +83,7 @@ class ChatSettings:
             model=model if model in MODEL_OPTIONS else defaults.model,
             max_image_size=int(stored.value("chat/max_image_size", defaults.max_image_size)),
             rescale_percent=int(stored.value("chat/rescale_percent", defaults.rescale_percent)),
-            max_saves=int(stored.value("chat/max_saves", defaults.max_saves)),
+            max_changes=int(stored.value("chat/max_changes", defaults.max_changes)),
         )
 
     def save(self):
@@ -91,14 +91,13 @@ class ChatSettings:
         stored.setValue("chat/model", self.model)
         stored.setValue("chat/max_image_size", self.max_image_size)
         stored.setValue("chat/rescale_percent", self.rescale_percent)
-        stored.setValue("chat/max_saves", self.max_saves)
+        stored.setValue("chat/max_changes", self.max_changes)
 
 
 @dataclass
 class _PendingRequest:
     message: str
     yaml_before: str
-    project_path: str | None
     turns: list[dict] = field(default_factory=list)
     repairs_left: int = MAX_REPAIR_ATTEMPTS
 
@@ -137,45 +136,10 @@ def layer_catalog() -> str:
 def request_prompt(context: ChatContext, message: str) -> str:
     return (
         f"Layer types and their properties:\n{layer_catalog()}\n\n"
+        f"Custom layer scripts:\n{context.custom_layers or '(none yet)'}\n\n"
         f"Current output:{context.output_name or '(none)'}\n\n"
         f"Current project YAML:\n```yaml\n{context.yaml_text.rstrip()}\n```\n\n"
         f"Request: {message}"
-    )
-
-
-class _LiteralBlockDumper(yaml.SafeDumper):
-    """Dump multi-line strings (diffs, replies) as readable `|` blocks."""
-
-
-_LiteralBlockDumper.add_representer(
-    str,
-    lambda dumper, text: dumper.represent_scalar(
-        "tag:yaml.org,2002:str", text, style="|" if "\n" in text else None
-    ),
-)
-
-
-def create_change_record(project_path: str | None, record: dict, max_records: int) -> Path | None:
-    """Write a new change record to the project's .saves folder, keeping the newest
-    `max_records`. Returns None for unsaved projects (the record then lives in memory only)."""
-    if not project_path:
-        return None
-    directory = Path(project_path).parent / SAVES_DIR_NAME
-    directory.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    duplicate_index = 0  # the clock can repeat within one tick on Windows
-    while (path := directory / f"{stamp}-{duplicate_index:02d}.yaml").exists():
-        duplicate_index += 1
-    save_change_record(path, record)
-    for stale in sorted(directory.glob("*.yaml"))[:-max_records]:
-        stale.unlink()
-    return path
-
-
-def save_change_record(path: Path, record: dict):
-    path.write_text(
-        yaml.dump(record, Dumper=_LiteralBlockDumper, sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
     )
 
 
@@ -353,7 +317,9 @@ class ChatPanel(QWidget):
         self._get_context: Callable[[], ChatContext] | None = None
         self._validate_yaml: Callable[[str], list[dict]] | None = None
         self._apply_yaml: Callable[[str], bool] | None = None
-        self._history: list[dict] = []
+        self._history: list[dict] = []      # model turns resent for context
+        self._messages: list[dict] = []     # transcript as saved in chat_hist.yaml
+        self._project_path: str | None = None
         self._pending: _PendingRequest | None = None
         self._worker: ChatWorker | None = None
         self._thinking: _ThinkingIndicator | None = None
@@ -389,15 +355,67 @@ class ChatPanel(QWidget):
         validate_yaml: Callable[[str], list[dict]],
         apply_yaml: Callable[[str], bool],
         run_action: Callable[[str, str], str],
+        write_script: Callable[[str, str], str],
     ):
         """Connect the panel to the host document (called once by the main window).
 
         `run_action(layer_name, action_name)` runs a layer's declared action and
-        returns its summary, raising ValueError for an unknown layer or action."""
+        returns its summary, raising ValueError for an unknown layer or action.
+        `write_script(file_name, code)` saves a custom layer script into the
+        project's layers/ folder and returns the reference YAML uses for it,
+        raising ValueError when the code does not define a valid layer."""
         self._get_context = get_context
         self._validate_yaml = validate_yaml
         self._apply_yaml = apply_yaml
         self._run_action = run_action
+        self._write_script = write_script
+
+    def set_project(self, project_path: str | None, keep_transcript: bool = False):
+        """Follow the open project. Opening or creating a project shows its saved
+        chat (if any); `keep_transcript` (Save As of an untitled or moved project)
+        keeps the current conversation and writes it beside the new file."""
+        self._project_path = project_path
+        if keep_transcript:
+            self._save_history()
+            return
+        for index in reversed(range(self._message_layout.count())):
+            widget = self._message_layout.itemAt(index).widget()
+            if widget is not None and widget is not self.suggestion_box:
+                widget.setParent(None)  # leave the transcript now, not at the next event loop pass
+                widget.deleteLater()
+        self.suggestion_box.show()
+        path = history_path(project_path)
+        try:
+            self._messages = load_history(path) if path else []
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            self._messages = []
+            self._add_message("error", f"Could not read {path}: {e}")
+        self._history = []
+        for message in self._messages:
+            change = change_sides(message["change"]["diff"]) if "change" in message else None
+            self._add_message(message["role"], message["text"], change, message if change else None)
+            if message["role"] == "user":
+                self._history.append(user_turn(message["text"]))
+            elif message["role"] == "assistant":
+                self._history.append(model_turn(json.dumps(
+                    {"reply": message["text"], "yaml": "", "actions": [], "scripts": []}
+                )))
+
+    def _log(self, role: str, text: str, **extra) -> dict:
+        """Append a message to the saved transcript and return it."""
+        message = {"time": datetime.now().isoformat(timespec="seconds"), "role": role, "text": text, **extra}
+        self._messages.append(message)
+        self._save_history()
+        return message
+
+    def _save_history(self):
+        path = history_path(self._project_path)
+        if path is None:
+            return  # unsaved project: the transcript is written on first save
+        try:
+            save_history(path, self._messages, self.settings.max_changes)
+        except OSError as e:
+            self.chat_status.setText(f"Could not write {path}: {e}")
 
     # ------------------------------------------------------------------
     # Views
@@ -540,14 +558,17 @@ class ChatPanel(QWidget):
             lambda: self.rescale_slider.setValue(float(defaults.rescale_percent)),
         ))
 
-        self.max_saves_spin = DraggableSpinBox()
-        self.max_saves_spin.setRange(1, 256)
-        self.max_saves_spin.setValue(self.settings.max_saves)
-        self.max_saves_spin.setToolTip("Change records (diff + applied state) kept in the project's .saves folder.")
+        self.max_changes_spin = DraggableSpinBox()
+        self.max_changes_spin.setRange(1, 256)
+        self.max_changes_spin.setValue(self.settings.max_changes)
+        self.max_changes_spin.setToolTip(
+            "Edits whose diff chat_hist.yaml keeps so they can be reverted after reopening. "
+            "Older messages keep their text."
+        )
         layout.addWidget(self._setting_row(
-            "Max changes", self.max_saves_spin, self.max_saves_spin.valueChanged,
-            lambda: self.max_saves_spin.value() != defaults.max_saves,
-            lambda: self.max_saves_spin.setValue(defaults.max_saves),
+            "Max changes", self.max_changes_spin, self.max_changes_spin.valueChanged,
+            lambda: self.max_changes_spin.value() != defaults.max_changes,
+            lambda: self.max_changes_spin.setValue(defaults.max_changes),
         ))
 
         usage_title = QLabel("Usage")
@@ -625,7 +646,7 @@ class ChatPanel(QWidget):
         self.settings.model = self.model_combo.currentText()
         self.settings.max_image_size = self.image_size_spin.value()
         self.settings.rescale_percent = int(self.rescale_slider.value())
-        self.settings.max_saves = self.max_saves_spin.value()
+        self.settings.max_changes = self.max_changes_spin.value()
         self.settings.save()
 
     def _store_key(self, source: QLineEdit):
@@ -658,10 +679,11 @@ class ChatPanel(QWidget):
     def _add_message(
         self, role: str, text: str,
         change: tuple[str, str] | None = None,
-        record: tuple[Path | None, dict] | None = None,
+        message: dict | None = None,
     ) -> QWidget:
         """Append a bubble. `change` is (yaml_before, yaml_after) for a proposed edit and
-        adds a diff toggle. `record` (file, data) marks it applied and adds a revert toggle."""
+        adds a diff toggle. `message` (its chat_hist.yaml entry) marks it applied and
+        adds a revert toggle that keeps the entry's `applied` flag current."""
         self.suggestion_box.hide()
         wrapper = QWidget()
         column = QVBoxLayout(wrapper)
@@ -690,8 +712,8 @@ class ChatPanel(QWidget):
             actions.append(_icon_button(
                 "diff", "Show the YAML changes", lambda: diff_view.setHidden(not diff_view.isHidden())
             ))
-            if record is not None:
-                actions.append(self._revert_toggle(*change, *record))
+            if message is not None:
+                actions.append(self._revert_toggle(*change, message))
 
         if role == "user":
             row.addStretch(1)
@@ -710,13 +732,17 @@ class ChatPanel(QWidget):
         ))
         return wrapper
 
-    def _revert_toggle(
-        self, yaml_before: str, yaml_after: str, record_path: Path | None, record: dict
-    ) -> QToolButton:
+    def _revert_toggle(self, yaml_before: str, yaml_after: str, message: dict) -> QToolButton:
         """Button that restores the pre-message YAML, then offers to reapply the edit.
-        The change record's `applied` flag follows the toggle."""
-        button = _icon_button("reset", "Revert to the YAML from before this edit", lambda: toggle())
-        button.setProperty("reverted", False)
+        The message's `change.applied` flag follows the toggle and is saved."""
+        button = _icon_button("reset", "", lambda: toggle())
+
+        def show_state(reverted: bool):
+            button.setProperty("reverted", reverted)
+            button.setIcon(get_icon("refresh" if reverted else "reset", COLOR_TEXT_SECONDARY, 13))
+            button.setToolTip(
+                "Reapply this edit" if reverted else "Revert to the YAML from before this edit"
+            )
 
         def toggle():
             reverted = bool(button.property("reverted"))
@@ -724,20 +750,13 @@ class ChatPanel(QWidget):
             if not self._apply_yaml(target):
                 self.chat_status.setText("The document rejected that YAML; nothing changed.")
                 return
-            reverted = not reverted
-            record["applied"] = not reverted
-            if record_path is not None:
-                try:
-                    save_change_record(record_path, record)
-                except OSError as e:
-                    self._add_message("error", f"Could not update the change record: {e}")
-            button.setProperty("reverted", reverted)
-            button.setIcon(get_icon("refresh" if reverted else "reset", COLOR_TEXT_SECONDARY, 13))
-            button.setToolTip(
-                "Reapply this edit" if reverted else "Revert to the YAML from before this edit"
-            )
-            self.chat_status.setText("Edit reverted." if reverted else "Edit reapplied.")
+            if "change" in message:  # older edits past Max changes are no longer saved
+                message["change"]["applied"] = reverted
+                self._save_history()
+            show_state(not reverted)
+            self.chat_status.setText("Edit reapplied." if reverted else "Edit reverted.")
 
+        show_state(not message["change"]["applied"])
         return button
 
     # ------------------------------------------------------------------
@@ -758,11 +777,11 @@ class ChatPanel(QWidget):
         self._pending = _PendingRequest(
             message=message,
             yaml_before=context.yaml_text,
-            project_path=context.project_path,
             turns=[user_turn(request_prompt(context, message), image_png)],
         )
         self.input_edit.clear()
         self._add_message("user", message)
+        self._log("user", message)
         self._thinking = _ThinkingIndicator()
         self._message_layout.insertWidget(self._message_layout.count() - 1, self._thinking)
         self._start_worker("Thinking")
@@ -793,62 +812,80 @@ class ChatPanel(QWidget):
         self._worker = None
         self._record_usage(reply.usage)
         request = self._pending
-        changed = bool(reply.yaml) and reply.yaml != request.yaml_before.strip()
+        if reply.scripts and not self._project_path:
+            self._finish(request, reply)
+            self._add_message("assistant", reply.text)
+            self._log("assistant", reply.text)
+            self._show_error(
+                "The assistant wrote a custom layer, and custom layers are saved in the "
+                "project's layers/ folder. Save the project, then ask again."
+            )
+            return
 
+        written, errors = self._write_scripts(reply.scripts)
+        changed = bool(reply.yaml) and reply.yaml != request.yaml_before.strip()
         if changed:
-            errors = self._validate_yaml(reply.yaml)
-            if errors and request.repairs_left > 0:
-                request.repairs_left -= 1
-                request.turns += [
-                    model_turn(reply.raw),
-                    user_turn(
-                        "Your YAML failed SLIP validation:\n"
-                        f"{format_validation_errors(errors)}\n"
-                        "Return the corrected complete YAML in the same JSON format."
-                    ),
-                ]
-                self._start_worker("Fixing validation errors")
-                return
-            if errors:
-                self._finish(request, reply)
-                self._add_message("assistant", reply.text, change=(request.yaml_before, reply.yaml))
-                self._add_message(
-                    "error",
-                    "The proposed YAML failed validation and was not applied:\n"
-                    + format_validation_errors(errors),
-                )
-                return
+            errors += self._validate_yaml(reply.yaml)
+        proposed = (request.yaml_before, reply.yaml) if changed else None
+        if errors and request.repairs_left > 0:
+            request.repairs_left -= 1
+            request.turns += [
+                model_turn(reply.raw),
+                user_turn(
+                    "Your answer failed SLIP validation:\n"
+                    f"{format_validation_errors(errors)}\n"
+                    "Return the corrected answer (complete YAML and every script) in the same JSON format."
+                ),
+            ]
+            self._start_worker("Fixing validation errors")
+            return
+        if errors:
+            self._finish(request, reply)
+            self._add_message("assistant", reply.text, change=proposed)
+            self._log("assistant", reply.text)
+            self._show_error(
+                "The proposed change failed validation and was not applied:\n"
+                + format_validation_errors(errors)
+            )
+            return
 
         self._finish(request, reply)
         if changed and not self._apply_yaml(reply.yaml):
-            self._add_message("assistant", reply.text, change=(request.yaml_before, reply.yaml))
-            self._add_message("error", "The document rejected the YAML; see the Text Editor for details.")
+            self._add_message("assistant", reply.text, change=proposed)
+            self._log("assistant", reply.text)
+            self._show_error("The document rejected the YAML; see the Text Editor for details.")
             return
         summaries, action_error = self._run_actions(reply.actions)
-        reply_text = "\n".join([reply.text, *summaries])
+        notes = [f"Wrote {ref}. Review it, then click Trust and Run in the inspector." for ref in written]
+        reply_text = "\n".join([reply.text, *summaries, *notes])
+        extra = {"scripts": written} if written else {}
         yaml_after = self._get_context().yaml_text if (changed or reply.actions) else request.yaml_before
         if yaml_after.strip() == request.yaml_before.strip():
             self._add_message("assistant", reply_text)
-            if action_error:
-                self._add_message("error", action_error)
-            return
-        change = (request.yaml_before, yaml_after)
-        record = {
-            "time": datetime.now().isoformat(timespec="seconds"),
-            "request": request.message,
-            "reply": reply_text,
-            "applied": True,
-            "diff": "\n".join(yaml_diff_lines(*change)) + "\n",
-        }
-        record_path = None
-        try:
-            record_path = create_change_record(request.project_path, record, self.settings.max_saves)
-        except OSError as e:
-            self._add_message("error", f"Could not write the change record: {e}")
-        self._add_message("assistant", reply_text, change=change, record=(record_path, record))
+            self._log("assistant", reply_text, **extra)
+        else:
+            change = (request.yaml_before, yaml_after)
+            message = self._log(
+                "assistant", reply_text, **extra, change={"applied": True, "diff": change_diff(*change)}
+            )
+            self._add_message("assistant", reply_text, change=change, message=message)
+            self.chat_status.setText("Edit applied.")
         if action_error:
-            self._add_message("error", action_error)
-        self.chat_status.setText("Edit applied.")
+            self._show_error(action_error)
+
+    def _write_scripts(self, scripts: list[tuple[str, str]]) -> tuple[list[str], list[dict]]:
+        """Save each (file name, code) script; returns (references, validation errors)."""
+        written, errors = [], []
+        for file_name, code in scripts:
+            try:
+                written.append(self._write_script(file_name, code))
+            except ValueError as e:
+                errors.append({"problem": f"Script {file_name}: {e}"})
+        return written, errors
+
+    def _show_error(self, text: str):
+        self._add_message("error", text)
+        self._log("error", text)
 
     def _run_actions(self, actions: list[tuple[str, str]]) -> tuple[list[str], str]:
         """Run the requested layer actions in order; stop at the first failure.
@@ -873,7 +910,7 @@ class ChatPanel(QWidget):
         self._pending = None
         self._end_thinking()
         self.chat_status.setText("")
-        self._add_message("error", message)
+        self._show_error(message)
 
     def shutdown(self):
         """Detach from an in-flight request so closing never waits on the network."""

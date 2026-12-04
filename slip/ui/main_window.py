@@ -1,12 +1,15 @@
 import os
 import copy
+import shutil
+import subprocess
+import sys
 from PySide6.QtCore import Qt, QTimer, QSettings, QUrl
 from PySide6.QtGui import QCursor, QUndoStack, QUndoCommand, QKeySequence, QDesktopServices
 from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
     QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
-from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name
+from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name, custom_layer
 from slip.core.layer_actions import run_layer_action
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.project_io import ProjectIO
@@ -105,7 +108,7 @@ class SlipMainWindow(QMainWindow):
 
         self.chat.bind_document(
             self._chat_context, self.layer_tree.validate_yaml, self.text_editor.set_yaml_text,
-            self.run_named_layer_action,
+            self.run_named_layer_action, custom_layer.write_project_script,
         )
 
         self.layer_tree.document_resized.connect(lambda *_: self.inspector.refresh())
@@ -214,7 +217,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_tree.set_active_output(default_out)
         self.inspector.set_output_texture(default_out)
 
-        self.current_project_path = None
+        self._set_project_path(None)
         self.undo_stack.clear()
         self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
         self.undo_stack.setClean()
@@ -279,7 +282,7 @@ class SlipMainWindow(QMainWindow):
                     self.layer_tree.output_textures = [out_tex]
                     self.layer_tree.set_active_output(out_tex)
 
-                    self.current_project_path = None
+                    self._set_project_path(None)
                     self.undo_stack.clear()
                     self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
                     self.undo_stack.setClean()
@@ -298,7 +301,7 @@ class SlipMainWindow(QMainWindow):
 
             ok = ProjectIO.load_project(self.layer_tree, path)
             if ok:
-                self.current_project_path = path
+                self._set_project_path(path)
                 self.undo_stack.clear()
                 self._last_undo_state = copy.deepcopy(self.layer_tree.to_dict())
                 self.undo_stack.setClean()
@@ -310,9 +313,19 @@ class SlipMainWindow(QMainWindow):
                 self.status_bar.update_activity(100, 100, f"Opened {os.path.basename(path)}")
                 self.status_bar.set_last_action(f"Opened {os.path.basename(path)}", can_undo=False)
             else:
+                self._set_project_path(self.current_project_path, keep_transcript=True)  # still the open project
                 QMessageBox.warning(self, "Open Error", f"Failed to load project from:\n{path}")
         finally:
             self.status_bar.finish_activity(act_name)
+
+    def _set_project_path(self, path: str | None, keep_transcript: bool = False):
+        """The open project file. Its folder holds custom layer scripts (layers/)
+        and the chat history (chat_hist.yaml); `keep_transcript` carries the
+        current conversation over (Save As) instead of loading the folder's."""
+        self.current_project_path = path
+        custom_layer.set_project_dir(os.path.dirname(os.path.abspath(path)) if path else None)
+        self.chat.set_project(path, keep_transcript=keep_transcript)
+        self.open_vscode_btn.setEnabled(bool(path))
 
     def save_project(self) -> bool:
         """Save to current project path, or delegate to save_as if untitled."""
@@ -357,7 +370,7 @@ class SlipMainWindow(QMainWindow):
         try:
             ok = ProjectIO.save_project(self.layer_tree, path)
             if ok:
-                self.current_project_path = path
+                self._set_project_path(path, keep_transcript=True)
                 self.undo_stack.setClean()
                 self._add_recent_file(path)
                 self._update_window_title()
@@ -619,6 +632,16 @@ class SlipMainWindow(QMainWindow):
         self.open_export_folder_btn.setStyleSheet(ICON_BUTTON_STYLE)
         self.open_export_folder_btn.clicked.connect(self._open_export_folder)
 
+        self.open_vscode_btn = QPushButton(self)
+        self.open_vscode_btn.setFixedSize(24, 24)
+        self.open_vscode_btn.setCursor(Qt.PointingHandCursor)
+        self.open_vscode_btn.setFocusPolicy(Qt.NoFocus)
+        self.open_vscode_btn.setIcon(get_icon("code", COLOR_TEXT_MUTED, 14))
+        self.open_vscode_btn.setToolTip("Open the project folder in VS Code (save the project first)")
+        self.open_vscode_btn.setStyleSheet(ICON_BUTTON_STYLE)
+        self.open_vscode_btn.setEnabled(False)
+        self.open_vscode_btn.clicked.connect(lambda: self.open_in_vscode())
+
         corner_container = QWidget(self)
         corner_layout = QVBoxLayout(corner_container)
         corner_layout.setContentsMargins(0, 2, 8, 2)
@@ -627,6 +650,7 @@ class SlipMainWindow(QMainWindow):
         export_btn_row = QHBoxLayout()
         export_btn_row.setContentsMargins(0, 0, 0, 0)
         export_btn_row.setSpacing(4)
+        export_btn_row.addWidget(self.open_vscode_btn)
         export_btn_row.addWidget(self.open_export_folder_btn)
         export_btn_row.addWidget(self.export_btn, 0, Qt.AlignRight)
         corner_layout.addLayout(export_btn_row)
@@ -878,6 +902,73 @@ class SlipMainWindow(QMainWindow):
             raise ValueError(f"No layer named '{layer_name}' in the active output.")
         return self.run_layer_action(layer, action_name)
 
+    # ------------------------------------------------------------------
+    # Custom layer scripts (buttons in their inspectors and the toolbar)
+    # ------------------------------------------------------------------
+
+    def open_in_vscode(self, file_path: str | None = None):
+        """Open the project folder in VS Code, plus `file_path` when given."""
+        folder = custom_layer.project_dir()
+        if folder is None:
+            QMessageBox.information(self, "Open in VS Code", "Save the project first; VS Code opens its folder.")
+            return
+        # Windows: ask for code.cmd; some Pythons' which("code") returns VS Code's
+        # extensionless shell script, which Windows cannot launch.
+        code_command = shutil.which("code.cmd" if sys.platform == "win32" else "code")
+        if code_command is None:
+            QMessageBox.warning(
+                self, "Open in VS Code",
+                "The 'code' command was not found. In VS Code, run "
+                "\"Shell Command: Install 'code' command in PATH\", then try again.",
+            )
+            return
+        subprocess.Popen([code_command, str(folder), *([file_path] if file_path else [])])
+
+    def open_custom_layer_in_vscode(self, layer):
+        try:
+            script_path = custom_layer.resolve_script(layer.script)
+        except ValueError as e:
+            QMessageBox.warning(self, "Open in VS Code", str(e))
+            return
+        self.open_in_vscode(str(script_path))
+
+    def trust_custom_layer(self, layer):
+        """The user read the script and allows this exact file to run."""
+        custom_layer.trust_script(custom_layer.resolve_script(layer.script))
+        self.reload_custom_layers(layer)
+        self.status_bar.showMessage(f"Trusted {layer.script}", 6000)
+
+    def reload_custom_layers(self, layer=None):
+        """Re-read every script layer (after trusting or editing a script). The
+        document is unchanged; layers whose script now resolves to another class
+        are rebuilt, keeping their settings and the selection by name."""
+        selected_names = [l.name for l in self.layer_tree.selected_layers]
+        if not self.text_editor.set_yaml_text(self.layer_tree.to_yaml()):
+            self.text_editor.reveal_problems_or_jump()
+            return
+        reselected = [l for l in self.layer_tree.all_layers() if l.name in selected_names]
+        self.layer_tree.set_selection(reselected)
+        self.canvas.render_composite(immediate=True)
+
+    def set_custom_layer_in_library(self, layer, in_library: bool):
+        """Point every layer using this script at the shared library copy (on) or the
+        project's layers/ copy (off), copying the script there when it is missing."""
+        old_ref = layer.script
+        try:
+            new_ref = (custom_layer.copy_to_library if in_library else custom_layer.copy_to_project)(old_ref)
+        except ValueError as e:
+            QMessageBox.warning(self, "Library", str(e))
+            self.inspector.set_layer(layer)  # rebuild: puts the checkbox back
+            return
+        if new_ref == old_ref:
+            return
+        for each in self.layer_tree.all_project_layers():
+            if getattr(each, "script", None) == old_ref:
+                each.script = new_ref
+        self.reload_custom_layers(layer)
+        self.commit_undo(f"{'Use library' if in_library else 'Use project'} copy of {os.path.basename(old_ref)}")
+        self.status_bar.showMessage(f"{old_ref} is now {new_ref}", 6000)
+
     def _chat_context(self) -> ChatContext:
         """Snapshot what the chat assistant sees: active output, its YAML, and preview."""
         out = self.layer_tree.active_output
@@ -887,7 +978,7 @@ class SlipMainWindow(QMainWindow):
             # syncs while focused, and layer actions change the document directly.
             yaml_text=self.layer_tree.to_yaml(),
             image=getattr(self.canvas, "_last_composite_img", None),
-            project_path=self.current_project_path,
+            custom_layers=custom_layer.available_scripts_text(),
         )
 
     def showEvent(self, event):

@@ -8,9 +8,8 @@ from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QImage
 
 from slip.chat import api_key
-from slip.chat.panel import (
-    ChatContext, ChatPanel, ChatSettings, create_change_record, scaled_png, yaml_diff_html,
-)
+from slip.chat.history import CHAT_HISTORY_FILE, change_diff, change_sides, load_history, save_history
+from slip.chat.panel import ChatContext, ChatPanel, ChatSettings, scaled_png, yaml_diff_html
 from slip.chat.worker import DEFAULT_MODEL, TokenUsage, describe_api_error, parse_reply, token_usage
 
 BEFORE = "Textures:\n  - name: Main\n    contrast: 1.0\n"
@@ -101,15 +100,28 @@ def panel(qapp, tmp_path, monkeypatch, isolated_settings):
         document["yaml"] = document["yaml"].rstrip("\n") + "\n    angle: 1.04\n"
         return "Rotation set to 1.04 deg."
 
+    def write_script(file_name, code):
+        if "class" not in code:
+            raise ValueError("must define exactly one CustomLayer subclass, found 0")
+        document["scripts"][file_name] = code
+        return f"layers/{file_name}"
+
+    document["scripts"] = {}
     chat = ChatPanel()
     chat.bind_document(
-        lambda: ChatContext("Main", document["yaml"], None, str(project)),
+        lambda: ChatContext("Main", document["yaml"], None),
         lambda text: document["validation_results"].pop(0) if document["validation_results"] else [],
         apply_yaml,
         run_action,
+        write_script,
     )
+    chat.set_project(str(project))
     chat.document = document
     return chat
+
+
+def _history(tmp_path):
+    return load_history(tmp_path / CHAT_HISTORY_FILE)
 
 
 def _send(chat, text):
@@ -161,33 +173,90 @@ def test_describe_api_error_maps_overload_and_missing_model():
 # --- panel flow ----------------------------------------------------------
 
 
-def test_valid_edit_is_applied_recorded_and_revertible(panel, tmp_path):
-    import yaml
+def _revert_buttons(chat):
+    from PySide6.QtWidgets import QToolButton
 
+    return [b for b in chat.findChildren(QToolButton) if b.property("reverted") is not None]
+
+
+def test_valid_edit_is_applied_recorded_and_revertible(panel, tmp_path):
     FakeWorker.script = [("Contrast raised to 1.4.", AFTER)]
     _send(panel, "increase contrast")
 
     assert panel.document["applied"] == [AFTER.strip()]
     assert _bubbles(panel) == ["increase contrast", "Contrast raised to 1.4."]
-    (record_file,) = (tmp_path / ".saves").glob("*.yaml")
+    user, assistant = _history(tmp_path)
+    assert (user["role"], user["text"]) == ("user", "increase contrast")
+    assert assistant["change"]["applied"] is True
+    assert "-     contrast: 1.0\n+     contrast: 1.4" in assistant["change"]["diff"]
+    assert "diff: |" in (tmp_path / CHAT_HISTORY_FILE).read_text(encoding="utf-8")  # readable block
 
-    def record():
-        return yaml.safe_load(record_file.read_text(encoding="utf-8"))
-
-    assert record()["applied"] is True
-    assert record()["request"] == "increase contrast"
-    assert "-    contrast: 1.0\n+    contrast: 1.4" in record()["diff"]
-    assert "diff: |" in record_file.read_text(encoding="utf-8")  # human-readable block
-
-    from PySide6.QtWidgets import QToolButton
-
-    revert = [b for b in panel.findChildren(QToolButton) if b.property("reverted") is not None][0]
+    (revert,) = _revert_buttons(panel)
     revert.click()
     assert panel.document["yaml"] == BEFORE
-    assert record()["applied"] is False
+    assert _history(tmp_path)[1]["change"]["applied"] is False
     revert.click()
     assert panel.document["yaml"] == AFTER.strip()
-    assert record()["applied"] is True
+    assert _history(tmp_path)[1]["change"]["applied"] is True
+
+
+def test_reopened_project_restores_transcript_and_revert(panel, tmp_path):
+    FakeWorker.script = [("Contrast raised to 1.4.", AFTER), ("It is 1.4.", "")]
+    _send(panel, "increase contrast")
+    _send(panel, "what is it now?")
+
+    reopened = ChatPanel()
+    reopened.bind_document(lambda: None, lambda text: [], panel._apply_yaml, panel._run_action, panel._write_script)
+    reopened.set_project(str(tmp_path / "project.slip"))
+    assert _bubbles(reopened) == ["increase contrast", "Contrast raised to 1.4.", "what is it now?", "It is 1.4."]
+    assert [turn["role"] for turn in reopened._history] == ["user", "model", "user", "model"]
+    assert reopened.suggestion_box.isHidden()
+
+    (revert,) = _revert_buttons(reopened)
+    revert.click()
+    assert panel.document["yaml"].strip() == BEFORE.strip()
+
+    reopened.set_project(None)  # a new, unsaved project starts empty
+    assert _bubbles(reopened) == [] and not reopened.suggestion_box.isHidden()
+
+
+def test_unsaved_chat_is_written_on_first_save(panel, tmp_path):
+    panel.set_project(None)
+    FakeWorker.script = [("Hi.", "")]
+    _send(panel, "hello")
+    saved = tmp_path / "saved" / "project.slip"
+    panel.set_project(str(saved), keep_transcript=True)
+    assert [m["text"] for m in load_history(saved.parent / CHAT_HISTORY_FILE)] == ["hello", "Hi."]
+    assert _bubbles(panel) == ["hello", "Hi."]
+
+
+def test_written_script_is_reported_and_recorded(panel, tmp_path):
+    FakeWorker.script = [{
+        "reply": "Added a warm glow layer.", "yaml": AFTER, "actions": [],
+        "scripts": [{"file": "warm_glow.py", "code": "class WarmGlowLayer(CustomLayer): ..."}],
+    }]
+    _send(panel, "make it glow")
+    assert "warm_glow.py" in panel.document["scripts"]
+    assert "Wrote layers/warm_glow.py." in _bubbles(panel)[-1]
+    assert _history(tmp_path)[-1]["scripts"] == ["layers/warm_glow.py"]
+
+
+def test_invalid_script_gets_a_repair_attempt(panel):
+    bad = {"reply": "Try.", "yaml": "", "actions": [], "scripts": [{"file": "x.py", "code": "pass"}]}
+    FakeWorker.script = [bad, bad]
+    _send(panel, "make it glow")
+    repair_prompt = FakeWorker.requests[1][-1]["parts"][0]["text"]
+    assert "Script x.py: must define exactly one CustomLayer subclass" in repair_prompt
+    assert "failed validation" in _bubbles(panel)[-1]
+
+
+def test_script_in_unsaved_project_asks_to_save_first(panel):
+    panel.set_project(None)
+    FakeWorker.script = [{"reply": "Added.", "yaml": "", "actions": [],
+                          "scripts": [{"file": "a.py", "code": "class A(CustomLayer): ..."}]}]
+    _send(panel, "make it glow")
+    assert panel.document["scripts"] == {}
+    assert "Save the project" in _bubbles(panel)[-1]
 
 
 def test_request_includes_yaml_and_history_is_compact(panel):
@@ -266,9 +335,8 @@ def test_requested_action_runs_after_the_yaml_and_is_in_the_diff(panel, tmp_path
     assert panel.document["applied"] == [AFTER.strip()]  # YAML first, then the action
     assert panel.document["actions_run"] == [("Main", "detect")]
     assert _bubbles(panel)[-1] == "Added a horizon.\nRotation set to 1.04 deg."
-    (record_file,) = (tmp_path / ".saves").glob("*.yaml")
-    diff = yaml.safe_load(record_file.read_text(encoding="utf-8"))["diff"]
-    assert "+    contrast: 1.4" in diff and "+    angle: 1.04" in diff
+    diff = _history(tmp_path)[-1]["change"]["diff"]
+    assert "+     contrast: 1.4" in diff and "+     angle: 1.04" in diff
 
 
 def test_action_alone_changes_the_document(panel):
@@ -327,7 +395,7 @@ def test_api_failure_shows_error_and_unblocks(panel):
 
 
 def test_settings_roundtrip(isolated_settings):
-    settings = ChatSettings(model=DEFAULT_MODEL, max_image_size=800, rescale_percent=40, max_saves=8)
+    settings = ChatSettings(model=DEFAULT_MODEL, max_image_size=800, rescale_percent=40, max_changes=8)
     settings.save()
     assert ChatSettings.load() == settings
 
@@ -337,14 +405,17 @@ def test_unknown_stored_model_falls_back_to_default(isolated_settings):
     assert ChatSettings.load().model == DEFAULT_MODEL
 
 
-def test_change_records_prune_to_max(tmp_path):
-    project = str(tmp_path / "p.slip")
-    for index in range(3):
-        create_change_record(project, {"request": f"edit {index}"}, max_records=2)
-    kept = sorted((tmp_path / ".saves").glob("*.yaml"))
-    assert ["edit 1" in p.read_text(encoding="utf-8") for p in kept] == [True, False]
-    assert "edit 2" in kept[1].read_text(encoding="utf-8")
-    assert create_change_record(None, {"request": "x"}, 2) is None
+def test_history_keeps_diffs_of_the_newest_changes_only(tmp_path):
+    path = tmp_path / CHAT_HISTORY_FILE
+    messages = [{"role": "assistant", "text": f"edit {i}", "change": {"applied": True, "diff": "x\n"}}
+                for i in range(3)]
+    save_history(path, messages, max_changes=2)
+    assert ["change" in m for m in load_history(path)] == [False, True, True]
+    assert [m["text"] for m in load_history(path)] == ["edit 0", "edit 1", "edit 2"]
+
+
+def test_change_diff_restores_both_documents():
+    assert change_sides(change_diff(BEFORE, AFTER)) == (BEFORE, AFTER)
 
 
 def test_scaled_png_applies_rescale_then_cap(qapp):

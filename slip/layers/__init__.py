@@ -25,6 +25,7 @@ from slip.layers.normal_map_layer import NormalMapLayer
 from slip.layers.heightmap_layer import HeightmapLayer
 from slip.layers.upscale_layer import UpscaleLayer
 from slip.layers.output_texture_layer import OutputTextureLayer
+from slip.layers.custom_layer import layer_class_for_script
 
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
@@ -114,7 +115,10 @@ def create_layer_from_dict(d: dict, layer_classes: list[type[BaseLayer]] = None)
         layer_classes = discover_layer_types()
 
     type_str = str(d.get("type", "")).lower().replace(" ", "_")
-    target_cls = layer_class_for_type(type_str, layer_classes)
+    if "script" in d:
+        target_cls = layer_class_for_script(str(d["script"]), type_str)
+    else:
+        target_cls = layer_class_for_type(type_str, layer_classes)
     if target_cls is None:
         raise ValueError(
             f"Unknown layer type '{type_str}' in serialized layer data "

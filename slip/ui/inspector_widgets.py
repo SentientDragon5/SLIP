@@ -5,13 +5,14 @@ SLIP Inspector Widgets: Standardized UI components for layer inspectors.
 from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel, QFrame,
     QPushButton, QCheckBox, QMenu, QApplication, QAbstractSpinBox
 )
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
     COLOR_BG_INPUT, COLOR_BG_HOVER, COLOR_BORDER, COLOR_BORDER_LIGHT,
     COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
+    COLOR_WARNING, COLOR_WARNING_BG, BUTTON_STYLE,
     INSPECTOR_HEADER_STYLE, ICON_BUTTON_STYLE
 )
 
@@ -335,13 +336,42 @@ def inspector_action_buttons(layer, parent: QWidget = None) -> QWidget:
     layout.setContentsMargins(0, 2, 0, 2)
     layout.setSpacing(4)
     for action in layer.ACTIONS:
-        button = QPushButton(action.label)
-        button.setToolTip(action.description)
-        button.clicked.connect(
-            lambda _checked=False, name=action.name: widget.window().run_layer_action(layer, name)
-        )
-        layout.addWidget(button)
+        layout.addWidget(inspector_button(
+            action.label, action.description,
+            lambda _checked=False, name=action.name: widget.window().run_layer_action(layer, name),
+        ))
     return widget
+
+
+def inspector_button(text: str, tooltip: str, on_click) -> QPushButton:
+    """Full-width inspector button in the standard style."""
+    button = QPushButton(text)
+    button.setToolTip(tooltip)
+    button.setStyleSheet(BUTTON_STYLE)
+    button.setCursor(Qt.PointingHandCursor)
+    button.clicked.connect(on_click)
+    return button
+
+
+def inspector_notice(text: str) -> QFrame:
+    """Boxed warning with an icon; the text wraps to the panel width."""
+    box = QFrame()
+    box.setObjectName("inspector_notice")
+    box.setStyleSheet(
+        f"QFrame#inspector_notice {{ background: {COLOR_WARNING_BG}; border: 1px solid {COLOR_WARNING};"
+        " border-radius: 4px; }"
+    )
+    layout = QHBoxLayout(box)
+    layout.setContentsMargins(8, 6, 8, 6)
+    layout.setSpacing(8)
+    icon = QLabel()
+    icon.setPixmap(get_icon("warning", COLOR_WARNING, 16).pixmap(16, 16))
+    layout.addWidget(icon, 0, Qt.AlignTop)
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; background: transparent; border: none;")
+    layout.addWidget(label, 1)
+    return box
 
 
 def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:

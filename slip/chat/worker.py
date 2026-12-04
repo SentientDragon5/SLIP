@@ -37,6 +37,8 @@ Answer with JSON containing:
   empty string when nothing should change (questions, clarifications).
 - "actions": layer actions for SLIP to run after applying "yaml", in order, as
   {"layer": <layer name>, "action": <action name>}; [] when none are needed.
+- "scripts": custom layer scripts to save, as {"file": <snake_case_name.py>,
+  "code": <complete Python source>}; [] when none are needed.
 
 Actions: some layer types list actions that compute values from the image, such
 as measuring a horizon's tilt or framing a crop. When a request needs a value an
@@ -53,6 +55,40 @@ YAML rules:
 - Never invent layer types or properties. If the request cannot be done with
   them, explain that in "reply" and return an empty "yaml".
 - If the request is ambiguous, ask a short clarifying question with an empty "yaml".
+
+Custom layers: when no built-in layer type can do what the request needs, write
+one. Prefer an existing custom layer script when one fits. A script is saved in
+the project's layers/ folder and used in YAML by its type, its script path and
+its properties, for example:
+  - name: Warm Glow
+    type: warm_glow
+    script: layers/warm_glow.py
+    strength: 0.4
+The user reviews new code before it runs, so say in "reply" that the layer runs
+once they trust it. A script defines exactly one class:
+
+    import numpy as np
+    from slip.layers.custom_layer import CustomLayer
+    from slip.layers.image_math import bgra_view, blend_opacity
+    from slip.layers.properties import Prop
+
+    class WarmGlowLayer(CustomLayer):
+        \"\"\"One sentence saying what the layer does.\"\"\"
+
+        LAYER_TYPE = "Warm Glow"   # YAML type: lower case, spaces as underscores
+        PROPERTIES = (
+            Prop("strength", "float", 0.5, "How strongly highlights are warmed.", min=0.0, max=1.0),
+        )
+
+        def apply(self, img):
+            pixels = bgra_view(img)  # HxWx4 uint8 view, channel order B, G, R, A; edit in place
+            ...
+            return img
+
+Script rules: edit the image in place with vectorized NumPy and return it; honor
+self.opacity (blend_opacity(original, result, self.opacity) mixes float arrays);
+Prop kinds are float, int, bool, color, choice (with choices=(...)) and text;
+import only numpy, math and slip modules; no file, network or process access.
 """
 
 RESPONSE_SCHEMA = {
@@ -68,8 +104,16 @@ RESPONSE_SCHEMA = {
                 "required": ["layer", "action"],
             },
         },
+        "scripts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"file": {"type": "string"}, "code": {"type": "string"}},
+                "required": ["file", "code"],
+            },
+        },
     },
-    "required": ["reply", "yaml", "actions"],
+    "required": ["reply", "yaml", "actions", "scripts"],
 }
 
 
@@ -91,6 +135,7 @@ class ChatReply:
     yaml: str  # "" when the model proposes no document change
     raw: str   # exact model JSON, kept so the conversation history is faithful
     actions: list[tuple[str, str]] = field(default_factory=list)  # (layer name, action name)
+    scripts: list[tuple[str, str]] = field(default_factory=list)  # (file name, Python source)
     usage: TokenUsage = field(default_factory=TokenUsage)
 
 
@@ -111,7 +156,14 @@ def parse_reply(raw: str) -> ChatReply:
     ):
         raise ValueError("The model's 'actions' must be a list of {layer, action} strings.")
     steps = [(step["layer"], step["action"]) for step in actions]
-    return ChatReply(text.strip(), yaml_text.strip(), raw, steps)
+    scripts = data.get("scripts", [])
+    if not isinstance(scripts, list) or not all(
+        isinstance(script, dict) and isinstance(script.get("file"), str) and isinstance(script.get("code"), str)
+        for script in scripts
+    ):
+        raise ValueError("The model's 'scripts' must be a list of {file, code} strings.")
+    files = [(script["file"], script["code"]) for script in scripts]
+    return ChatReply(text.strip(), yaml_text.strip(), raw, steps, files)
 
 
 def token_usage(metadata, limits: tuple[int | None, int | None]) -> TokenUsage:

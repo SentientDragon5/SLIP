@@ -659,6 +659,7 @@ class LayerYamlMixin:
             return 1, 1
 
         from slip.layers import discover_layer_types, layer_class_for_type
+        from slip.layers.custom_layer import NOT_TRUSTED, SCRIPT_FIELD, layer_class_for_script, yaml_type
         layer_classes = discover_layer_types()
         available_types = ", ".join(
             getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_") for cls in layer_classes
@@ -689,9 +690,30 @@ class LayerYamlMixin:
                     continue
 
                 raw_type = str(layer_item["type"])
-                layer_class = layer_class_for_type(raw_type, layer_classes)
                 layer_name = str(layer_item.get("name", raw_type))
                 layer_line, _ = find_loc(layer_name)
+                if "script" in layer_item:
+                    layer_class = layer_class_for_script(str(layer_item["script"]), raw_type)
+                    script_problem = getattr(layer_class, "PROBLEM", None)
+                    if script_problem and script_problem != NOT_TRUSTED:
+                        l, c = find_loc("script", layer_line)
+                        errors.append(validation_error(
+                            l, c, f"Layer '{layer_name}' script {layer_item['script']}: {script_problem}.",
+                            SCRIPT_FIELD.description, "Custom layer script cannot run",
+                        ))
+                        continue
+                    if raw_type.lower().replace(" ", "_") != yaml_type(layer_class.LAYER_TYPE):
+                        l, c = find_loc(raw_type, layer_line)
+                        errors.append(validation_error(
+                            l, c, f"Layer '{layer_name}' type '{raw_type}' does not match its script, "
+                            f"which defines '{yaml_type(layer_class.LAYER_TYPE)}'.",
+                            str(layer_item["script"]), "Custom layer type mismatch",
+                        ))
+                        continue
+                    if script_problem == NOT_TRUSTED:
+                        continue  # its properties are unknown until the user trusts and runs it
+                else:
+                    layer_class = layer_class_for_type(raw_type, layer_classes)
                 if layer_class is None:
                     l, c = find_loc(raw_type, layer_line)
                     errors.append(validation_error(
@@ -922,6 +944,11 @@ class LayerYamlMixin:
                 cand_type = getattr(matched_layer, "LAYER_TYPE", "").lower().replace(" ", "_")
                 if type_str and type_str not in (cand_type, matched_layer.__class__.__name__.lower()):
                     matched_layer = None
+                elif "script" in d:
+                    # A trusted, edited or moved script resolves to another class: rebuild the layer.
+                    from slip.layers.custom_layer import layer_class_for_script
+                    if type(matched_layer) is not layer_class_for_script(str(d["script"]), type_str):
+                        matched_layer = None
 
             if matched_layer is not None:
                 if matched_layer.update_from_dict(d):

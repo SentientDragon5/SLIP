@@ -8,8 +8,11 @@ import os
 import shutil
 import zipfile
 import tempfile
+from pathlib import Path
+
 import yaml
 from PySide6.QtGui import QImage, QColor
+from slip.layers import custom_layer
 from slip.core.layer_tree import LayerTree, IndentedYamlDumper, OutputTexture
 from slip.core.renderer import SlipRenderer
 from slip.core.render_spec import RenderSpec
@@ -67,7 +70,14 @@ class ProjectIO:
 
     @classmethod
     def save_project(cls, layer_tree: LayerTree, file_path: str) -> bool:
-        """Save project to file_path (.slip bundle or .yaml / .yml file)."""
+        """Save project to file_path (.slip bundle or .yaml / .yml file).
+
+        Custom layer scripts stay files beside the project (layers/), not inside
+        the bundle; saving to another folder copies the ones the project uses."""
+        script_refs = {l.script for l in layer_tree.all_project_layers() if getattr(l, "script", "")}
+        destination_dir = os.path.dirname(os.path.abspath(file_path))
+        if script_refs and custom_layer.project_dir() is not None:
+            custom_layer.copy_project_scripts(script_refs, Path(destination_dir))
         ext = os.path.splitext(file_path)[1].lower()
         if ext == ".slip":
             return cls.save_bundle(layer_tree, file_path)
@@ -75,9 +85,11 @@ class ProjectIO:
 
     @classmethod
     def load_project(cls, layer_tree: LayerTree, file_path: str) -> bool:
-        """Load project from file_path (.slip bundle or .yaml / .yml file)."""
+        """Load project from file_path (.slip bundle or .yaml / .yml file).
+        Its folder becomes the project folder custom layer scripts resolve against."""
         if not os.path.isfile(file_path):
             return False
+        custom_layer.set_project_dir(os.path.dirname(os.path.abspath(file_path)))
         ext = os.path.splitext(file_path)[1].lower()
         if ext == ".slip":
             return cls.load_bundle(layer_tree, file_path)

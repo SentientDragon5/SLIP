@@ -7,7 +7,7 @@ Open work only. Finished work is recorded in `history.md`.
 - [ ] Stop bundling `images/` (personal test photos, `.saves/`); ship a small curated `examples/` folder if the welcome screen needs one.
 - [ ] Prune `hidden_imports` to what PyInstaller cannot see (`google.genai`, `keyring` backends, `moderngl`); drop the deleted `slip.ui.node_graph`.
 - [ ] Smoke test: build, launch `builds/slip.exe` offscreen, check a shader compiles, exit.
-- [ ] Confirm the chat model IDs against the current Gemini list and that the API key never lands in project YAML, `.saves/` or logs.
+- [ ] Confirm the chat model IDs against the current Gemini list and that the API key never lands in project YAML, `chat_hist.yaml` or logs.
 
 ## 2. Cleanup (Fail Fast, Delete Aggressively)
 - [ ] Audit the 20 `except Exception` sites; keep only real boundaries (render thread, chat network call, file open) and narrow them.
@@ -20,10 +20,11 @@ Open work only. Finished work is recorded in `history.md`.
 - [ ] Open question: move snapping targets (`slip/ui/snapping.py`, composition guides) into `GuidesLayer` and expose snapping to layer scripts?
 
 ## 3. Projects as folders and custom layers
-- [ ] Project is a folder: `<project>/project.slip` (YAML), `textures/`, `.saves/`, `scripts/custom/`. Opening an old ZIP `.slip` extracts beside it and leaves it untouched; round-trip test before switching the save path.
+- [ ] Project is a folder: `<project>/project.slip` (YAML), `textures/`, `layers/` (custom layer scripts), `chat_hist.yaml`. Opening an old ZIP `.slip` extracts beside it and leaves it untouched; round-trip test before switching the save path.
 - [ ] Optional `git init` and `agents.md` on project creation (like Godot); copy `docs/layers/` in beside `agents.md`.
-- [ ] Custom Python layers: load `scripts/custom/*.py` at project open behind an explicit per-project trust prompt; each layer records its source path.
 - [ ] Layer packages from a git repo (system-wide or per project), and a way to make a git repo from a group of scripts.
+- [ ] Code viewer tab beside the Canvas for custom layer scripts (for now: Open in VS Code).
+- [ ] Custom layers in the Add Layer menu / quick-add palette (today they are added through YAML or the chat).
 
 ## 4. Layers
 - [ ] Upscale filters: Bicubic, Lanczos, Mitchell-Netravali in `upscale.frag` with CPU oracles and parity tests; integer-factor or explicit `w`/`h` target.
