@@ -16,6 +16,7 @@ class GroupLayer(TransformLayer):
     """Container layer acting as a folder for child layers, inheriting spatial transforms."""
 
     LAYER_TYPE = "Group"
+    FRAME_RESIZABLE = False  # the frame is the parent's: the handles scale the group
     YAML_FIELDS = (
         Prop("layers", "list", [], "Child layers, topmost first, in the same format as an output's layers."),
         Prop("expanded", "bool", True, "Whether the group is unfolded in the Layer Hierarchy."),

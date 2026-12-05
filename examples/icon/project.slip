@@ -1,0 +1,31 @@
+Outputs:
+  - name: Output Texture
+    type: output_texture
+    dims_manual: true
+    layers:
+      - name: Text
+        type: text
+        text: Slip
+        position: [-133.2, -162.0]
+        font: Comic Sans MS
+      - name: Outline
+        type: outline
+        color: '#FFFFFF'
+        width: 5
+      - name: Draw
+        type: draw
+        position: [-38.5, 60.6]
+        size: [512, 512]
+        path: textures/Draw_947b7152.png
+        origin: [146, 151]
+        id: 947b71522a584700b4659cf594133153
+      - name: Rect
+        type: rect
+        visible: false
+        rotation: 95.8
+        position: [-34.5, 133.5]
+        scale: [0.672, 0.089]
+Textures:
+  - name: Draw_947b7152.png
+    type: texture
+    path: textures/Draw_947b7152.png

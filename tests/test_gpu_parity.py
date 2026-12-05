@@ -710,3 +710,15 @@ def test_context_failure_falls_back_permanently(qapp, monkeypatch):
     finally:
         thread.stop()
         thread.wait(2000)
+
+
+@requires_gpu
+@pytest.mark.parametrize("offset", [(0.5, 0.5), (-0.5, -0.5), (-38.5, 60.6), (0.3, 0.7), (2.5, -3.5)])
+def test_an_image_moved_between_pixels_lands_on_whole_pixels_like_the_cpu(gpu_render, offset):
+    """Qt snaps a moved-only, 1:1 image to whole pixels; the GPU must too, or a one-pixel line
+    drawn between pixels turns half transparent (and an outline of it half transparent too)."""
+    layer = make_import_layer(RED, size=5, x=offset[0], y=offset[1])
+    spec = RenderSpec.from_layers([layer], 16, 16)
+    gpu = image_array(gpu_render(spec))
+    assert set(np.unique(gpu[..., 3])) <= {0, 255}
+    assert_gpu_cpu_parity([layer], (16, 16), gpu_render, tol=0, msg=str(offset))

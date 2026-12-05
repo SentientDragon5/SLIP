@@ -188,13 +188,14 @@ def test_gizmo_hints_follow_the_part_under_the_mouse(qapp):
     assert ("Alt+LMB", "Move pivot") in TransformGizmoItem.HINTS[TransformGizmoItem.MODE_MOVE_FREE]
 
 
-def test_scaling_keeps_the_opposite_edge_for_any_pivot(qapp):
+def test_handles_resize_the_frame_and_keep_the_opposite_edge_for_any_pivot(qapp):
     layer = red_square(pivot=[0.2, 0.5])
+    width = layer.width
     gizmo = make_gizmo(layer)
     bounds = gizmo._get_local_bounds()
     east_handle = gizmo.mapToScene(QPointF(bounds.right(), bounds.center().y()))
     drag(gizmo, east_handle, east_handle + QPointF(10.0, 0.0))
-    assert layer.scale_x == pytest.approx(2.0)
+    assert (layer.width, layer.scale_x, layer.scale_y) == (width * 2, 1.0, 1.0)  # size, not scale
     assert opaque_box(layer)[0] == 18  # the west edge stays put
 
 
@@ -373,3 +374,37 @@ def test_rect_feather_is_centered_on_the_edge():
     assert alpha[20, 20] == 1.0  # center: fully inside
     assert alpha[20, 10] == pytest.approx(0.5 + 0.5 / 11.0)  # pixel center 0.5 px inside the edge
     assert alpha[20, 4] == 0.0 and alpha[20, 6] > 0.0  # fades out ~5.5 px beyond the edge
+
+
+def test_handles_scale_a_layer_whose_frame_is_not_its_own(qapp):
+    group = GroupLayer()
+    group.layers = [red_square(size=20)]
+    gizmo = make_gizmo(group)
+    bounds = gizmo._get_local_bounds()
+    east_handle = gizmo.mapToScene(QPointF(bounds.right(), bounds.center().y() + 3.0))
+    drag(gizmo, east_handle, east_handle + QPointF(20.0, 0.0))
+    assert group.scale_x == pytest.approx(2.0)  # a group's frame is its parent's: it scales
+
+
+def test_handles_scale_an_axis_stretched_between_anchors(qapp):
+    layer = red_square(size=20)
+    apply_anchor_preset(layer, [0.0, 0.5], [1.0, 0.5])  # stretched horizontally
+    width = layer.width
+    gizmo = make_gizmo(layer)
+    bounds = gizmo._get_local_bounds()
+    east_handle = gizmo.mapToScene(QPointF(bounds.right(), bounds.center().y() + 3.0))
+    drag(gizmo, east_handle, east_handle + QPointF(DOC_W / 2, 0.0))
+    assert layer.width == width and layer.scale_x == pytest.approx(1.5)  # the span has no size of its own
+
+
+def test_an_import_layer_saves_its_drawn_size(qapp):
+    layer = red_square(size=10)
+    assert "size" not in layer.to_dict()
+    layer.resize_frame(24, 12)
+    data = layer.to_dict()
+    assert data["size"] == [24, 12]
+    copy = ImportLayer(image=layer.image)
+    copy.update_from_dict(data)
+    assert (copy.width, copy.height) == (24, 12)
+    copy.update_from_dict({key: value for key, value in data.items() if key != "size"})
+    assert (copy.width, copy.height) == (10, 10)  # left out: the image's own size

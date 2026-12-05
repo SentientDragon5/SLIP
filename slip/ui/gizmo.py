@@ -87,6 +87,7 @@ class TransformGizmoItem(QGraphicsItem):
         self._initial_scale = (1.0, 1.0)
         self._initial_rotation = 0.0
         self._initial_bounds = QRectF()
+        self._initial_frame = (0.0, 0.0)
         self._initial_pivot = QPointF()
         self._initial_local_to_doc = QTransform()
         self._initial_mouse_angle = 0.0
@@ -396,6 +397,7 @@ class TransformGizmoItem(QGraphicsItem):
                 self._initial_scale = (self.layer.scale_x, self.layer.scale_y)
                 self._initial_rotation = self.layer.rotation
                 self._initial_bounds = self._get_local_bounds()
+                self._initial_frame = self.layer.frame_size(*self._doc_size())
                 self._initial_pivot = self.layer.pivot_in_parent(*self._doc_size())
                 self._initial_local_to_doc = self.layer.local_to_parent(*self._doc_size())
 
@@ -535,7 +537,6 @@ class TransformGizmoItem(QGraphicsItem):
 
             box = self._initial_bounds
             w0, h0 = box.width(), box.height()
-            init_sx, init_sy = self._initial_scale
 
             # Transform delta into layer's initial unrotated coordinate frame
             rot_rad = math.radians(self._initial_rotation)
@@ -605,8 +606,8 @@ class TransformGizmoItem(QGraphicsItem):
                         new_h = snapped_h
 
             if w0 > 0 and h0 > 0:
-                factor_x, factor_y = new_w / w0, new_h / h0
-                # Scaling turns around the pivot, so the fixed point would move from
+                factor_x, factor_y = self._resize(new_w / w0, new_h / h0)
+                # The box grows around the pivot, so the fixed point would move from
                 # `fixed` to `fixed * factor`; shift the position to put it back.
                 shift_x = fixed.x() * (1.0 - factor_x)
                 shift_y = fixed.y() * (1.0 - factor_y)
@@ -614,7 +615,6 @@ class TransformGizmoItem(QGraphicsItem):
                     round(self._initial_pos[0] + shift_x * cos_r - shift_y * sin_r, 1),
                     round(self._initial_pos[1] + shift_x * sin_r + shift_y * cos_r, 1),
                 )
-                self.layer.set_scale(round(init_sx * factor_x, 3), round(init_sy * factor_y, 3))
 
             if hasattr(self.canvas_view, "snap_indicator"):
                 self.canvas_view.snap_indicator.set_guides(scale_guides)
@@ -623,6 +623,27 @@ class TransformGizmoItem(QGraphicsItem):
         if hasattr(self.canvas_view, "crop_overlay"):
             self.canvas_view.crop_overlay.update_overlay()
         event.accept()
+
+    def _resize(self, factor_x: float, factor_y: float) -> tuple[float, float]:
+        """Grow the layer's box by the factors: its frame (width / height, so content stays
+        sharp) when the layer owns it, else its scale. An axis stretched between anchors
+        has no frame size of its own, so there scale multiplies the span. Returns the
+        factors applied (frames are whole pixels)."""
+        layer = self.layer
+        init_sx, init_sy = self._initial_scale
+        if not layer.FRAME_RESIZABLE:
+            layer.set_scale(round(init_sx * factor_x, 3), round(init_sy * factor_y, 3))
+            return factor_x, factor_y
+        frame_w, frame_h = self._initial_frame
+        stretched_x = layer.anchor_min[0] != layer.anchor_max[0]
+        stretched_y = layer.anchor_min[1] != layer.anchor_max[1]
+        new_frame_w = frame_w if stretched_x else max(1, round(frame_w * factor_x))
+        new_frame_h = frame_h if stretched_y else max(1, round(frame_h * factor_y))
+        layer.resize_frame(new_frame_w, new_frame_h)
+        layer.set_scale(round(init_sx * factor_x, 3) if stretched_x else init_sx,
+                        round(init_sy * factor_y, 3) if stretched_y else init_sy)
+        return (factor_x if stretched_x else new_frame_w / frame_w,
+                factor_y if stretched_y else new_frame_h / frame_h)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self._active_mode != self.MODE_NONE:

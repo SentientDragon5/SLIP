@@ -2,6 +2,8 @@
 SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transform.
 """
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QImage, QPainter, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
@@ -75,9 +77,18 @@ class TransformLayer(BaseLayer):
     # Layout: the one place that maps layer pixels onto the parent
     # ------------------------------------------------------------------
 
+    # Whether the frame is the layer's own, so the canvas handles resize it (width / height)
+    # instead of scaling; False for a frame taken from elsewhere (a group's is its parent's).
+    FRAME_RESIZABLE = True
+
     def frame_size(self, parent_w: float, parent_h: float) -> tuple[float, float]:
         """Size of the layer's local pixel frame (its image), before scale."""
         return float(self.width), float(self.height)
+
+    def resize_frame(self, width: int, height: int):
+        """Set the frame to whole pixels (the canvas handles); what the content does with it is
+        the layer's: an image resamples, a shape regenerates, text wraps at the width."""
+        self.width, self.height = int(width), int(height)
 
     def content_rect(self, parent_w: float, parent_h: float) -> QRectF:
         """Area of the local frame that holds content (the gizmo box and snap edges)."""
@@ -266,6 +277,21 @@ class TransformLayer(BaseLayer):
         covers another area (a draw layer's painted pixels)."""
         return QRectF(0.0, 0.0, *self.frame_size(parent_w, parent_h))
 
+    def placed_image_rect(self, parent_w: float, parent_h: float, image: QImage,
+                          image_rect: QRectF | None = None) -> QRectF:
+        """Where every renderer draws `image` in layer pixels: `image_rect` (default: image_rect()),
+        moved by under a pixel so that, when the layer is only moved and the image is drawn 1:1,
+        its pixels land on whole parent pixels. Drawn between pixels, every pixel would blend two
+        (a one-pixel line turning half transparent); Qt's raster engine snaps such draws itself,
+        so the GPU must snap the same way to agree with it."""
+        rect = self.image_rect(parent_w, parent_h) if image_rect is None else image_rect
+        to_parent = self.local_to_parent(parent_w, parent_h)
+        moved_only = to_parent.type() in (QTransform.TxNone, QTransform.TxTranslate)
+        if not moved_only or (rect.width(), rect.height()) != (image.width(), image.height()):
+            return rect
+        corner = to_parent.map(rect.topLeft())
+        return rect.translated(math.floor(corner.x() + 0.5) - corner.x(), math.floor(corner.y() + 0.5) - corner.y())
+
     def render(self, target: QImage, render_child_fn=None):
         """Render transformed image into target buffer."""
         image = self.frame_image(target.width(), target.height())
@@ -279,6 +305,7 @@ class TransformLayer(BaseLayer):
         on `target` (the parent) by local_to_parent with this layer's opacity and blend mode."""
         if image_rect is None:
             image_rect = QRectF(0.0, 0.0, *self.frame_size(target.width(), target.height()))
+        image_rect = self.placed_image_rect(target.width(), target.height(), image, image_rect)
 
         to_parent = self.local_to_parent(target.width(), target.height())
 

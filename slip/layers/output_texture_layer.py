@@ -22,6 +22,7 @@ class OutputTextureLayer(TransformLayer):
     """Transformable layer drawing the live composite of a referenced Output Texture."""
 
     LAYER_TYPE = "Render Texture"
+    FRAME_RESIZABLE = False  # the frame is the referenced output's size: the handles scale it
     ICON_NAME = "output_texture"
     CLI_FLAG = None
     MENU_PARENT = None

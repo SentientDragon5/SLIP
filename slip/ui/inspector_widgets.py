@@ -17,7 +17,7 @@ from slip.ui.theme import (
 )
 
 from slip.ui.field_editors import (
-    ChoiceBox, ReferenceField, set_editor_value,
+    ChoiceBox, FontBox, ReferenceField, set_editor_value,
     Slider, FloatSliderSpinBox,
     DraggableDoubleSpinBox, DraggableSpinBox,
     Vector2Edit, LinkedValuesEdit, ColorPickerBox, ColorBox, Color, ColorPickerDialog,
@@ -422,27 +422,26 @@ def inspector_choice_row(label: str, choices, get_val: callable, set_val: callab
 
 def inspector_font_row(label: str, get_val: callable, set_val: callable, default_val: str,
                        tooltip: str = "") -> QWidget:
-    """A font family dropdown (Qt's QFontComboBox) with a reset button shown only off-default.
+    """A font family dropdown filtered by typing (FontBox) with a reset button shown only off-default.
     It shows the family text is actually drawn with: a family the system lacks (Helvetica on
     Windows) shows the one Qt substitutes."""
     from PySide6.QtGui import QFont, QFontInfo
-    from PySide6.QtWidgets import QFontComboBox
 
     def drawn_font(family: str) -> QFont:
         return QFont(QFontInfo(QFont(family)).family())
 
-    combo = QFontComboBox()
+    combo = FontBox()
     combo.setFixedHeight(24)
     combo.setCurrentFont(drawn_font(get_val()))
     reset = make_reset_btn(lambda: (combo.setCurrentFont(drawn_font(default_val)), set_val(default_val)),
                            f"Reset {label}")
     reset.setVisible(get_val() != default_val)
 
-    def on_change(font):
-        reset.setVisible(font.family() != drawn_font(default_val).family())
-        set_val(font.family())
+    def on_change(family: str):
+        reset.setVisible(family != drawn_font(default_val).family())
+        set_val(family)
 
-    combo.currentFontChanged.connect(on_change)
+    combo.familyChosen.connect(on_change)
     return inspector_row(label, combo, reset, tooltip)
 
 

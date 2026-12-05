@@ -15,9 +15,12 @@ class ImportLayer(TransformLayer):
 
     # Modular Layer Registration Metadata
     LAYER_TYPE = "Import Layer"
+    PAIR_FIELDS = {**TransformLayer.PAIR_FIELDS, "size": ("width", "height")}
     YAML_FIELDS = (
         Prop("path", "text", "", "Image file to load, relative to the project or absolute."),
         Prop("file_path", "text", "", "Older spelling of 'path'."),
+        Prop("size", "vector2", [0, 0], "Drawn size in pixels as [w, h] (the image resamples to it); "
+             "left out, the image's own size."),
     )
     ICON_NAME = "layer_image"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="{color}"/><polyline points="21 15 16 10 5 21"/></svg>'
@@ -98,6 +101,8 @@ class ImportLayer(TransformLayer):
         d = super().to_dict()
         d["type"] = "import"
         d["path"] = self.file_path
+        if (self.width, self.height) != self._native_dimensions():
+            d["size"] = [int(self.width), int(self.height)]
         return d
 
     def update_from_dict(self, d: dict) -> bool:
@@ -123,6 +128,11 @@ class ImportLayer(TransformLayer):
                         mtime = 0
                     ImageLoader.instance()._cache[os.path.abspath(new_path)] = (mtime, img)
                     changed = True
+        size = d.get("size")
+        width, height = (int(size[0]), int(size[1])) if size else self._native_dimensions()
+        if (width, height) != (self.width, self.height):
+            self.width, self.height = width, height
+            changed = True
         if changed:
             self.changed.emit()
         return changed

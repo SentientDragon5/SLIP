@@ -19,21 +19,23 @@ removes the override.
 
 The text is drawn on the CPU into an image from its glyph outlines (so the
 outline and shadow follow the shapes) and the GPU draws that image like any
-raster layer; unrotated and unscaled it lands on whole canvas pixels. The frame is the text block; outline and shadow may spill past
+raster layer (only moved, it lands on whole canvas pixels: placed_image_rect). The frame is the text block; outline and shadow may spill past
 it (image_rect).
 """
 
 import math
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QComboBox, QPlainTextEdit, QVBoxLayout, QWidget
 
 from slip.layers.base_layer import BaseLayer
 from slip.layers.properties import Prop
 from slip.layers.transform_layer import TransformLayer
-from slip.ui.field_editors import Color
-from slip.ui.inspector_widgets import inspector_header, inspector_property_rows, inspector_row
+from slip.ui.field_editors import Color, Vector2Edit
+from slip.ui.inspector_widgets import (
+    inspector_header, inspector_property_rows, inspector_row, make_reset_btn, make_vector_bindable,
+)
 
 ALIGNMENTS = ("Left", "Center", "Right")
 
@@ -149,6 +151,11 @@ class TextLayer(TransformLayer):
     MENU_LABEL = "&Text Layer"
     MENU_SHORTCUT = None
     REMOVED_PROPERTIES = ("wrap",)  # the outline and shadow spill past the frame: nothing to tile
+    PAIR_FIELDS = {**TransformLayer.PAIR_FIELDS, "box": ("width", "height")}  # 'size' is the font size
+    YAML_FIELDS = (
+        Prop("box", "vector2", [0, 0], "Text box in pixels as [w, h] (the canvas handles set it): a width "
+             "wraps lines at it; 0 on an axis fits the text."),
+    )
     PROPERTIES = (
         Prop("text", "text", "Text", "The text; each new line starts a line."),
         Prop("style", "text_style", {},
@@ -199,18 +206,35 @@ class TextLayer(TransformLayer):
         font.setItalic(self.italic)
         return font
 
+    def _wrapped_lines(self, metrics: QFontMetricsF) -> list[str]:
+        """The text's lines: each new line starts one, and with a box width set, a line that
+        does not fit breaks at the last space before it (a word wider than the box stays whole)."""
+        lines = []
+        for paragraph in self.text.split("\n"):
+            line = ""
+            for word in paragraph.split(" "):
+                candidate = f"{line} {word}" if line else word
+                if self.width > 0 and line and metrics.horizontalAdvance(candidate) > self.width:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = candidate
+            lines.append(line)
+        return lines
+
     def _layout(self) -> tuple[QPainterPath, float, float]:
-        """The glyph outlines in layer pixels and the text block's size (widest line, all lines),
-        cached on the text and its style."""
-        key = (self.text, *(_yaml_value(spec, getattr(self, spec.name)) for spec in TEXT_STYLE_PROPERTIES))
+        """The glyph outlines in layer pixels and the frame: the text box (`width` / `height`),
+        each axis left at 0 fitting the text (widest line, all lines). Cached on what it reads."""
+        key = (self.text, self.width, self.height,
+               *(_yaml_value(spec, getattr(self, spec.name)) for spec in TEXT_STYLE_PROPERTIES))
         key = tuple(tuple(item) if isinstance(item, list) else item for item in key)
         if self._layout_cache[0] != key:
             font = self._text_font()
             metrics = QFontMetricsF(font)
-            lines = self.text.split("\n")
+            lines = self._wrapped_lines(metrics)
             widths = [metrics.horizontalAdvance(line) for line in lines]
-            block_w = max(widths)
-            block_h = metrics.height() + metrics.lineSpacing() * (len(lines) - 1)
+            block_w = float(self.width) or max(widths)
+            block_h = float(self.height) or metrics.height() + metrics.lineSpacing() * (len(lines) - 1)
             path = QPainterPath()
             for index, (line, width) in enumerate(zip(lines, widths)):
                 x = {"Left": 0.0, "Center": (block_w - width) / 2.0, "Right": block_w - width}[self.align]
@@ -218,20 +242,14 @@ class TextLayer(TransformLayer):
             self._layout_cache = (key, path, block_w, block_h)
         return self._layout_cache[1:]
 
-    def _rendered(self, parent_w: float, parent_h: float) -> tuple[QImage, QRectF]:
-        """(image, where it goes in layer pixels), cached. Unrotated and unscaled, the image is
-        shifted by the layer's sub-pixel offset so it lands on whole canvas pixels: the glyphs
-        stay sharp and every renderer draws them alike (otherwise it is resampled like any image)."""
-        to_parent = self.local_to_parent(parent_w, parent_h)
-        shift = (0.0, 0.0)
-        if to_parent.type() in (QTransform.TxNone, QTransform.TxTranslate):
-            shift = (to_parent.dx() - math.floor(to_parent.dx()), to_parent.dy() - math.floor(to_parent.dy()))
-        key = (self._layout_cache[0], shift)
-        if self._render_cache[0] != key:
-            self._render_cache = (key, *self._draw(*shift))
+    def _rendered(self) -> tuple[QImage, QRectF]:
+        """(image, where it goes in layer pixels), cached on the layout."""
+        self._layout()
+        if self._render_cache[0] != self._layout_cache[0]:
+            self._render_cache = (self._layout_cache[0], *self._draw())
         return self._render_cache[1:]
 
-    def _draw(self, shift_x: float, shift_y: float) -> tuple[QImage, QRectF]:
+    def _draw(self) -> tuple[QImage, QRectF]:
         path = self._layout()[0]
         if path.isEmpty():
             return QImage(), QRectF()
@@ -241,7 +259,7 @@ class TextLayer(TransformLayer):
         glyphs = path.boundingRect().adjusted(-outline, -outline, outline, outline)
         bounds = glyphs.united(glyphs.translated(shadow_x, shadow_y)) if has_shadow else glyphs
         left, top = math.floor(bounds.left()) - 1, math.floor(bounds.top()) - 1
-        width, height = math.ceil(bounds.right()) + 2 - left, math.ceil(bounds.bottom()) + 2 - top
+        width, height = math.ceil(bounds.right()) + 1 - left, math.ceil(bounds.bottom()) + 1 - top
         image = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
         image.fill(Qt.transparent)
 
@@ -257,7 +275,7 @@ class TextLayer(TransformLayer):
             silhouette.fill(Qt.transparent)
             painter = QPainter(silhouette)
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.translate(shift_x + shadow_x - left, shift_y + shadow_y - top)
+            painter.translate(shadow_x - left, shadow_y - top)
             opaque = QColor(self.shadow_color)
             opaque.setAlpha(255)
             paint_glyphs(painter, opaque, opaque)
@@ -268,19 +286,19 @@ class TextLayer(TransformLayer):
             painter.setOpacity(self.shadow_color.alphaF())
             painter.drawImage(0, 0, silhouette)
             painter.setOpacity(1.0)
-        painter.translate(shift_x - left, shift_y - top)
+        painter.translate(-left, -top)
         paint_glyphs(painter, self.color, self.outline_color)
         painter.end()
-        return image, QRectF(left - shift_x, top - shift_y, width, height)
+        return image, QRectF(left, top, width, height)
 
     def frame_size(self, parent_w: float, parent_h: float) -> tuple[float, float]:
         return self._layout()[1:]
 
     def frame_image(self, parent_w: float, parent_h: float) -> QImage:
-        return self._rendered(parent_w, parent_h)[0]
+        return self._rendered()[0]
 
     def image_rect(self, parent_w: float, parent_h: float) -> QRectF:
-        return self._rendered(parent_w, parent_h)[1]
+        return self._rendered()[1]
 
     # ------------------------------------------------------------------
     # Inspector
@@ -303,6 +321,30 @@ class TextLayer(TransformLayer):
         text_edit.textChanged.connect(set_text)
         layout.addWidget(text_edit)
 
+        box_edit = Vector2Edit(suffix=" px", single_step=1.0, min_val=0.0, max_val=16384.0, x_label="W", y_label="H")
+        box_reset = make_reset_btn(lambda: set_box(0, 0), "Reset Box to fit the text")
+
+        def sync_box():
+            box_edit.blockSignals(True)
+            box_edit.set_values(*self.frame_size(0, 0))
+            box_edit.blockSignals(False)
+            box_reset.setVisible(self.width != 0 or self.height != 0)
+
+        def set_box(width, height):
+            fitted_w, fitted_h = self.frame_size(0, 0)
+            # An axis fitting the text keeps fitting unless its value changed (typing W keeps H fitting).
+            if not (self.width == 0 and round(width) == round(fitted_w)):
+                self.width = int(round(width))
+            if not (self.height == 0 and round(height) == round(fitted_h)):
+                self.height = int(round(height))
+            sync_box()
+            self.changed.emit()
+
+        box_edit.valueChanged.connect(set_box)
+        make_vector_bindable(box_edit, self, "box")
+        layout.addWidget(inspector_row("Box", box_edit, box_reset, self.field_spec("box").description))
+        sync_box()
+
         layout.addWidget(inspector_header("Style"))
         style_box = QComboBox()
         style_box.setFixedHeight(24)
@@ -319,7 +361,9 @@ class TextLayer(TransformLayer):
                 return
             shown["style"] = self._style
             while style_layout.count():
-                style_layout.takeAt(0).widget().deleteLater()
+                old_rows = style_layout.takeAt(0).widget()
+                old_rows.setParent(None)  # gone from the inspector now, deleted once the event loop runs
+                old_rows.deleteLater()
             style_layout.addWidget(inspector_property_rows(self, TEXT_STYLE_PROPERTIES, style_rows))
 
         def fill_style_box():
@@ -353,6 +397,7 @@ class TextLayer(TransformLayer):
                 window.commit_undo(f"Set {self.name} style to ${name}")
 
         def on_layer_changed():
+            sync_box()
             show_style_rows()
             fill_style_box()
 
@@ -377,6 +422,8 @@ class TextLayer(TransformLayer):
 
     def to_dict(self) -> dict:
         d = super().to_dict()
+        if self.width or self.height:
+            d["box"] = [int(self.width), int(self.height)]
         for spec in TEXT_STYLE_PROPERTIES:
             d.pop(spec.name, None)
             if spec.name in self.style_overrides:
@@ -391,7 +438,13 @@ class TextLayer(TransformLayer):
         style = normalized_style(style)
         # A style field the dict leaves out takes the style's value (not an override).
         fields = {spec.name: style.get(spec.name, spec.default) for spec in TEXT_STYLE_PROPERTIES}
-        return super().update_from_dict({**fields, **d})
+        changed = super().update_from_dict({**fields, **d})
+        width, height = d.get("box", [0, 0])
+        if (int(width), int(height)) != (self.width, self.height):
+            self.width, self.height = int(width), int(height)
+            changed = True
+            self.changed.emit()
+        return changed
 
 
 for _spec in TEXT_STYLE_PROPERTIES:

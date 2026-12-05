@@ -20,6 +20,7 @@ Written in project YAML but edited elsewhere in the editor.
 |---:|---|---|
 | String | [path](#property-path) | `""` |
 | String | [file_path](#property-file-path) | `""` |
+| Vector2 | [size](#property-size) | `[0, 0]` |
 
 ## Property Descriptions
 
@@ -36,3 +37,11 @@ Image file to load, relative to the project or absolute.
 String **file_path** = `""`
 
 Older spelling of 'path'.
+
+---
+
+<a id="property-size"></a>
+
+Vector2 **size** = `[0, 0]`
+
+Drawn size in pixels as [w, h] (the image resamples to it); left out, the image's own size.

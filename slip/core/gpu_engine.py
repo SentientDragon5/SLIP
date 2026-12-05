@@ -283,7 +283,7 @@ class GpuRenderer:
         self._quad_program["u_texture"].value = 0
         self._quad_program["u_dst"].value = 1
         self._quad_program["u_inverse_transform"].value = inverse
-        image_rect = view.image_rect(width, height)
+        image_rect = view.placed_image_rect(width, height, image)
         if image_rect.width() <= 0 or image_rect.height() <= 0:
             return target
         self._quad_program["u_image_rect"].value = (

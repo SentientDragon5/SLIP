@@ -145,9 +145,6 @@ def test_text_matches_on_the_gpu(tree):
 
 
 def test_the_inspector_takes_its_defaults_from_the_style(qapp):
-    from PySide6.QtCore import QEvent
-    from PySide6.QtWidgets import QApplication
-
     from slip.ui.field_editors import DraggableDoubleSpinBox
     from slip.ui.inspector_widgets import ResetButton
     from slip.ui.main_window import SlipMainWindow
@@ -162,10 +159,9 @@ def test_the_inspector_takes_its_defaults_from_the_style(qapp):
         heading = layers_by_name(tree)["Heading"]
         tree.set_selection([heading], primary=heading)
         window.inspector.set_layers([heading], primary=heading)
-        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)  # inspectors replaced by the selection
 
         def reset_shown(label):
-            buttons = [button for button in window.inspector.findChildren(ResetButton)
+            buttons = [button for button in window.inspector._custom_widget.findChildren(ResetButton)
                        if button.toolTip() == f"Reset {label}"]
             return [button._wants_visible for button in buttons]
 
@@ -178,7 +174,6 @@ def test_the_inspector_takes_its_defaults_from_the_style(qapp):
         size_spin.setValue(22)
         assert tree.variable("title").value["size"] == 22 and layers_by_name(tree)["Caption"].size == 22.0
         tree.set_variable_value("title", {**tree.variable("title").value, "outline_width": 5})
-        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         assert heading.outline_width == 5.0 and reset_shown("Width") == [False]  # rows follow the new style
     finally:
         window.undo_stack.setClean()

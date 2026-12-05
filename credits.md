@@ -39,3 +39,7 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 - **Website**: [https://lucide.dev/](https://lucide.dev/) | [https://feathericons.com/](https://feathericons.com/)
 - **License**: MIT License
 - **Usage**: Clean vector SVG path geometry used in `slip/ui/icons.py` for layer visibility eyes, aspect ratio chain links, reset indicators, chevron arrows, and layer type markers.
+
+### **Affinity Text Styles (Inspiration)**
+- **Usage**: Inspiration only (no code copied): text styles as reusable named sets of character attributes (font, size, color, outline, shadow) whose values a text layer inherits and may override per field. The text layer icon follows Lucide's `type` icon.
+

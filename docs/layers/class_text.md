@@ -27,6 +27,14 @@ Also accepts the properties of [Transform Layer](class_transform_layer.md), [Lay
 
 Does not accept `wrap`.
 
+## YAML Keys
+
+Written in project YAML but edited elsewhere in the editor.
+
+| Type | Name | Default |
+|---:|---|---|
+| Vector2 | [box](#property-box) | `[0, 0]` |
+
 ## Property Descriptions
 
 <a id="property-text"></a>
@@ -128,3 +136,11 @@ Shadow offset in pixels as [x, y] ([0, 0]: no shadow).
 Color **shadow_color** = `#000000`
 
 Shadow color (its alpha is the shadow's opacity).
+
+---
+
+<a id="property-box"></a>
+
+Vector2 **box** = `[0, 0]`
+
+Text box in pixels as [w, h] (the canvas handles set it): a width wraps lines at it; 0 on an axis fits the text.

@@ -14,6 +14,7 @@ from slip.ui.field_editors.spinbox import (
 from slip.ui.field_editors.vector_edit import LinkedValuesEdit, Vector2Edit
 from slip.ui.field_editors.text_field import TextField, LineEdit
 from slip.ui.field_editors.choice_box import ChoiceBox
+from slip.ui.field_editors.font_box import FontBox
 from slip.ui.field_editors.reference import REFERENCE_PREFIX, ReferenceField, set_editor_value
 
 __all__ = [
@@ -47,6 +48,7 @@ __all__ = [
     "LineEdit",
     # Choice
     "ChoiceBox",
+    "FontBox",
     # Variable references
     "REFERENCE_PREFIX",
     "ReferenceField",
