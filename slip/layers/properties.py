@@ -10,7 +10,8 @@ Reference dock and docs/layers/ are all generated from these declarations.
 import re
 from dataclasses import dataclass
 
-PROPERTY_KINDS = ("float", "int", "bool", "color", "choice", "text", "vector2", "list", "mapping")
+PROPERTY_KINDS = ("float", "int", "bool", "color", "choice", "text", "font", "vector2", "list", "mapping",
+                  "text_style")
 
 _HEX_COLOR = re.compile(r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
 _HDR_COLOR = re.compile(r"^Color\s*\(.*\)$", re.IGNORECASE)
@@ -98,7 +99,7 @@ class Prop:
         elif self.kind == "choice":
             if value not in self.choices:
                 return f"must be one of {self.range_text}, got {value!r}"
-        elif self.kind == "text":
+        elif self.kind in ("text", "font"):
             if not isinstance(value, str):
                 return f"must be text, got {value!r}"
         elif self.kind == "vector2":
@@ -111,5 +112,9 @@ class Prop:
         elif self.kind == "mapping":
             if not isinstance(value, dict):
                 return f"must be a mapping, got {value!r}"
+        elif self.kind == "text_style":
+            from slip.layers.text_layer import style_problem  # local: text_layer imports this module
+
+            return style_problem(value)
         return None
 

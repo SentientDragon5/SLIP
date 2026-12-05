@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 import time
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage, QColor
@@ -41,6 +42,38 @@ def get_unique_layer_name(candidate_name: str, existing_names: list[str], max_at
     return f"{base}_{int(time.time())}{ext}"
 
 
+BINDINGS_KEY = "$bindings"  # resolved layer dicts carry their variable bindings here (slip.core.variables)
+
+
+BINDABLE_KINDS = ("float", "int", "bool", "color", "choice", "text_style")
+
+
+def _component_spec(spec: Prop, index: int) -> Prop:
+    """The Prop of one number of a pair field (vector2)."""
+    default = spec.default[index] if isinstance(spec.default, (list, tuple)) else spec.default
+    return Prop(spec.name, "float", default, spec.description, min=spec.min, max=spec.max,
+                step=spec.step, decimals=spec.decimals, suffix=spec.suffix)
+
+
+def layer_dict(layer: "BaseLayer") -> dict:
+    """The layer's YAML dict, with `$variable` for every field bound to a project variable
+    (a pair component writes `[$variable, 3]`)."""
+    data = layer.to_dict()
+    for path, variable_name in layer.bindings.items():
+        key, _, component = path.partition(".")
+        if not component:
+            data[key] = f"${variable_name}"
+            continue
+        pair = data.get(key)
+        if not isinstance(pair, list):
+            attributes = type(layer).PAIR_FIELDS.get(key)
+            pair = [getattr(layer, name) for name in attributes] if attributes else list(getattr(layer, key))
+        pair = list(pair)
+        pair[int(component)] = f"${variable_name}"
+        data[key] = pair
+    return data
+
+
 class BaseLayer(QObject):
     """Base class for all SLIP layer types (raster, adjustment, vector, etc.)."""
     changed = Signal()
@@ -61,6 +94,7 @@ class BaseLayer(QObject):
         self.visible = True
         self.opacity = 1.0
         self.blend_mode = "Normal"
+        self.bindings: dict[str, str] = {}  # property -> project variable name (see slip.core.variables)
 
     @property
     def is_valid(self) -> bool:
@@ -99,8 +133,14 @@ class BaseLayer(QObject):
     PROPERTIES: tuple[Prop, ...] = ()
     # Inherited PROPERTIES this class does not support: its YAML rejects them.
     REMOVED_PROPERTIES: tuple[str, ...] = ()
+    # YAML pair keys and the two attributes they hold (TransformLayer: position -> x, y). Their
+    # components bind to variables as '<key>.0' / '<key>.1' (see field_target).
+    PAIR_FIELDS: dict[str, tuple[str, str]] = {}
     # YAML keys a subclass reads with its own code (e.g. 'position'), not attributes.
     YAML_FIELDS: tuple[Prop, ...] = ()
+    # Canvas tools this layer offers when selected (slip.ui.canvas_tools.CanvasTool),
+    # merged along the bases, parents first; each lives in the module of its layer.
+    CANVAS_TOOLS: tuple = ()
     # Operations computed from the image below (see slip.layers.properties.Action).
     # Unlike PROPERTIES, a subclass's ACTIONS replace its parent's.
     ACTIONS: tuple[Action, ...] = ()
@@ -147,6 +187,47 @@ class BaseLayer(QObject):
         return tuple(specs.values())
 
     @classmethod
+    def field_target(cls, path: str) -> tuple[str, int | None, Prop] | None:
+        """What a field path names, for variable bindings: (attribute, list index or None, the Prop
+        describing one value), or None when the path is no single bindable value.
+
+        A path is a YAML key ('amount', 'opacity') or a key and a component of a pair
+        ('position.0', 'pivot.1'). Attributes saved inside a pair bind only through it."""
+        key, _, component = path.partition(".")
+        index = int(component) if component in ("0", "1") else None
+        if component and index is None:
+            return None
+        if key in cls.PAIR_FIELDS:
+            if index is None:
+                return None
+            attribute = cls.PAIR_FIELDS[key][index]
+            spec = cls.field_spec(attribute) or _component_spec(cls.field_spec(key), index)
+            return attribute, None, replace(spec, name=path)
+        if any(key in attributes for attributes in cls.PAIR_FIELDS.values()):
+            return None
+        spec = cls.field_spec(key)
+        if spec is None or not hasattr(cls._get_default_instance(), key):
+            return None
+        if spec.kind == "vector2":
+            return None if index is None else (key, index, replace(_component_spec(spec, index), name=path))
+        if index is not None or spec.kind not in BINDABLE_KINDS:
+            return None
+        return key, None, spec
+
+    def field_default(self, name: str):
+        """The value a field resets to, as YAML writes it: the Prop default, unless the layer takes
+        its defaults from elsewhere (a text layer's style)."""
+        return self.field_spec(name).default
+
+    @classmethod
+    def canvas_tools(cls) -> tuple:
+        """Tool classes offered on the canvas while this layer is selected."""
+        tools = []
+        for base in reversed(cls.__mro__):
+            tools.extend(tool for tool in base.__dict__.get("CANVAS_TOOLS", ()) if tool not in tools)
+        return tuple(tools)
+
+    @classmethod
     def property_specs(cls) -> tuple[Prop, ...]:
         """Metadata for every serialized attribute of this layer class."""
         return cls._collect_specs("PROPERTIES")
@@ -182,6 +263,7 @@ class BaseLayer(QObject):
         new_l.visible = self.visible
         new_l.opacity = self.opacity
         new_l.blend_mode = self.blend_mode
+        new_l.bindings = dict(self.bindings)
         for prop in self._get_all_properties():
             val = getattr(self, prop, None)
             if hasattr(val, "copy") and callable(val.copy):
@@ -304,6 +386,11 @@ class BaseLayer(QObject):
             elif cur_val != new_val:
                 setattr(self, prop, new_val)
                 changed = True
+
+        bindings = dict(d.get(BINDINGS_KEY, {}))
+        if bindings != self.bindings:
+            self.bindings = bindings
+            changed = True
 
         if changed:
             self.changed.emit()

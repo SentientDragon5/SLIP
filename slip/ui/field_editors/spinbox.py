@@ -62,11 +62,6 @@ class ScrubMixin:
 
         return super().eventFilter(obj, event)
 
-    def wheelEvent(self, event):
-        # The wheel never changes a value (too easy to edit by accident while
-        # scrolling the inspector); the panel under the field scrolls instead.
-        event.ignore()
-
 
 class DraggableDoubleSpinBox(ScrubMixin, QDoubleSpinBox):
     """QDoubleSpinBox supporting Blender-style click-and-drag scrubbing."""

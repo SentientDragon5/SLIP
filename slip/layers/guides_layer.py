@@ -4,20 +4,9 @@ Supports Rule of Thirds, Golden Ratio, Golden Spiral, Diagonals, Harmonic Armatu
 Always renders on top of the image layer stack.
 """
 
-import math
 from PySide6.QtCore import Qt, QPointF, QRectF
-from PySide6.QtGui import QImage, QPainter, QColor, QPen, QBrush, QPainterPath
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QCheckBox, QComboBox, QSlider, QSpinBox, QPushButton
-)
-from slip.ui.field_editors import ColorPickerDialog, Color, DraggableSpinBox
+from PySide6.QtGui import QImage, QPainter, QColor, QPen, QPainterPath
 from slip.layers.base_layer import BaseLayer
-from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
-from slip.ui.theme import (
-    COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
-    COLOR_TEXT_MUTED, COLOR_BORDER, COLOR_BG_INPUT
-)
 from slip.layers.properties import Prop
 
 
@@ -31,16 +20,23 @@ class GuidesLayer(BaseLayer):
     always_on_top = False
 
     PROPERTIES = (
-        Prop("show_rule_of_thirds", "bool", True, "Draw the rule-of-thirds grid."),
-        Prop("show_third_points", "bool", True, "Mark the four thirds focal points."),
-        Prop("show_golden_ratio", "bool", False, "Draw the golden ratio (phi) grid."),
-        Prop("show_golden_spiral", "bool", False, "Draw the golden (Fibonacci) spiral."),
+        Prop("show_rule_of_thirds", "bool", True, "Draw the rule-of-thirds grid.",
+             label="Thirds", check_text="Rule of Thirds", section="Composition Guides"),
+        Prop("show_third_points", "bool", True, "Mark the four thirds focal points.",
+             label="Points", check_text="Thirds Focal Points"),
+        Prop("show_golden_ratio", "bool", False, "Draw the golden ratio (phi) grid.",
+             label="Phi Grid", check_text="Golden Ratio (Phi Grid)"),
+        Prop("show_golden_spiral", "bool", False, "Draw the golden (Fibonacci) spiral.",
+             label="Spiral", check_text="Golden Spiral (Fibonacci)"),
         Prop("spiral_orientation", "choice", "Top-Left", "Corner the golden spiral starts from.",
-             choices=("Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right")),
-        Prop("show_center_cross", "bool", False, "Draw a cross through the center."),
-        Prop("show_diagonals", "bool", False, "Draw the harmonic diagonals."),
-        Prop("show_harmonic_armature", "bool", False, "Draw the harmonic armature."),
-        Prop("guide_color", "color", "#4A9EFF", "Color of the guide lines."),
+             choices=("Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"), label="Spiral Origin"),
+        Prop("show_center_cross", "bool", False, "Draw a cross through the center.",
+             label="Center", check_text="Center Cross"),
+        Prop("show_diagonals", "bool", False, "Draw the harmonic diagonals.",
+             label="Diagonals", check_text="Harmonic Diagonals"),
+        Prop("show_harmonic_armature", "bool", False, "Draw the harmonic armature.",
+             label="Armature", check_text="Harmonic Armature"),
+        Prop("guide_color", "color", "#4A9EFF", "Color of the guide lines.", label="Color", section="Guide Style"),
         Prop("line_style", "choice", "Solid", "Stroke style of the guide lines.", choices=("Solid", "Dashed", "Dotted")),
         Prop("line_width", "int", 1, "Guide line thickness in pixels.", min=1, max=10, step=1),
     )
@@ -63,7 +59,7 @@ class GuidesLayer(BaseLayer):
         self.show_center_cross = kwargs.get("show_center_cross", False)
         self.show_diagonals = kwargs.get("show_diagonals", False)
         self.show_harmonic_armature = kwargs.get("show_harmonic_armature", False)
-        self.guide_color = kwargs.get("guide_color", "#4A9EFF")
+        self.guide_color = QColor(kwargs.get("guide_color", "#4A9EFF"))
         self.line_style = kwargs.get("line_style", "Solid")
         self.line_width = kwargs.get("line_width", 1)
 
@@ -204,172 +200,3 @@ class GuidesLayer(BaseLayer):
             path.arcTo(arc_rect, start_ang, span_ang)
 
         painter.drawPath(path)
-
-    def create_inspector_widget(self, parent=None) -> QWidget:
-        w = QWidget(parent)
-        layout = QVBoxLayout(w)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
-        layout.addWidget(inspector_header("Composition Guides"))
-
-        def check_row(cb, default: bool, label: str):
-            reset = make_reset_btn(lambda: cb.setChecked(default), f"Reset {label}")
-            reset.setVisible(cb.isChecked() != default)
-            cb.toggled.connect(lambda state: reset.setVisible(bool(state) != default))
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(6)
-            row_layout.addWidget(cb, 1)
-            row_layout.addWidget(reset)
-            return row
-
-        # Rule of Thirds
-        cb_thirds = QCheckBox("Rule of Thirds")
-        cb_thirds.setChecked(self.show_rule_of_thirds)
-        def on_thirds(val):
-            self.show_rule_of_thirds = val
-            self.changed.emit()
-        cb_thirds.toggled.connect(on_thirds)
-        layout.addWidget(check_row(cb_thirds, True, "Rule of Thirds"))
-
-        cb_points = QCheckBox("Thirds Focal Points")
-        cb_points.setChecked(self.show_third_points)
-        def on_points(val):
-            self.show_third_points = val
-            self.changed.emit()
-        cb_points.toggled.connect(on_points)
-        layout.addWidget(check_row(cb_points, True, "Thirds focal points"))
-
-        # Golden Ratio
-        cb_phi = QCheckBox("Golden Ratio (Phi Grid)")
-        cb_phi.setChecked(self.show_golden_ratio)
-        def on_phi(val):
-            self.show_golden_ratio = val
-            self.changed.emit()
-        cb_phi.toggled.connect(on_phi)
-        layout.addWidget(check_row(cb_phi, False, "Golden Ratio"))
-
-        # Golden Spiral
-        cb_spiral = QCheckBox("Golden Spiral (Fibonacci)")
-        cb_spiral.setChecked(self.show_golden_spiral)
-        def on_spiral(val):
-            self.show_golden_spiral = val
-            self.changed.emit()
-        cb_spiral.toggled.connect(on_spiral)
-        layout.addWidget(check_row(cb_spiral, False, "Golden Spiral"))
-
-        # Spiral Orientation
-        spiral_combo = QComboBox()
-        spiral_combo.addItems(["Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"])
-        spiral_combo.setCurrentText(self.spiral_orientation)
-        def on_spiral_ori(val):
-            self.spiral_orientation = val
-            self.changed.emit()
-        spiral_combo.currentTextChanged.connect(on_spiral_ori)
-        spiral_reset = make_reset_btn(
-            lambda: spiral_combo.setCurrentText("Top-Left"), "Reset spiral origin"
-        )
-        spiral_reset.setVisible(spiral_combo.currentText() != "Top-Left")
-        spiral_combo.currentTextChanged.connect(
-            lambda text: spiral_reset.setVisible(text != "Top-Left")
-        )
-        layout.addWidget(inspector_row("Spiral Origin", spiral_combo, spiral_reset))
-
-        # Diagonals & Center Cross
-        cb_center = QCheckBox("Center Cross")
-        cb_center.setChecked(self.show_center_cross)
-        def on_center(val):
-            self.show_center_cross = val
-            self.changed.emit()
-        cb_center.toggled.connect(on_center)
-        layout.addWidget(check_row(cb_center, False, "Center Cross"))
-
-        cb_diag = QCheckBox("Harmonic Diagonals")
-        cb_diag.setChecked(self.show_diagonals)
-        def on_diag(val):
-            self.show_diagonals = val
-            self.changed.emit()
-        cb_diag.toggled.connect(on_diag)
-        layout.addWidget(check_row(cb_diag, False, "Harmonic diagonals"))
-
-        cb_arm = QCheckBox("Harmonic Armature")
-        cb_arm.setChecked(self.show_harmonic_armature)
-        def on_arm(val):
-            self.show_harmonic_armature = val
-            self.changed.emit()
-        cb_arm.toggled.connect(on_arm)
-        layout.addWidget(check_row(cb_arm, False, "Harmonic armature"))
-
-        layout.addWidget(inspector_header("Guide Style"))
-
-        # Line Style
-        style_combo = QComboBox()
-        style_combo.addItems(["Solid", "Dashed", "Dotted"])
-        style_combo.setCurrentText(self.line_style)
-        def on_style(val):
-            self.line_style = val
-            self.changed.emit()
-        style_combo.currentTextChanged.connect(on_style)
-        style_reset = make_reset_btn(
-            lambda: style_combo.setCurrentText("Solid"), "Reset line style"
-        )
-        style_reset.setVisible(style_combo.currentText() != "Solid")
-        style_combo.currentTextChanged.connect(
-            lambda text: style_reset.setVisible(text != "Solid")
-        )
-        layout.addWidget(inspector_row("Line Style", style_combo, style_reset))
-
-        # Line Width
-        width_spin = DraggableSpinBox()
-        width_spin.setRange(1, 10)
-        width_spin.setValue(self.line_width)
-        def on_width(val):
-            self.line_width = val
-            self.changed.emit()
-        width_spin.valueChanged.connect(on_width)
-        width_reset = make_reset_btn(lambda: width_spin.setValue(1), "Reset line width")
-        width_reset.setVisible(width_spin.value() != 1)
-        width_spin.valueChanged.connect(lambda value: width_reset.setVisible(value != 1))
-        layout.addWidget(inspector_row("Line Width", width_spin, width_reset))
-
-        # Color
-        color_btn = QPushButton(self.guide_color)
-        color_btn.setStyleSheet(f"background-color: {self.guide_color}; color: #000000; font-weight: bold; border-radius: 3px;")
-        def on_pick_color():
-            dlg = ColorPickerDialog(self.guide_color, color_btn.window())
-            pos = color_btn.mapToGlobal(color_btn.rect().bottomLeft())
-            screen = color_btn.screen().geometry() if hasattr(color_btn, "screen") and color_btn.screen() else None
-            if screen and pos.y() + 290 > screen.bottom():
-                pos = color_btn.mapToGlobal(color_btn.rect().topLeft())
-                pos.setY(pos.y() - 290)
-            dlg.move(pos)
-
-            def on_c(new_c):
-                self.guide_color = new_c.to_hex(with_alpha=False)
-                color_btn.setText(self.guide_color)
-                qc = new_c.to_qcolor()
-                lum = (qc.red() * 299 + qc.green() * 587 + qc.blue() * 114) / 1000
-                fg = "#000000" if lum > 128 else "#FFFFFF"
-                color_btn.setStyleSheet(f"background-color: {self.guide_color}; color: {fg}; font-weight: bold; border-radius: 3px;")
-                color_reset.setVisible(self.guide_color.upper() != "#4A9EFF")
-                self.changed.emit()
-
-            dlg.colorChanged.connect(on_c)
-            dlg.exec()
-        color_btn.clicked.connect(on_pick_color)
-
-        def reset_color():
-            self.guide_color = "#4A9EFF"
-            color_btn.setText(self.guide_color)
-            color_btn.setStyleSheet(
-                f"background-color: {self.guide_color}; color: #000000; font-weight: bold; border-radius: 3px;"
-            )
-            self.changed.emit()
-
-        color_reset = make_reset_btn(reset_color, "Reset guide color")
-        color_reset.setVisible(self.guide_color.upper() != "#4A9EFF")
-        layout.addWidget(inspector_row("Color", color_btn, color_reset))
-
-        return w

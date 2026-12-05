@@ -19,7 +19,7 @@ INDEX_PAGE = "README.md"  # GitHub shows it when the folder is opened
 # Godot-style type names for property kinds.
 TYPE_NAMES = {
     "float": "float", "int": "int", "bool": "bool", "color": "Color", "choice": "String",
-    "text": "String", "vector2": "Vector2", "list": "Array", "mapping": "Dictionary",
+    "text": "String", "font": "String", "text_style": "TextStyle", "vector2": "Vector2", "list": "Array", "mapping": "Dictionary",
 }
 
 

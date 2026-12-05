@@ -2,11 +2,11 @@
 SLIP Inspector Widgets: Standardized UI components for layer inspectors.
 """
 
-from PySide6.QtCore import Qt, QSize, Signal, QEvent
+from PySide6.QtCore import Qt, QPoint, QSize, Signal, QEvent
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel, QFrame,
-    QPushButton, QCheckBox, QMenu, QApplication, QAbstractSpinBox
+    QPushButton, QCheckBox, QMenu, QApplication, QAbstractSpinBox, QToolTip
 )
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
@@ -17,6 +17,7 @@ from slip.ui.theme import (
 )
 
 from slip.ui.field_editors import (
+    ChoiceBox, ReferenceField, set_editor_value,
     Slider, FloatSliderSpinBox,
     DraggableDoubleSpinBox, DraggableSpinBox,
     Vector2Edit, LinkedValuesEdit, ColorPickerBox, ColorBox, Color, ColorPickerDialog,
@@ -132,7 +133,6 @@ def _show_property_menu(label: QLabel, field: QWidget, reset_btn: QPushButton | 
     act_copy.setEnabled(current is not None)
     act_cut.setEnabled(current is not None and has_default)
     act_reset.setEnabled(has_default)
-
     chosen = menu.exec(label.mapToGlobal(label.rect().bottomLeft()))
     if chosen is None:
         return
@@ -145,6 +145,69 @@ def _show_property_menu(label: QLabel, field: QWidget, reset_btn: QPushButton | 
         _property_apply_text(field, QApplication.clipboard().text())
     elif chosen is act_reset:
         _property_reset(field, reset_btn)
+
+
+class FieldBinding(ReferenceField):
+    """A field editor for one layer field (a path, see BaseLayer.field_target) that can hold a
+    `$variable`: typing `$name` binds the field, clearing the reference unbinds it, and while
+    bound the editor shows `$name` and the variable's value."""
+
+    def __init__(self, editor: QWidget, layer, path: str, to_editor=None):
+        super().__init__(editor)
+        self.layer, self.path = None, path
+        self.to_editor = to_editor or (lambda value: value)  # e.g. opacity 0..1 shown as 0..100 %
+        self.referenceEntered.connect(self._bind)
+        self.referenceCleared.connect(self._unbind)
+        self.set_layer(layer)
+
+    def set_layer(self, layer):
+        """Point a reused editor (the inspector's opacity, visibility, blend) at another layer."""
+        if self.layer is not None:
+            self.layer.changed.disconnect(self.sync)
+        if layer is not None and type(layer).field_target(self.path) is None:
+            raise ValueError(f"{type(layer).__name__} has no bindable field {self.path!r}")
+        self.layer = layer
+        if layer is not None:
+            layer.changed.connect(self.sync)
+        self.sync()
+
+    def suggestions(self) -> list[str]:
+        tree = getattr(self.editor.window(), "layer_tree", None)
+        return [variable.name for variable in tree.variables] if tree else []
+
+    def sync(self):
+        name = self.layer.bindings.get(self.path) if self.layer is not None else None
+        if name is not None:
+            attribute, index, _spec = type(self.layer).field_target(self.path)
+            value = getattr(self.layer, attribute)
+            set_editor_value(self.editor, self.to_editor(value[index] if index is not None else value))
+        self.set_reference(name)
+
+    def _bind(self, name: str):
+        window = self.editor.window()
+        try:
+            window.layer_tree.bind_field(self.layer, self.path, name)
+        except ValueError as error:
+            QToolTip.showText(self.editor.mapToGlobal(QPoint(0, self.editor.height())), str(error), self.editor)
+            return
+        window.commit_undo(f"Bind {self.layer.name} {self.path} to ${name}")
+
+    def _unbind(self):
+        window = self.editor.window()
+        window.layer_tree.unbind_field(self.layer, self.path)
+        window.commit_undo(f"Unbind {self.layer.name} {self.path}")
+
+
+def make_bindable(editor: QWidget, binding):
+    """Let a field editor hold a `$variable` for `binding` = (layer, field path); None: plain field."""
+    if binding is not None:
+        FieldBinding(editor, *binding)
+
+
+def make_vector_bindable(edit, layer, key: str):
+    """Each number of a Vector2Edit binds on its own, as '<key>.0' and '<key>.1'."""
+    make_bindable(edit.spin_x, (layer, f"{key}.0"))
+    make_bindable(edit.spin_y, (layer, f"{key}.1"))
 
 
 ROW_LABEL_WIDTH = 68
@@ -244,7 +307,7 @@ def wrapping_checkbox(text: str) -> tuple[QCheckBox, QWidget]:
 
 def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
                               suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
-                              tooltip: str = "") -> QWidget:
+                              tooltip: str = "", binding=None) -> QWidget:
     """Create a synchronized slider + draggable spinbox inspector row with reset button."""
     widget = FloatSliderSpinBox(min_val, max_val, step, default_val, decimals, suffix)
     widget._property_default = default_val
@@ -259,16 +322,17 @@ def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: 
         set_val(v)
 
     widget.valueChanged.connect(on_change)
+    make_bindable(widget, binding)
     return inspector_row(label, widget, reset, tooltip)
 
 
 def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
                        suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
-                       with_slider: bool = False, tooltip: str = "") -> QWidget:
+                       with_slider: bool = False, tooltip: str = "", binding=None) -> QWidget:
     """Create a numeric spin row (optionally with synchronized slider), reset button, and automatic sync."""
     if with_slider:
         return inspector_slider_spin_row(
-            label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals, tooltip
+            label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals, tooltip, binding
         )
 
     spin = DraggableDoubleSpinBox()
@@ -290,11 +354,13 @@ def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, 
         set_val(v)
 
     spin.valueChanged.connect(on_change)
+    make_bindable(spin, binding)
     return inspector_row(label, spin, reset, tooltip)
 
 
 def inspector_color_row(label: str, get_color: callable, set_color: callable,
-                        default_color: QColor, parent_dialog: QWidget = None, tooltip: str = "") -> QWidget:
+                        default_color: QColor, parent_dialog: QWidget = None, tooltip: str = "",
+                        binding=None) -> QWidget:
     """Create a color picker row with colored button, hex display, and reset button."""
     cur_col = get_color()
     picker_box = ColorPickerBox(cur_col, default_color=default_color)
@@ -312,11 +378,12 @@ def inspector_color_row(label: str, get_color: callable, set_color: callable,
         set_color(new_c.to_qcolor() if isinstance(default_color, QColor) else new_c)
 
     picker_box.colorChanged.connect(on_color_changed)
+    make_bindable(picker_box, binding)
     return inspector_row(label, picker_box, reset, tooltip)
 
 
 def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False,
-                           tooltip: str = "") -> QWidget:
+                           tooltip: str = "", binding=None) -> QWidget:
     """Create a checkbox inspector row (the text wraps in narrow panels)."""
     cb, cb_box = wrapping_checkbox(text)
     cb.setChecked(bool(get_val()))
@@ -329,17 +396,15 @@ def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: ca
         set_val(checked)
 
     cb.toggled.connect(on_toggle)
+    make_bindable(cb, binding)
     return inspector_row(label, cb_box, reset, tooltip)
 
 
 def inspector_choice_row(label: str, choices, get_val: callable, set_val: callable, default_val: str,
-                         tooltip: str = "") -> QWidget:
-    """Create a dropdown row with a reset button shown only off-default."""
-    from PySide6.QtWidgets import QComboBox
-
-    combo = QComboBox()
+                         tooltip: str = "", binding=None) -> QWidget:
+    """Create a dropdown row (each choice listed with its index) with a reset button shown only off-default."""
+    combo = ChoiceBox(choices)
     combo.setFixedHeight(24)
-    combo.addItems([str(choice) for choice in choices])
     combo.setCurrentText(str(get_val()))
     reset = make_reset_btn(lambda: combo.setCurrentText(str(default_val)), f"Reset {label}")
     reset.setVisible(combo.currentText() != str(default_val))
@@ -351,6 +416,33 @@ def inspector_choice_row(label: str, choices, get_val: callable, set_val: callab
         set_val(choice_by_text[text])
 
     combo.currentTextChanged.connect(on_change)
+    make_bindable(combo, binding)
+    return inspector_row(label, combo, reset, tooltip)
+
+
+def inspector_font_row(label: str, get_val: callable, set_val: callable, default_val: str,
+                       tooltip: str = "") -> QWidget:
+    """A font family dropdown (Qt's QFontComboBox) with a reset button shown only off-default.
+    It shows the family text is actually drawn with: a family the system lacks (Helvetica on
+    Windows) shows the one Qt substitutes."""
+    from PySide6.QtGui import QFont, QFontInfo
+    from PySide6.QtWidgets import QFontComboBox
+
+    def drawn_font(family: str) -> QFont:
+        return QFont(QFontInfo(QFont(family)).family())
+
+    combo = QFontComboBox()
+    combo.setFixedHeight(24)
+    combo.setCurrentFont(drawn_font(get_val()))
+    reset = make_reset_btn(lambda: (combo.setCurrentFont(drawn_font(default_val)), set_val(default_val)),
+                           f"Reset {label}")
+    reset.setVisible(get_val() != default_val)
+
+    def on_change(font):
+        reset.setVisible(font.family() != drawn_font(default_val).family())
+        set_val(font.family())
+
+    combo.currentFontChanged.connect(on_change)
     return inspector_row(label, combo, reset, tooltip)
 
 
@@ -406,6 +498,10 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
     Each edit sets the attribute and emits `layer.changed`. A spec's `section`
     starts a new header. Kinds without an inspector editor raise immediately.
     """
+    from slip.layers.base_layer import BaseLayer  # local: slip.layers imports this module
+
+    is_layer = isinstance(layer, BaseLayer)  # preferences reuse these rows; only layers bind to variables
+
     widget = QWidget(parent)
     layout = QVBoxLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -426,38 +522,44 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
             setattr(layer, name, convert(value) if convert else value)
             layer.changed.emit()
 
-        label, tip = spec.display_label, spec.description
-        if spec.kind in ("float", "int"):
-            convert = int if spec.kind == "int" else float
-            layout.addWidget(inspector_spin_row(
-                label,
-                spec.min if spec.min is not None else -1e9,
-                spec.max if spec.max is not None else 1e9,
-                spec.step, spec.default, spec.suffix, getter,
-                lambda v, s=setter, c=convert: s(v, convert=c),
-                0 if spec.kind == "int" else spec.decimals,
-                with_slider=spec.slider, tooltip=tip,
-            ))
-        elif spec.kind == "bool":
-            layout.addWidget(inspector_checkbox_row(
-                label, spec.check_text, getter, lambda v, s=setter: s(bool(v)), bool(spec.default), tip
-            ))
-        elif spec.kind == "color":
-            layout.addWidget(inspector_color_row(
-                label, getter, setter, QColor(spec.default), widget, tip
-            ))
-        elif spec.kind == "choice":
-            layout.addWidget(inspector_choice_row(
-                label, spec.choices, getter, setter, spec.default, tip
-            ))
-        elif spec.kind == "vector2":
-            layout.addWidget(vector2_row(
-                layer, spec.name, label, spec.step,
-                spec.min if spec.min is not None else -1e6, spec.max if spec.max is not None else 1e6,
-            ))
-        else:
-            raise ValueError(f"No inspector editor for {spec.kind!r} property {spec.name!r}")
+        binding = (layer, spec.name) if is_layer and type(layer).field_target(spec.name) else None
+        default = layer.field_default(spec.name) if is_layer else spec.default
+        layout.addWidget(_property_row(layer, spec, getter, setter, widget, binding, default))
     return widget
+
+
+def _property_row(layer, spec, getter, setter, parent: QWidget, binding, default) -> QWidget:
+    """The editor row for one Prop; `binding` (layer, field path) lets it hold a `$variable`;
+    `default` (YAML form) is what its reset arrow returns to."""
+    label, tip = spec.display_label, spec.description
+    if spec.kind in ("float", "int"):
+        convert = int if spec.kind == "int" else float
+        return inspector_spin_row(
+            label,
+            spec.min if spec.min is not None else -1e9,
+            spec.max if spec.max is not None else 1e9,
+            spec.step, default, spec.suffix, getter,
+            lambda v, s=setter, c=convert: s(v, convert=c),
+            0 if spec.kind == "int" else spec.decimals,
+            with_slider=spec.slider, tooltip=tip, binding=binding,
+        )
+    if spec.kind == "bool":
+        return inspector_checkbox_row(
+            label, spec.check_text, getter, lambda v, s=setter: s(bool(v)), bool(default), tip, binding
+        )
+    if spec.kind == "color":
+        return inspector_color_row(label, getter, setter, Color.from_any(default).to_qcolor(), parent, tip, binding)
+    if spec.kind == "choice":
+        return inspector_choice_row(label, spec.choices, getter, setter, default, tip, binding)
+    if spec.kind == "font":
+        return inspector_font_row(label, getter, setter, default, tip)
+    if spec.kind == "vector2":
+        return vector2_row(
+            layer, spec.name, label, spec.step,
+            spec.min if spec.min is not None else -1e6, spec.max if spec.max is not None else 1e6,
+            spec=spec, default=default,
+        )
+    raise ValueError(f"No inspector editor for {spec.kind!r} property {spec.name!r}")
 
 
 def linked_values_row(layer, specs) -> QWidget:
@@ -472,6 +574,7 @@ def linked_values_row(layer, specs) -> QWidget:
     )
     for spin, spec in zip(edit.spins, specs):
         spin.setToolTip(f"{spec.display_label}: {spec.description}")
+        make_bindable(spin, (layer, spec.name))
     defaults = [spec.default for spec in specs]
     reset = make_reset_btn(lambda: apply(defaults, sync_fields=True), f"Reset {first.group}")
 
@@ -506,11 +609,14 @@ def fraction_pair_row(layer, attribute: str, label: str) -> QWidget:
     return vector2_row(layer, attribute, label, 0.05, -10.0, 10.0)
 
 
-def vector2_row(layer, attribute: str, label: str, step: float, minimum: float, maximum: float) -> QWidget:
-    """Vector2 row for a [x, y] attribute declared as a Prop.
+def vector2_row(layer, attribute: str, label: str, step: float, minimum: float, maximum: float,
+                spec=None, default=None) -> QWidget:
+    """Vector2 row for a [x, y] attribute declared as a Prop (`spec`, else the layer's own).
     The returned row has sync() to re-read the layer after gizmo or undo edits."""
-    spec = layer.field_spec(attribute)
-    default = list(spec.default)
+    from slip.layers.base_layer import BaseLayer  # local: slip.layers imports this module
+
+    spec = spec or layer.field_spec(attribute)
+    default = [float(value) for value in (default if default is not None else spec.default)]
     edit = Vector2Edit(single_step=step, min_val=minimum, max_val=maximum)
     reset = make_reset_btn(lambda: apply(*default), f"Reset {label}")
 
@@ -529,6 +635,8 @@ def vector2_row(layer, attribute: str, label: str, step: float, minimum: float, 
         show_reset()
 
     edit.valueChanged.connect(apply)
+    if isinstance(layer, BaseLayer):  # a text style's fields are edited outside any layer
+        make_vector_bindable(edit, layer, attribute)
     row = inspector_row(label, edit, reset, spec.description)
     row.sync = sync
     sync()

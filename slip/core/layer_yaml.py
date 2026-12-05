@@ -14,6 +14,11 @@ from slip.core.preferences import PROJECT, from_nested, prefs_in, to_nested
 
 PREFERENCES_BLOCK = "preferences"
 from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
+from slip.core.variables import (
+    VARIABLE_KINDS, binding_problem, field_references, name_problem, reference_name, resolve_references,
+    value_problem,
+    variables_from_groups,
+)
 
 class IndentedYamlDumper(yaml.SafeDumper):
     """YAML Dumper ensuring sequence blocks indent with 2 spaces and short coordinate lists use flow style."""
@@ -29,7 +34,7 @@ IndentedYamlDumper.add_representer(
     list,
     lambda dumper, data: (
         _flow_seq_rep(dumper, data)
-        if all(isinstance(x, (int, float)) for x in data) and len(data) <= 4
+        if all(isinstance(x, (int, float)) or reference_name(x) is not None for x in data) and len(data) <= 4
         else dumper.represent_list(data)
     ),
 )
@@ -91,6 +96,10 @@ class LayerYamlMixin:
                 if norm_path not in self.fake_user_textures:
                     tex_entry["fake_user"] = False
                 items.append(tex_entry)
+
+            # 3. Value variables in this group
+            items.extend(variable.to_dict() for variable in self.variables
+                         if (variable.group if variable.group in valid_group_set else "Textures") == gname)
 
             data[gname] = items
 
@@ -293,6 +302,7 @@ class LayerYamlMixin:
             # Project preferences are metadata, not a variable group. validate_yaml
             # reports problems; here invalid entries are skipped.
             project_preferences, _problems = from_nested(data.get(PREFERENCES_BLOCK), PROJECT)
+            variables = variables_from_groups(data)
 
             for gname_raw, group_val in data.items():
                 if str(gname_raw) == PREFERENCES_BLOCK:
@@ -346,7 +356,7 @@ class LayerYamlMixin:
                                 topology_altered = True
 
                         old_layers = matched_out.layers if matched_out else []
-                        layer_dicts = layer_dicts_from_yaml(item.get("layers", []))
+                        layer_dicts = resolve_references(layer_dicts_from_yaml(item.get("layers", [])), variables)
 
                         reconciled_layers, l_topo, l_prop = self._reconcile_layer_list(layer_dicts, old_layers)
                         if l_topo:
@@ -408,6 +418,9 @@ class LayerYamlMixin:
             if [g["name"] for g in new_groups] != [g["name"] for g in self.variable_groups]:
                 topology_altered = True
             self.variable_groups = new_groups
+            if list(variables.values()) != self.variables:
+                topology_altered = True
+            self.variables = list(variables.values())
 
             if len(new_outputs) != len(self.output_textures) or any(a is not b for a, b in zip(new_outputs, self.output_textures)):
                 topology_altered = True
@@ -661,6 +674,7 @@ class LayerYamlMixin:
         from slip.layers import discover_layer_types, layer_class_for_type
         from slip.layers.custom_layer import NOT_TRUSTED, SCRIPT_FIELD, layer_class_for_script, yaml_type
         layer_classes = discover_layer_types()
+        declared_variables = variables_from_groups(data) if not self._is_legacy_format(data) else {}
         available_types = ", ".join(
             getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_") for cls in layer_classes
         )
@@ -726,6 +740,21 @@ class LayerYamlMixin:
                 allowed_keys = layer_class.yaml_keys()
                 for key, value in layer_item.items():
                     spec = layer_class.field_spec(str(key))
+                    references = field_references(str(key), value) if spec is not None else []
+                    for path, variable_name in references:
+                        problem = binding_problem(layer_class, path, declared_variables.get(variable_name), variable_name)
+                        if problem:
+                            l, c = find_loc(str(key), layer_line)
+                            errors.append(validation_error(
+                                l, c, f"Layer '{layer_name}' ({raw_type}) '{path}' {problem}.",
+                                "Fields reference project variables as $name.", f"Invalid reference in {key}",
+                            ))
+                    if references:
+                        if not isinstance(value, list):
+                            continue
+                        # Check the pair's other items: references stand in as the default.
+                        value = [spec.default[index] if reference_name(item) is not None else item
+                                 for index, item in enumerate(value)]
                     if spec is None:
                         l, c = find_loc(str(key), layer_line)
                         errors.append(validation_error(
@@ -760,7 +789,8 @@ class LayerYamlMixin:
                         ))
 
         if not self._is_legacy_format(data):
-            valid_var_types = {"output_texture", "output", "texture", "input_texture", "image"}
+            valid_var_types = {"output_texture", "output", "texture", "input_texture", "image", *VARIABLE_KINDS}
+            seen_variable_names = set()
             for gname, gval in data.items():
                 if str(gname) == PREFERENCES_BLOCK:
                     for problem in from_nested(gval, PROJECT)[1]:
@@ -810,10 +840,28 @@ class LayerYamlMixin:
                                 "line": l,
                                 "column": c,
                                 "problem": f"Unknown variable type '{raw_vtype}'.",
-                                "context": "Available variable types: output_texture, texture",
+                                "context": "Available variable types: output_texture, texture, " + ", ".join(VARIABLE_KINDS),
                                 "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                                 "message": f"Unrecognized variable type: {raw_vtype}",
                             })
+
+                    variable_kind = str(item.get("type", "")).lower()
+                    if variable_kind in VARIABLE_KINDS:
+                        variable_name = item.get("name")
+                        problem = name_problem(variable_name)
+                        if not problem and variable_name in seen_variable_names:
+                            problem = f"variable ${variable_name} is declared twice"
+                        if not problem and "value" in item:
+                            problem = value_problem(variable_kind, item["value"])
+                            problem = problem and f"${variable_name} value {problem}"
+                        seen_variable_names.add(variable_name)
+                        if problem:
+                            l, c = find_loc(str(variable_name))
+                            errors.append(validation_error(
+                                l, c, problem[0].upper() + problem[1:] + ".",
+                                f"{VARIABLE_KINDS[variable_kind]} variable", "Invalid variable",
+                            ))
+                        continue
 
                     for dim_key in ("width", "height"):
                         if dim_key in item:

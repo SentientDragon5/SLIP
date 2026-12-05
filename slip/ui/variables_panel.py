@@ -6,20 +6,24 @@ and imported 2D Textures with live previews, search filtering, and drag-and-drop
 
 import os
 import copy
-from PySide6.QtCore import Qt, Signal, QSize, QPoint, QUrl, QMimeData
+from PySide6.QtCore import Qt, Signal, QSize, QPoint, QTimer, QUrl, QMimeData
 from PySide6.QtGui import (
     QPixmap, QImage, QPainter, QColor, QCursor, QDrag
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QFrame, QMenu, QFileDialog,
-    QApplication, QInputDialog
+    QApplication, QInputDialog, QCheckBox
 )
 from slip.layers.import_layer import ImportLayer
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.image_loader import ImageLoader
 from slip.core.render_spec import RenderSpec
 from slip.core.preview_thread import PreviewThread
+from slip.core.variables import VARIABLE_GROUP, VARIABLE_KINDS, ProjectVariable
+from slip.layers.text_layer import TEXT_STYLE_PROPERTIES, style_field_value, with_style_field
+from slip.ui.field_editors import ColorPickerBox, DraggableDoubleSpinBox, DraggableSpinBox
+from slip.ui.inspector_widgets import inspector_property_rows
 from slip.ui.icons import get_icon, get_pixmap
 from slip.ui.theme import (
     COLOR_ACCENT_HOVER, COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_ELEVATED,
@@ -585,6 +589,125 @@ class TextureCardWidget(VariableCardBase):
         ImageLoader.instance().load_async(norm)
 
 
+class _StyleTarget:
+    """Lets inspector_property_rows edit the fields of a Text Style variable."""
+
+    class _NoSignal:
+        def emit(self):
+            pass
+
+    changed = _NoSignal()  # each set already updates the variable and its layers
+
+    def __init__(self, row: "ValueVariableRow"):
+        object.__setattr__(self, "_row", row)
+
+    def __getattr__(self, name):
+        return style_field_value(self._row.variable.value, name)
+
+    def __setattr__(self, name, value):
+        self._row._set_value(with_style_field(self._row.variable.value, name, value))
+
+
+class ValueVariableRow(QFrame):
+    """One Float / Int / Bool / Color / Text Style variable: its type, editable name and value
+    (a style's fields fold out under the row). Fields bind to it by typing `$name`."""
+
+    def __init__(self, variable: ProjectVariable, layer_tree: LayerTree, commit_undo, parent=None):
+        super().__init__(parent)
+        self.variable, self.layer_tree, self.commit_undo = variable, layer_tree, commit_undo
+        self.setObjectName("ValueVariableRow")
+        self.setStyleSheet(f"#ValueVariableRow {{ background: {COLOR_BG_ELEVATED}; border: 1px solid {COLOR_BORDER}; border-radius: 4px; }}")
+        rows = QVBoxLayout(self)
+        rows.setContentsMargins(6, 2, 6, 2)
+        rows.setSpacing(4)
+        layout = QHBoxLayout()
+        layout.setSpacing(6)
+        rows.addLayout(layout)
+
+        kind_label = QLabel(VARIABLE_KINDS[variable.kind])
+        kind_label.setMinimumWidth(34)
+        kind_label.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px;")
+        layout.addWidget(kind_label)
+        self.name_edit = QLineEdit(variable.name)
+        self.name_edit.setToolTip("Fields reference this variable as $name")
+        self.name_edit.editingFinished.connect(self._rename)
+        layout.addWidget(self.name_edit, 1)
+        self.value_editor = self._make_value_editor()
+        self.value_editor.setFixedWidth(96)
+        layout.addWidget(self.value_editor)
+        if variable.kind == "text_style":
+            self.style_editor = inspector_property_rows(_StyleTarget(self), TEXT_STYLE_PROPERTIES, self)
+            self.style_editor.hide()
+            self.value_editor.toggled.connect(self.style_editor.setVisible)
+            rows.addWidget(self.style_editor)
+        usages = len(layer_tree.bound_fields(variable.name))
+        self.setToolTip(f"${variable.name}: bound to {usages} field{'s' if usages != 1 else ''}")
+
+        # One undo step per edit, not per scrub tick
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.timeout.connect(lambda: self.commit_undo(f"Set ${self.variable.name}"))
+
+    def _make_value_editor(self) -> QWidget:
+        kind, value = self.variable.kind, self.variable.value
+        if kind == "text_style":
+            editor = QPushButton("Edit Style")
+            editor.setCheckable(True)
+            editor.setToolTip("Show the style's fields; text layers using it take them as their defaults")
+        elif kind == "color":
+            editor = ColorPickerBox(QColor(value))
+            editor.colorChanged.connect(lambda color: self._set_value(color.to_qcolor().name(QColor.HexArgb)))
+        elif kind == "bool":
+            editor = QCheckBox()
+            editor.setChecked(bool(value))
+            editor.toggled.connect(self._set_value)
+        else:
+            editor = DraggableSpinBox() if kind == "int" else DraggableDoubleSpinBox()
+            editor.setRange(-1e9, 1e9)
+            if kind == "float":
+                editor.setDecimals(3)
+                editor.setSingleStep(0.05)
+            editor.setValue(value)
+            editor.valueChanged.connect(self._set_value)
+        return editor
+
+    def _set_value(self, value):
+        if self.variable.kind == "color":  # '#AARRGGBB' from Qt -> '#RRGGBBAA'
+            color = QColor(value)
+            value = color.name().upper() if color.alpha() == 255 else f"{color.name().upper()}{color.alpha():02X}"
+        self.layer_tree.set_variable_value(self.variable.name, value)
+        self._undo_timer.start(400)
+
+    def _rename(self):
+        old_name = self.variable.name
+        new_name = self.layer_tree.rename_variable(old_name, self.name_edit.text())
+        self.name_edit.setText(new_name)
+        if new_name != old_name:
+            self.commit_undo(f"Rename ${old_name} -> ${new_name}")
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        groups = [g["name"] for g in self.layer_tree.variable_groups]
+        if len(groups) > 1:
+            move_menu = menu.addMenu("Move to Group")
+            for group_name in groups:
+                action = move_menu.addAction(group_name, lambda g=group_name: self._move_to_group(g))
+                action.setCheckable(True)
+                action.setChecked(group_name == self.variable.group)
+        menu.addAction("Delete Variable", self._delete)
+        menu.exec(event.globalPos())
+
+    def _move_to_group(self, group_name: str):
+        self.variable.group = group_name
+        self.layer_tree.variables_changed.emit()
+        self.commit_undo(f"Move ${self.variable.name} to {group_name}")
+
+    def _delete(self):
+        name = self.variable.name
+        self.layer_tree.remove_variable(name)
+        self.commit_undo(f"Delete ${name}")
+
+
 class VariableGroupWidget(QFrame):
     """Shader-editor style foldable group container for project variables."""
 
@@ -594,6 +717,7 @@ class VariableGroupWidget(QFrame):
     itemDroppedIntoGroup = Signal(str, str)  # (payload, target_group_name)
     addTextureRequested = Signal(str)
     addOutputRequested = Signal(str)
+    addVariableRequested = Signal(str, str)  # (kind, group)
 
     def __init__(self, group_name: str, expanded: bool = True, parent=None):
         super().__init__(parent)
@@ -704,6 +828,9 @@ class VariableGroupWidget(QFrame):
         menu = QMenu(self)
         menu.addAction("Add Texture to Group...", lambda: self.addTextureRequested.emit(self.group_name))
         menu.addAction("Add Output Texture to Group", lambda: self.addOutputRequested.emit(self.group_name))
+        add_variable = menu.addMenu("Add Variable to Group")
+        for kind, label in VARIABLE_KINDS.items():
+            add_variable.addAction(label, lambda kind=kind: self.addVariableRequested.emit(kind, self.group_name))
         if self.group_name != "Textures":
             menu.addSeparator()
             menu.addAction("Rename Group...", self._prompt_rename)
@@ -780,6 +907,10 @@ class VariablesPanel(QWidget):
             "Output Texture (Layer Tree)",
             lambda: self._add_output_texture("Textures"),
         )
+        for kind, label in VARIABLE_KINDS.items():
+            self.add_var_menu.addAction(
+                f"{label} Variable", lambda kind=kind: self._add_value_variable(kind, VARIABLE_GROUP)
+            )
         self.add_var_menu.addSeparator()
         act_add_grp = self.add_var_menu.addAction(
             get_icon("folder_plus", COLOR_TEXT_PRIMARY, 14),
@@ -1031,6 +1162,7 @@ class VariablesPanel(QWidget):
                 grp_widget.itemDroppedIntoGroup.connect(self._on_item_dropped_into_group)
                 grp_widget.addTextureRequested.connect(self._import_texture_dialog)
                 grp_widget.addOutputRequested.connect(self._add_output_texture)
+                grp_widget.addVariableRequested.connect(self._add_value_variable)
 
                 card_count = 0
 
@@ -1079,6 +1211,14 @@ class VariablesPanel(QWidget):
                     grp_widget.add_card(tex_card)
                     card_count += 1
 
+                # 3. Value variables (Float / Int / Bool / Color) in this group
+                for variable in self.layer_tree.variables:
+                    variable_group = variable.group if any(g["name"] == variable.group for g in self.layer_tree.variable_groups) else "Textures"
+                    if variable_group != gname or (query and query not in variable.name.lower()):
+                        continue
+                    grp_widget.add_card(ValueVariableRow(variable, self.layer_tree, self._commit_undo))
+                    card_count += 1
+
                 grp_widget.finalize_cards(card_count)
                 self.groups_layout.insertWidget(self.groups_layout.count() - 1, grp_widget)
         finally:
@@ -1090,6 +1230,10 @@ class VariablesPanel(QWidget):
 
     def _on_search_changed(self, _text: str):
         self.refresh()
+
+    def _add_value_variable(self, kind: str, group_name: str):
+        variable = self.layer_tree.add_variable(kind, group_name)
+        self._commit_undo(f"Add Variable (${variable.name})")
 
     def _add_foldable_group(self):
         new_name = self.layer_tree.add_variable_group("New Group")

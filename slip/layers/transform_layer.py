@@ -7,9 +7,10 @@ from PySide6.QtGui import QBrush, QImage, QPainter, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer
 from slip.layers.blend import paint_blended
+from slip.ui.canvas_tools import CanvasTool
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
-    inspector_header, inspector_property_rows, inspector_row,
+    inspector_header, inspector_property_rows, inspector_row, make_bindable, make_vector_bindable,
     make_reset_btn
 )
 from slip.layers.properties import Prop
@@ -19,8 +20,19 @@ from slip.ui.theme import COLOR_TEXT_SECONDARY
 WRAP_MODES = ("Clip", "Repeat", "Mirror")  # outside the frame; the order is the GPU index (shaders/frame_wrap.glsl)
 
 
+
+class MoveTool(CanvasTool):
+    """Move, scale and rotate the selected layer with the transform gizmo (the canvas
+    handles the mouse)."""
+
+    NAME, LABEL, SHORTCUT = "move", "Move", "V"
+    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>'
+    TAKES_INPUT = False
+
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
+    PAIR_FIELDS = {"position": ("x", "y"), "scale": ("scale_x", "scale_y")}
+    CANVAS_TOOLS = (MoveTool,)
     PROPERTIES = (
         Prop("x", "float", 0.0, "Horizontal offset in pixels. Usually written as position: [x, y].", suffix=" px"),
         Prop("y", "float", 0.0, "Vertical offset in pixels. Usually written as position: [x, y].", suffix=" px"),
@@ -137,6 +149,7 @@ class TransformLayer(BaseLayer):
             self.set_position(x, y)
 
         pos_edit.valueChanged.connect(on_pos)
+        make_vector_bindable(pos_edit, self, "position")
         layout.addWidget(inspector_row("Position", pos_edit, pos_reset))
 
         # Rotation
@@ -156,6 +169,7 @@ class TransformLayer(BaseLayer):
             self.set_rotation(deg)
 
         rot_spin.valueChanged.connect(on_rot)
+        make_bindable(rot_spin, (self, "rotation"))
         layout.addWidget(inspector_row("Rotation", rot_spin, rot_reset))
 
         # Scale
@@ -171,6 +185,7 @@ class TransformLayer(BaseLayer):
             self.set_scale(sx, sy)
 
         scale_edit.valueChanged.connect(on_scale)
+        make_vector_bindable(scale_edit, self, "scale")
         layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
 
         layout_rows = []

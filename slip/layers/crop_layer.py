@@ -6,14 +6,14 @@ Defines the final spatial framing / crop window applied to the composite image.
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QLabel, QComboBox
+    QWidget, QVBoxLayout, QLabel
 )
 from slip.layers.transform_layer import TransformLayer
 from slip.core.auto_crop import recommend_crop
 from slip.ui.inspector_widgets import (
-    inspector_action_buttons, inspector_header, inspector_row, make_reset_btn
+    inspector_action_buttons, inspector_header, inspector_row, make_bindable, make_reset_btn
 )
-from slip.ui.field_editors import Vector2Edit
+from slip.ui.field_editors import ChoiceBox, Vector2Edit
 from slip.ui.theme import COLOR_HIGHLIGHT
 from slip.layers.properties import Action, Prop
 
@@ -163,13 +163,11 @@ class CropLayer(TransformLayer):
         layout.addWidget(inspector_header("Crop Framing"))
 
         # Aspect Ratio Presets
-        aspect_combo = QComboBox()
+        aspect_combo = ChoiceBox([name for name, _ in ASPECT_RATIO_PRESETS])
         # Shrink to a fixed minimum instead of sizing to the longest preset
         # label ("3:2 (Classic 35mm)"); the popup shows the full text.
-        aspect_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        aspect_combo.setSizeAdjustPolicy(ChoiceBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         aspect_combo.setMinimumContentsLength(10)
-        for name, _ in ASPECT_RATIO_PRESETS:
-            aspect_combo.addItem(name)
         idx = aspect_combo.findText(self.aspect_preset)
         if idx >= 0:
             aspect_combo.setCurrentIndex(idx)
@@ -189,6 +187,7 @@ class CropLayer(TransformLayer):
 
         aspect_reset = make_reset_btn(reset_aspect, "Reset Aspect Ratio to Freeform")
         aspect_reset.setVisible(self.aspect_preset != "Freeform")
+        make_bindable(aspect_combo, (self, "aspect_preset"))
         layout.addWidget(inspector_row("Aspect Ratio", aspect_combo, aspect_reset))
 
         # Crop Size: editable pixel dimensions with aspect-ratio lock
@@ -205,6 +204,8 @@ class CropLayer(TransformLayer):
             self.set_size(w, h)
 
         size_edit.valueChanged.connect(on_size_changed)
+        make_bindable(size_edit.spin_x, (self, "width"))
+        make_bindable(size_edit.spin_y, (self, "height"))
 
         # Reset Size reverts the crop frame to the active document frame (the
         # same bounds CropLayer.create_layer adopts on creation).

@@ -539,6 +539,34 @@ def test_generator_wrap_matches_cpu(gpu_render, settings):
     assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
 
 
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    {},
+    {"position": "Inside", "width": 2, "color": "#FF8000C0"},
+    {"position": "Center", "width": 3, "shape": "Diamond", "opacity": 0.6},
+    {"width": 4, "shape": "Square", "color": "#40C0FF"},
+])
+def test_outline_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    outline = create_layer_from_dict({"name": "Outline", "type": "outline", **settings})
+    shape = create_layer_from_dict({"name": "Polygon", "type": "polygon", "color": "#FFFFFF", "size": [18, 18],
+                                    "feather": 1.5, "points": [[0.1, 0.1], [0.9, 0.2], [0.6, 0.9]]})
+    assert_gpu_cpu_parity([outline, shape], (32, 32), gpu_render, tol=2, msg=str(settings))
+
+
+@requires_gpu
+@pytest.mark.parametrize("settings", [
+    {}, {"levels": 4, "matrix": "8x8"}, {"levels": 3, "matrix": "2x2"}, {"levels": 6, "opacity": 0.5},
+])
+def test_dither_matches_cpu(gpu_render, settings):
+    from slip.layers import create_layer_from_dict
+
+    dither = create_layer_from_dict({"name": "Dither", "type": "dither", **settings})
+    tol = 0 if settings.get("opacity", 1.0) >= 1.0 else 1  # integer math; the opacity mix rounds in float
+    assert_gpu_cpu_parity([dither, gradient_raster(32, 24)], (32, 24), gpu_render, tol=tol, msg=str(settings))
+
+
 # --- Phase 3: full-stack parity -------------------------------------------
 
 @requires_gpu

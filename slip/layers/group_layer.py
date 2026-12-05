@@ -5,7 +5,7 @@ SLIP Group Layer: Container layer acting as a folder for organizing and composit
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
-from slip.layers.base_layer import BaseLayer
+from slip.layers.base_layer import BaseLayer, layer_dict
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row
 from slip.layers.properties import Prop
@@ -109,7 +109,7 @@ class GroupLayer(TransformLayer):
         if not self.is_expanded:
             d["expanded"] = False
         if self.layers:
-            d["layers"] = [child.to_dict() for child in self.layers]
+            d["layers"] = [layer_dict(child) for child in self.layers]
         return d
 
     def update_from_dict(self, d: dict) -> bool:

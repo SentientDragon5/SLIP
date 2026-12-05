@@ -13,8 +13,8 @@ from slip.core.render_thread import RenderThread
 from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
-from slip.ui.context_hints import CANVAS_HINTS, show_hints
-from slip.ui.paint_tools import TOOL_HINTS, PaintController
+from slip.ui.context_hints import show_hints
+from slip.ui.canvas_tools import CanvasToolController
 from slip.ui.crop_overlay import CropOverlayItem
 from slip.ui.horizon_overlay import HorizonOverlayItem
 from slip.ui.comparison import ComparisonState, ComparisonItem, comparison_layers
@@ -24,6 +24,10 @@ from slip.ui.theme import (
 )
 from slip.ui.status_bar import SlipStatusBar
 from slip.ui.ruler import CanvasRuler, RULER_THICKNESS
+
+
+# Opened by the welcome screen's Open Example; bundled into the exe by slip.spec.
+EXAMPLE_PROJECT = os.path.join("examples", "screenshot", "project.slip")
 
 
 class CanvasEmptyOverlay(QWidget):
@@ -84,7 +88,7 @@ class CanvasEmptyOverlay(QWidget):
         self.recent_layout.setSpacing(4)
         box_layout.addWidget(self.recent_box)
 
-        btn_example = QPushButton("Start with an Example  (cliff.slip)")
+        btn_example = QPushButton("Start with an Example")
         btn_example.setCursor(Qt.PointingHandCursor)
         btn_example.setStyleSheet(btn_style)
         btn_example.clicked.connect(self._on_open_example)
@@ -173,12 +177,11 @@ class CanvasEmptyOverlay(QWidget):
         for root in roots:
             if not root:
                 continue
-            for rel in ["images/cliff.slip", "images/xbot.png", "images/IMG_0958.JPEG"]:
-                cand = os.path.join(root, rel)
-                if os.path.isfile(cand):
-                    if hasattr(main_win, "open_project"):
-                        main_win.open_project(cand)
-                    return
+            cand = os.path.join(root, EXAMPLE_PROJECT)
+            if os.path.isfile(cand):
+                main_win.open_project(cand)
+                return
+        raise FileNotFoundError(f"Example project not found: {EXAMPLE_PROJECT}")
 
 
 class CanvasView(QGraphicsView):
@@ -236,8 +239,8 @@ class CanvasView(QGraphicsView):
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
-        # Paint tools for draw layers (brush, eraser, line, fill) and their brush cursor.
-        self.paint = PaintController(self)
+        # The selected layer's canvas tools (its CANVAS_TOOLS) and the input routed to them.
+        self.tools = CanvasToolController(self)
         self.setMouseTracking(True)
 
         # Decoupled Asynchronous Compositing Pipeline (persistent render thread)
@@ -324,6 +327,7 @@ class CanvasView(QGraphicsView):
         """Switch canvas view to the newly selected OutputTexture, or show Welcome Screen if None."""
         if active_output is None:
             self.gizmo.set_target_layer(None)
+            self.tools.refresh()
             self.snap_indicator.clear()
             self._update_empty_state()
             return
@@ -338,7 +342,7 @@ class CanvasView(QGraphicsView):
         if hasattr(self, "snap_indicator"):
             self.snap_indicator.clear()
         self.gizmo.set_target_layer(target)
-        self.paint.refresh()
+        self.tools.refresh()
         if hasattr(self, "crop_overlay"):
             self._update_canvas_overlays()
 
@@ -667,17 +671,17 @@ class CanvasView(QGraphicsView):
         super().dropEvent(event)
 
     def enterEvent(self, event):
-        show_hints(TOOL_HINTS[self.paint.tool_state.tool] if self.paint.active() else CANVAS_HINTS)
+        self.tools.show_hints()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         show_hints(())
-        self.paint.cursor.setVisible(False)
+        self.tools.leave()
         super().leaveEvent(event)
 
     def keyPressEvent(self, event):
         # Tool shortcuts work only while the canvas has focus (typing elsewhere is unaffected).
-        if not event.modifiers() & ~Qt.KeypadModifier and self.paint.key(event.key()):
+        if not event.modifiers() & ~Qt.KeypadModifier and self.tools.key(event.key()):
             event.accept()
             return
         super().keyPressEvent(event)
@@ -689,7 +693,7 @@ class CanvasView(QGraphicsView):
             self.setCursor(Qt.ClosedHandCursor)
             event.accept()
             return
-        if event.button() == Qt.LeftButton and self.paint.press(self.mapToScene(event.position().toPoint()), event.modifiers()):
+        if event.button() == Qt.LeftButton and self.tools.press(self.mapToScene(event.position().toPoint()), event.modifiers()):
             self.setFocus()
             event.accept()
             return
@@ -703,7 +707,7 @@ class CanvasView(QGraphicsView):
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
             event.accept()
             return
-        if self.paint.move(self.mapToScene(event.position().toPoint()), event.buttons()):
+        if self.tools.move(self.mapToScene(event.position().toPoint()), event.buttons()):
             event.accept()
             return
         super().mouseMoveEvent(event)
@@ -714,7 +718,7 @@ class CanvasView(QGraphicsView):
             self.setCursor(Qt.ArrowCursor)
             event.accept()
             return
-        if event.button() == Qt.LeftButton and self.paint.release():
+        if event.button() == Qt.LeftButton and self.tools.release():
             event.accept()
             return
         super().mouseReleaseEvent(event)

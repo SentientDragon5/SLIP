@@ -9,11 +9,11 @@ inspector offer when image dimensions exceed the source resolution.
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QComboBox
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.blend import paint_blended
-from slip.ui.field_editors import Vector2Edit
-from slip.ui.inspector_widgets import inspector_header, inspector_row, make_reset_btn
+from slip.ui.field_editors import ChoiceBox, Vector2Edit
+from slip.ui.inspector_widgets import inspector_header, inspector_row, make_bindable, make_reset_btn
 from slip.layers.properties import Prop
 
 FILTER_OPTIONS = ("Smooth", "Nearest")
@@ -66,13 +66,15 @@ class UpscaleLayer(BaseLayer):
             self.changed.emit()
 
         scale_edit.valueChanged.connect(on_scale)
+        make_bindable(scale_edit.spin_x, (self, "scale_x"))
+        make_bindable(scale_edit.spin_y, (self, "scale_y"))
         layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
 
-        filter_combo = QComboBox()
+        filter_combo = ChoiceBox(FILTER_OPTIONS)
         filter_combo.setFixedHeight(24)
-        filter_combo.addItems(FILTER_OPTIONS)
         filter_combo.setCurrentText(self.filter)
         filter_combo.currentTextChanged.connect(self._on_filter_changed)
+        make_bindable(filter_combo, (self, "filter"))
         layout.addWidget(inspector_row("Filter", filter_combo))
 
         return widget

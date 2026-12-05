@@ -1,8 +1,8 @@
 """Drag-to-scrub speed: one step per PIXELS_PER_STEP pixels, Shift finer, slow drags still add up."""
 
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QApplication, QComboBox
 
 from slip.ui.field_editors import DraggableDoubleSpinBox, DraggableSpinBox
 from slip.ui.field_editors.scrub import PIXELS_PER_STEP
@@ -37,9 +37,6 @@ def test_shift_scrubs_finer_and_slow_drags_accumulate(qapp):
 
 
 def wheel(widget):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QWheelEvent
-
     event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
                         Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
     QApplication.sendEvent(widget, event)
@@ -61,3 +58,20 @@ def test_the_wheel_never_changes_a_value(qapp):
     slider.setFocus()
     wheel(slider)
     assert slider.value() == start
+
+    combo = QComboBox()
+    combo.addItems(["a", "b", "c"])
+    combo.setCurrentIndex(1)
+    wheel(combo)
+    assert combo.currentIndex() == 1
+
+
+def test_the_wheel_over_a_field_is_left_for_its_panel(qapp):
+    """The guard keeps the wheel from the field and leaves it ignored: Qt then propagates a real
+    (spontaneous) wheel event to the parent scroll area, as for any widget ignoring the wheel."""
+    combo = QComboBox()
+    combo.addItems(["a", "b"])
+    event_down = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120),
+                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(combo, event_down)
+    assert combo.currentIndex() == 0 and not event_down.isAccepted()

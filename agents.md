@@ -39,7 +39,8 @@ Don't build the application unless directly told to.
 ### **Where to check for field styling (before adding a control)**
 - Reuse `slip/ui/field_editors/`: `Vector2Edit` for ANY paired W/H or X/Y (red X, green Y, aspect link), `Slider` for normalized floats, `DraggableDoubleSpinBox` for single numbers. Never hand-roll two spinboxes for dimensions.
 - Wrap rows with `inspector_row()` / `make_reset_btn()` from `slip/ui/inspector_widgets.py`. Every editable field needs a defined default and a reset arrow shown ONLY when it differs from that default (generated defaults count, e.g. Crop's document-frame size).
-- The mouse wheel never changes a field's value (number fields and fill bars ignore it so the panel scrolls).
+- The mouse wheel never changes a field's value: `slip/ui/wheel_guard.py` (installed on the app) keeps wheel events from spin boxes, combo boxes, sliders and widgets with the `slip_value_editor` property and marks them ignored, so Qt propagates them to the panel's scroll area. Never override `wheelEvent` per widget.
+- Every field accepts a `$variable` reference: wrap a custom editor with `make_bindable(editor, (layer, path))` (or `make_vector_bindable` for a `Vector2Edit`); generated rows already do. Enum dropdowns are `ChoiceBox` (shows each choice's Int index). A pair field needs its key in the class's `PAIR_FIELDS`.
 - Before writing a new field, copy the pattern from an existing layer inspector (`crop_layer.py`, `guides_layer.py`) or `inspector.py`.
 
 ### **Layer properties are declared once**
@@ -66,6 +67,10 @@ Don't build the application unless directly told to.
 - Do NOT hardcode concrete layer classes in `SlipMainWindow`.
 - Layers declare their registration metadata (`LAYER_TYPE`, `CLI_FLAG`, `MENU_PARENT`, `MENU_LABEL`, `FILE_EXTENSIONS`).
 - `discover_layer_types()` dynamically scans and populates menu items and CLI flags.
+
+### **Canvas Tools Belong to Layers**
+- A layer class lists its tools in `CANVAS_TOOLS` (`CanvasTool` subclasses from `slip/ui/canvas_tools.py`), merged along its bases; each tool lives in its layer's module (Move in `transform_layer.py`, paint tools in `slip/layers/draw/`). No layer selected, no tools.
+- The canvas and tool options bar only talk to `CanvasToolController`; never name a concrete tool or layer there, and no fallback tools.
 
 ---
 

@@ -31,9 +31,12 @@ First version done (history 25): tiled layer-space pixels, brush / eraser / line
 - [ ] Study how Substance Painter adds a mask to a layer or folder (right-click: black / white / bitmap mask; the mask is its own stack of paint, fill and generator steps).
 - [ ] Defaults to plan for: grayscale, 8-bit, R channel only, canvas resolution. The draw layer's paint code writes to a buffer of any `TextureFormat`, so it can paint masks later; a mask is a child stack on a layer, reusing group machinery.
 
-## 6. Variables
-- [ ] Variable types beyond `Texture2D`: `Float`, `Int`, `Bool`, `Color` first; `Curve`, `Gradient` (noise color ramp), `Texture1D` later.
-- [ ] Bind layer fields to project variables; reference them in fields as `$variable`.
+## 6. Variables (follow-ups)
+Float / Int / Bool / Color variables and `$name` field bindings done (history 26).
+- [ ] Variable types `Curve`, `Gradient` (noise color ramp), `Texture1D`.
+- [ ] A `Vector2` variable that binds a whole pair (position, scale, size); components bind to Float / Int today.
+- [ ] Drag a variable row onto an inspector field to bind it; drag rows between groups (Move to Group menu today).
+- [ ] Multi-selection edits copy values to the other selected layers without their bindings.
 
 ## 7. Custom layer workflow
 - [ ] Custom layers in the documentation viewer: their fields (`PROPERTIES`) and actions should appear in the Layer Reference like built-in layers (project and library scripts, read statically without running untrusted code).
@@ -60,16 +63,14 @@ First version done (history 25): tiled layer-space pixels, brush / eraser / line
 - [ ] CST updates that keep cursor position and formatting during live sync.
 - [ ] Highlight the active layer's block in the gutter; header quick actions (move up/down, toggle visibility).
 - [ ] Fold chevrons synchronized with the Layer Hierarchy fold state.
+- [ ] find and replace
 
 ## 11. Release
-- [ ] Track `slip.spec` (it is ignored by `*.spec` in `.gitignore`, so a fresh clone cannot `make build`).
-- [ ] Stop bundling `images/` (personal test photos, `.saves/`); ship a small curated `examples/` folder if the welcome screen needs one.
-- [ ] Prune `hidden_imports` to what PyInstaller cannot see (`google.genai`, `keyring` backends, `moderngl`); drop the deleted `slip.ui.node_graph`.
-- [ ] Smoke test: build, launch `builds/slip.exe` offscreen, check a shader compiles, exit.
-- [ ] Confirm the chat model IDs against the current Gemini list and that the API key never lands in project YAML, `chat_hist.yaml`, `preferences.yaml` or logs.
-- [ ] Bump `slip/__init__.py` (now `0.1.0`), show the version in the title bar / About.
-- [ ] README: feature list, layer list, prerequisites (OpenGL 3.3, optional Gemini key), project-folder format. also add a box with link to ai studio and how to get an api key in the tool when there is no api key.
+Done (uncommitted): spec bundles the shaders and `examples/screenshot/` instead of `images/`, hidden imports pruned, version in title bar and Help > About, README rewritten, API-key help box in the chat setup, key-leak test, model IDs checked.
+- [ ] Build (`make build`) and smoke test `builds/slip.exe`: status bar says "GPU renderer active" (not CPU fallback), Start with an Example opens, the chat panel opens, Export writes a file.
+- [ ] Decide the release version (`slip/__init__.py` is `0.1.0`).
 - [ ] Add a release section to `history.md`, tag, attach `slip.exe` to a GitHub release.
+- [ ] Opening the example from the exe works in PyInstaller's temp folder; Save there is lost on exit (the README says to use Save As).
 
 ## 12. Graph and tri-modal sync
 - [ ] Node graph editor as an equal view of the compositing topology, synced both ways with Hierarchy and Code.

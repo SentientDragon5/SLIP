@@ -416,6 +416,11 @@ def test_panel_starts_in_setup_mode_without_key(qapp, monkeypatch):
     chat = ChatPanel()
     assert not chat._setup_view.isHidden()
     assert chat._chat_view.isHidden()
+    from PySide6.QtWidgets import QLabel
+    from slip.chat.panel import API_KEY_PAGE
+
+    steps = chat.findChild(QLabel, "api_key_steps")
+    assert API_KEY_PAGE in steps.text() and steps.openExternalLinks()
 
 
 def test_settings_view_toggles(panel):
@@ -483,3 +488,15 @@ def test_rejected_edit_offers_diff_but_no_revert(panel):
 
     assert len(_diff_views(panel)) == 1
     assert _button(panel, "Revert") == []
+
+
+def test_api_key_never_reaches_the_history_file_or_the_prompt(panel, tmp_path):
+    secret = "AIzaSECRET-test-key-0123"
+    panel._key = secret
+    FakeWorker.script = [("Contrast raised to 1.4.", AFTER)]
+    _send(panel, "increase contrast")
+    assert secret not in (tmp_path / CHAT_HISTORY_FILE).read_text(encoding="utf-8")
+    assert secret not in repr(FakeWorker.requests)  # the key goes to the client, not into the contents
+
+    from slip.core.preferences import PREFERENCES
+    assert not [pref.key for pref in PREFERENCES if "api" in pref.key.lower()]  # the key lives in keyring only

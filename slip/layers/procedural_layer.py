@@ -24,7 +24,9 @@ from slip.layers.properties import Prop
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.field_editors import Vector2Edit
 from slip.ui.theme import COLOR_TEXT_SECONDARY
-from slip.ui.inspector_widgets import inspector_header, inspector_property_rows, inspector_row, make_reset_btn
+from slip.ui.inspector_widgets import (
+    inspector_header, inspector_property_rows, inspector_row, make_reset_btn, make_vector_bindable,
+)
 
 
 UNBOUNDED = "Unbounded"  # frame_wrap() of a layer generated everywhere (no clip, no tiling)
@@ -46,6 +48,7 @@ class ProceduralLayer(TransformLayer):
     GENERATOR_LIBRARY = ""  # optional shader file placed before GENERATOR_SHADER (shared by a family of layers)
     GENERATOR_SHADER = ""  # file in slip/layers/shaders/ defining generate(local, frame_size), or what the library needs
 
+    PAIR_FIELDS = {**TransformLayer.PAIR_FIELDS, "size": ("width", "height")}
     YAML_FIELDS = (
         Prop("size", "vector2", [0, 0], "Size in pixels as [w, h]; 0 on an axis uses the parent's size (the canvas)."),
     )
@@ -167,6 +170,7 @@ class ProceduralLayer(TransformLayer):
             self.changed.emit()
 
         size_edit.valueChanged.connect(set_size)
+        make_vector_bindable(size_edit, self, "size")
         size_spec = next(spec for spec in self.yaml_field_specs() if spec.name == "size")
         size_row = inspector_row("Size", size_edit, size_reset, size_spec.description)
         layout.addWidget(size_row)

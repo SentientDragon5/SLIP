@@ -21,7 +21,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QApplication,
-    QProgressBar,
+    QProgressBar, QFrame,
 )
 
 from slip.layers.reference import layer_catalog_text
@@ -41,6 +41,7 @@ from slip.ui.theme import (
     COLOR_BG_PANEL, COLOR_SUCCESS, BUTTON_STYLE,
 )
 
+API_KEY_PAGE = "https://aistudio.google.com/apikey"  # where Google AI Studio issues Gemini keys
 MAX_REPAIR_ATTEMPTS = 1     # times the model may fix YAML that failed validation
 MAX_HISTORY_TURNS = 20      # earlier turns resent for conversational context
 
@@ -405,6 +406,7 @@ class ChatPanel(QWidget):
         intro.setWordWrap(True)
         intro.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
         layout.addWidget(intro)
+        layout.addWidget(self._api_key_help_box())
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_edit.setPlaceholderText("Gemini API key")
@@ -420,6 +422,30 @@ class ChatPanel(QWidget):
         layout.addWidget(self.setup_status)
         layout.addStretch(1)
         return view
+
+    def _api_key_help_box(self) -> QFrame:
+        """Boxed steps for getting a key, with a link to Google AI Studio."""
+        box = QFrame()
+        box.setObjectName("api_key_help")
+        box.setStyleSheet(
+            f"QFrame#api_key_help {{ background: {COLOR_BG_INPUT}; border: 1px solid {COLOR_BORDER}; border-radius: 4px; }}"
+        )
+        column = QVBoxLayout(box)
+        column.setContentsMargins(10, 8, 10, 8)
+        steps = QLabel(
+            f'<b>Get a free API key</b><ol style="margin-left: -20px;">'
+            f'<li>Open <a href="{API_KEY_PAGE}" style="color: {COLOR_HIGHLIGHT};">Google AI Studio</a> '
+            f"and sign in with a Google account.</li>"
+            f"<li>Click <i>Create API key</i> and copy it.</li>"
+            f"<li>Paste it below and click Save API Key.</li></ol>"
+        )
+        steps.setObjectName("api_key_steps")
+        steps.setWordWrap(True)
+        steps.setTextFormat(Qt.RichText)
+        steps.setOpenExternalLinks(True)
+        steps.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 11px; border: none; background: transparent;")
+        column.addWidget(steps)
+        return box
 
     def _build_chat_view(self) -> QWidget:
         view = QWidget()

@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtWidgets import QApplication
 
-from slip.ui import stray_window_guard
+from slip.ui import stray_window_guard, wheel_guard
 
 # Tests must never touch the user's real settings (window layout, script trust):
 # every QSettings() goes to a throwaway INI file instead. Editor preferences get
@@ -29,6 +29,7 @@ def qapp():
     global _guard
     if _guard is None:
         _guard = stray_window_guard.install(app, _stray_windows.append)
+        wheel_guard.install(app)
     yield app
 
 

@@ -11,7 +11,8 @@ from slip.layers.rect_layer import RectLayer
 from slip.layers.shape_layer import ShapeLayer
 from slip.layers.noise_layer import NoiseLayer
 from slip.layers.polygon_layer import PolygonLayer
-from slip.layers.draw_layer import DrawLayer
+from slip.layers.draw import DrawLayer
+from slip.layers.text_layer import TextLayer
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.saturation_layer import SaturationLayer
 from slip.layers.colorize_layer import ColorizeLayer
@@ -27,6 +28,8 @@ from slip.layers.horizon_layer import HorizonLayer
 from slip.layers.crop_layer import CropLayer
 from slip.layers.black_point_layer import BlackPointLayer
 from slip.layers.normal_map_layer import NormalMapLayer
+from slip.layers.outline_layer import OutlineLayer
+from slip.layers.dither_layer import DitherLayer
 from slip.layers.heightmap_layer import HeightmapLayer
 from slip.layers.upscale_layer import UpscaleLayer
 from slip.layers.output_texture_layer import OutputTextureLayer
@@ -40,6 +43,7 @@ BUILTIN_LAYER_CLASSES = [
     NoiseLayer,
     PolygonLayer,
     DrawLayer,
+    TextLayer,
     CropLayer,
     UpscaleLayer,
     OutputTextureLayer,
@@ -57,6 +61,8 @@ BUILTIN_LAYER_CLASSES = [
     HorizonLayer,
     BlackPointLayer,
     NormalMapLayer,
+    OutlineLayer,
+    DitherLayer,
     HeightmapLayer,
 ]
 
@@ -116,6 +122,14 @@ def layer_class_for_type(type_name: str, layer_classes: list[type[BaseLayer]] = 
     return None
 
 
+def layer_class_for_dict(d: dict, layer_classes: list[type[BaseLayer]] = None) -> type[BaseLayer] | None:
+    """The class a serialized layer dict describes (its script's class for custom layers), or None."""
+    type_str = str(d.get("type", "")).lower().replace(" ", "_")
+    if "script" in d:
+        return layer_class_for_script(str(d["script"]), type_str)
+    return layer_class_for_type(type_str, layer_classes if layer_classes is not None else discover_layer_types())
+
+
 def create_layer_from_dict(d: dict, layer_classes: list[type[BaseLayer]] = None) -> BaseLayer | None:
     """Instantiate a concrete layer or group hierarchy from a serialized dictionary."""
     if not isinstance(d, dict):
@@ -124,11 +138,8 @@ def create_layer_from_dict(d: dict, layer_classes: list[type[BaseLayer]] = None)
     if layer_classes is None:
         layer_classes = discover_layer_types()
 
+    target_cls = layer_class_for_dict(d, layer_classes)
     type_str = str(d.get("type", "")).lower().replace(" ", "_")
-    if "script" in d:
-        target_cls = layer_class_for_script(str(d["script"]), type_str)
-    else:
-        target_cls = layer_class_for_type(type_str, layer_classes)
     if target_cls is None:
         raise ValueError(
             f"Unknown layer type '{type_str}' in serialized layer data "

@@ -13,13 +13,14 @@ Features:
 """
 
 from PySide6.QtCore import Qt, Signal, QRectF, QPointF
-from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont, QKeyEvent, QWheelEvent
+from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont, QKeyEvent
 from PySide6.QtWidgets import QWidget, QLineEdit, QSizePolicy
 from slip.ui.theme import (
     COLOR_HIGHLIGHT, COLOR_BORDER, COLOR_BORDER_LIGHT, COLOR_BORDER_FOCUS, COLOR_BG_INPUT, COLOR_BG_ELEVATED,
     COLOR_VALUE_FILL, COLOR_TEXT_PRIMARY, COLOR_TEXT_INVERSE,
 )
 from slip.ui.field_editors.scrub import SLIDER_PIXELS_PER_RANGE, fine_factor
+from slip.ui.wheel_guard import VALUE_EDITOR_PROPERTY
 
 
 class _FloatCallable(float):
@@ -49,6 +50,7 @@ class Slider(QWidget):
         parent=None,
     ):
         super().__init__(parent)
+        self.setProperty(VALUE_EDITOR_PROPERTY, True)  # the wheel guard keeps the wheel off its value
         self._label = label
         self._min = float(min_val)
         self._max = float(max_val)
@@ -270,10 +272,6 @@ class Slider(QWidget):
             self._is_dragging = False
             self.update()
             event.accept()
-
-    def wheelEvent(self, event: QWheelEvent):
-        # The wheel never changes a value; the panel under the bar scrolls instead.
-        event.ignore()
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:

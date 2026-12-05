@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from PySide6.QtGui import QColor, QImage
-from slip.layers.base_layer import BaseLayer
+from slip.layers.base_layer import BaseLayer, layer_dict
 from slip.layers.group_layer import GroupLayer
 from slip.layers.crop_layer import CropLayer
 from slip.core.texture_format import TextureFormat
@@ -121,7 +121,7 @@ class OutputTexture:
         if self.format_overrides:
             d["format"] = dict(self.format_overrides)
         if self.layers:
-            d["layers"] = [l.to_dict() for l in self.layers]
+            d["layers"] = [layer_dict(l) for l in self.layers]
         return d
 
     def apply_export_flags(self, data: dict) -> bool:

@@ -13,11 +13,13 @@ defaults. The same pages open inside SLIP with F1.
   - [Brightness Contrast](class_brightness_contrast.md) (`brightness_contrast`): Adjustment layer for Brightness and Contrast with 256-entry lookup table.
   - [Color Grading](class_color_grading.md) (`color_grading`): 3-Way Color Grading adjustment layer with lift, gamma, gain, temperature, and tonal tints.
   - [Colorize](class_colorize.md) (`colorize`): Adjustment layer tinting luminance with a single target color.
+  - [Dither](class_dither.md) (`dither`): Filter layer reducing the image below to a few dithered levels per channel.
   - [Exposure](class_exposure.md) (`exposure`): Adjustment layer controlling Exposure (EV), Offset, and Gamma.
   - [Guides](class_guides.md) (`guides`): Composition Guides layer rendering golden spirals, rule of thirds, diagonals, etc.
   - [Heightmap](class_heightmap.md) (`heightmap`): Adjustment layer converting input imagery to grayscale heightmap.
   - [Invert](class_invert.md) (`invert`): Adjustment layer for inverting color channels (negative effect).
   - [Normal Map](class_normal_map.md) (`normal_map`): Filter layer converting heightmap luminance into a tangent-space normal map.
+  - [Outline](class_outline.md) (`outline`): Filter layer stroking the outline of the image below.
   - [Remove Background](class_remove_background.md) (`remove_background`): Filter layer keying out a specified background color with feathering.
   - [Saturation](class_saturation.md) (`saturation`): Adjustment layer controlling color saturation (0% grayscale to 300% boost).
   - [Skin Tone](class_skin_tone.md) (`skin_tone`): Warm skin-tone warmth/saturation adjustment in a targeted hue band.
@@ -35,5 +37,6 @@ defaults. The same pages open inside SLIP with F1.
         - [Shape](class_shape.md) (`shape`): An ellipse filling the frame, or a regular polygon or star centered in it (outer radius half the frame's short side, first corner pointing up).
       - [Noise](class_noise.md) (`noise`): Procedural noise or gradient mapped from `color_low` (0) to `color_high` (1).
     - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Texture.
+    - [Text](class_text.md) (`text`): Text in a style; fields set on the layer override the style's.
   - [Upscale](class_upscale.md) (`upscale`): Full-frame resample layer: scales the composite below it by scale_x/scale_y.
   - [Vignette](class_vignette.md) (`vignette`): Filter layer applying optical vignette shading towards image corners.

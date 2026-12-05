@@ -9,9 +9,8 @@ from helpers import image_array
 from slip.core.render_spec import RenderSpec
 from slip.core.renderer import SlipRenderer
 from slip.layers import create_layer_from_dict
-from slip.layers.draw_layer import (
-    TILE_SIZE, DrawLayer, PixelTiles, Stroke, disk_footprint, flood_mask, line_points, stamp_mask,
-)
+from slip.layers.draw import DrawLayer
+from slip.layers.draw.pixels import TILE_SIZE, PixelTiles, Stroke, disk_footprint, flood_mask, line_points, stamp_mask
 
 WHITE, RED = QColor(255, 255, 255), QColor(255, 0, 0)
 
@@ -82,7 +81,7 @@ def test_eraser_clears_and_reset_returns_to_the_start():
 # --- Undo and identity --------------------------------------------------------------------
 
 def test_stroke_command_undoes_and_redoes_the_tiles():
-    from slip.ui.paint_tools import StrokeCommand
+    from slip.layers.draw.tools import StrokeCommand
 
     layer = DrawLayer()
     stroke = paint_dot(layer, 1, 1, size=3)
@@ -227,7 +226,7 @@ def alpha_at(layer, x, y):
 def test_a_new_draw_layer_selects_the_brush_and_hides_the_gizmo(painting_window):
     window, layer = painting_window
     assert layer.width == 64 and layer.height == 48
-    assert window.canvas.paint.tool_state.tool == "brush"
+    assert window.canvas.tools.tool.NAME == "brush"  # the draw layer's own first tool
     assert not window.canvas.gizmo.isVisible()
     assert window.tool_options.parentWidget() is window.dock_canvas.widget()  # the tools sit on the canvas
 
@@ -250,27 +249,27 @@ def test_shift_click_draws_a_line_from_the_last_point(painting_window):
 
 def test_line_tool_previews_and_keeps_only_the_final_line(painting_window):
     window, layer = painting_window
-    window.canvas.paint.tool_state.set_tool("line")
+    window.canvas.tools.set_tool("line")
     drag(window, [(2, 2), (30, 30), (12, 2)])
     assert alpha_at(layer, 12, 2) == 255 and alpha_at(layer, 20, 20) == 0
 
 
 def test_fill_and_eraser_toggle(painting_window):
     window, layer = painting_window
-    state = window.canvas.paint.tool_state
-    state.set_tool("fill")
+    tools = window.canvas.tools
+    tools.set_tool("fill")
     drag(window, [(1, 1)])
     assert alpha_at(layer, 63, 47) == 255 and alpha_at(layer, 64, 47) == 0  # the frame, not past it
-    state.set_tool("eraser")
+    tools.set_tool("eraser")
     drag(window, [(3, 3)])
     assert alpha_at(layer, 3, 3) == 0
-    state.set_tool("eraser")  # E again: back to the previous tool
-    assert state.tool == "fill"
+    tools.set_tool("eraser")  # E again: back to the previous tool
+    assert tools.tool.NAME == "fill"
 
 
 def test_alt_click_picks_the_composited_color(painting_window, qapp):
     window, layer = painting_window
-    state = window.canvas.paint.tool_state
+    state = window.canvas.tools.tool.settings
     state.set_foreground(RED)
     drag(window, [(8, 8)])
     # The composite the canvas shows, rendered here rather than waiting for the render thread.
@@ -286,9 +285,39 @@ def test_tool_shortcuts_need_canvas_focus(painting_window):
     from PySide6.QtTest import QTest
 
     window, _ = painting_window
-    state = window.canvas.paint.tool_state
+    tools = window.canvas.tools
     window.canvas.setFocus()
     QTest.keyClick(window.canvas, Qt.Key_L)
     QTest.keyClick(window.canvas, Qt.Key_BracketRight)
     QTest.keyClick(window.canvas, Qt.Key_X)
-    assert state.tool == "line" and state.size == 2 and state.foreground.name() == "#000000"
+    settings = tools.tool.settings
+    assert tools.tool.NAME == "line" and settings.size == 2 and settings.foreground.name() == "#000000"
+
+
+def test_tool_bar_shows_the_selected_layers_tools(painting_window):
+    from PySide6.QtTest import QTest
+    from slip.layers.rect_layer import RectLayer
+    from slip.layers.exposure_layer import ExposureLayer
+
+    window, layer = painting_window
+    bar, tools = window.tool_options, window.canvas.tools
+    shown = lambda: [b.property("tool") for b in bar.tool_buttons.buttons()]
+    options = lambda: [w for w in bar._options_by_settings.values() if not w.isHidden()]
+    assert shown() == ["move", "brush", "eraser", "line", "fill"] and len(options()) == 1
+
+    rect = window.add_layer(RectLayer())
+    window.layer_tree.set_selection([rect], primary=rect)
+    assert shown() == ["move"] and tools.tool.NAME == "move" and options() == []
+
+    adjustment = window.add_layer(ExposureLayer())
+    window.layer_tree.set_selection([adjustment], primary=adjustment)
+    assert shown() == [] and tools.tool is None  # no transform: nothing to move
+
+    window.layer_tree.set_selection([], primary=None)
+    assert shown() == [] and tools.tool is None
+    window.canvas.setFocus()
+    QTest.keyClick(window.canvas, Qt.Key_V)  # shortcuts come from the selected layer's tools
+    assert tools.tool is None
+
+    window.layer_tree.set_selection([layer], primary=layer)
+    assert tools.tool.NAME == "brush" and len(options()) == 1

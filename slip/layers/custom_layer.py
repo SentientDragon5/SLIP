@@ -33,7 +33,7 @@ from PySide6.QtCore import QSettings, QStandardPaths
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from slip.layers.base_layer import COMMON_PROPERTIES, BaseLayer
+from slip.layers.base_layer import BINDINGS_KEY, COMMON_PROPERTIES, BaseLayer
 from slip.layers.properties import Prop
 
 LIBRARY_PREFIX = "library:"
@@ -274,7 +274,7 @@ class ScriptPlaceholderLayer(BaseLayer):
 
     def update_from_dict(self, d: dict) -> bool:
         changed = super().update_from_dict(d)
-        settings = {key: value for key, value in d.items() if key not in _COMMON_KEYS and key != "script"}
+        settings = {key: value for key, value in d.items() if key not in _COMMON_KEYS and key not in ("script", BINDINGS_KEY)}
         script = d.get("script", self.script)
         if settings != self.settings or script != self.script:
             self.settings, self.script = settings, script

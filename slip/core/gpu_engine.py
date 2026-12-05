@@ -415,9 +415,7 @@ class GpuRenderer:
     def _render_adjustment(self, view, shader_file: str, accumulated: moderngl.Framebuffer) -> moderngl.Framebuffer:
         """Full-screen adjustment pass reading the accumulated buffer, ping-ponging."""
         layer_type = getattr(view, "LAYER_TYPE", "")
-        binder = _UNIFORM_BINDERS.get(layer_type)
-        if binder is None:
-            raise UnsupportedLayerError(f"Layer type '{layer_type}' has no uniform binder for {shader_file}")
+        binder = _UNIFORM_BINDERS.get(layer_type, GpuRenderer._bind_generic)
 
         program, vao = self._adjust_program(shader_file)
         width, height = accumulated.viewport[2], accumulated.viewport[3]
@@ -560,6 +558,11 @@ class GpuRenderer:
             "u_shadows_tint", "u_highlights_tint",
             "u_has_shadow_tint", "u_has_high_tint", "u_opacity",
         }
+
+    def _bind_generic(self, program, view, size) -> set[str]:
+        """Layers without a binder of their own: `u_<prop>` from their Props, plus `u_opacity`."""
+        program["u_opacity"].value = float(view.opacity)
+        return self._bind_properties(program, view) | {"u_opacity"}
 
     def _bind_invert(self, program, view, size) -> set[str] | None:
         if view.strength <= 0.0 or not (view.invert_r or view.invert_g or view.invert_b):

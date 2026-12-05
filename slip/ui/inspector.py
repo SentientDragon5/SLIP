@@ -21,7 +21,8 @@ from slip.layers.transform_layer import TransformLayer
 from slip.layers.reference import layer_description
 from slip.core.layer_tree import OutputTexture
 from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
-from slip.ui.inspector_widgets import make_reset_btn, inspector_header, inspector_row
+from slip.ui.inspector_widgets import FieldBinding, make_reset_btn, inspector_header, inspector_row
+from slip.ui.field_editors.choice_box import ChoiceBox
 from slip.ui.field_editors.slider import Slider
 from slip.ui.field_editors.spinbox import DraggableSpinBox
 from slip.ui.field_editors.vector_edit import Vector2Edit
@@ -146,19 +147,22 @@ class Inspector(QWidget):
         self.op_reset = make_reset_btn(self._reset_op, "Reset Opacity")
         self.op_control.valueChanged.connect(self._on_op)
         al.addWidget(inspector_row("Opacity", self.op_control, self.op_reset))
+        self.op_binding = FieldBinding(self.op_control, None, "opacity", to_editor=lambda opacity: opacity * 100.0)
 
         self.vis_check = QCheckBox("Visible")
         self.vis_check.setFixedHeight(24)
         self.vis_reset = make_reset_btn(self._reset_vis, "Reset Visibility")
         self.vis_check.toggled.connect(self._on_visibility)
         al.addWidget(inspector_row("Visibility", self.vis_check, self.vis_reset))
+        self.vis_binding = FieldBinding(self.vis_check, None, "visible")
 
-        self.blend_combo = QComboBox()
+        self.blend_combo = ChoiceBox(BLEND_MODES)
         self.blend_combo.setFixedHeight(24)
-        self.blend_combo.addItems(list(BLEND_MODES))
         self.blend_reset = make_reset_btn(self._reset_blend, "Reset Blend Mode")
         self.blend_combo.currentTextChanged.connect(self._on_blend_mode)
         al.addWidget(inspector_row("Blend Mode", self.blend_combo, self.blend_reset))
+        self.blend_binding = FieldBinding(self.blend_combo, None, "blend_mode")
+        self.appearance_bindings = (self.op_binding, self.vis_binding, self.blend_binding)
 
         self.c_layout.addWidget(self.layer_appearance_widget)
 
@@ -418,6 +422,8 @@ class Inspector(QWidget):
                 return
             self._current_layer = None
             self._selected_layers = []
+            for binding in self.appearance_bindings:
+                binding.set_layer(None)
             self.scroll_area.hide()
             self.placeholder.show()
             self.placeholder.setText("Select a Layer or Variable to Inspect")
@@ -449,6 +455,8 @@ class Inspector(QWidget):
                 self.badge_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; font-weight: 500; background: transparent; border: none; padding: 0px;")
 
             self._current_layer.changed.connect(self._on_layer_changed)
+            for binding in self.appearance_bindings:
+                binding.set_layer(self._current_layer)
 
             self.name_edit.setText(self._current_layer.name)
             self.type_icon.setPixmap(get_layer_pixmap(self._current_layer, COLOR_HIGHLIGHT, 16))

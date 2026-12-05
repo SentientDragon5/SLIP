@@ -15,6 +15,10 @@ from slip.core.preferences import PREFERENCES_BY_KEY, PROJECT, validated
 from slip.core import project_folder
 from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
 from slip.core.layer_yaml import LayerYamlMixin, IndentedYamlDumper
+from slip.core.variables import (
+    VARIABLE_DEFAULTS, VARIABLE_GROUP, ProjectVariable, binding_problem, name_problem, normalized_value,
+    set_bound_value, unique_variable_name, value_problem,
+)
 
 
 
@@ -31,6 +35,7 @@ class LayerTree(LayerYamlMixin, QObject):
     export_path_changed = Signal(object)
     active_output_changed = Signal(object)
     variables_changed = Signal()
+    variable_value_changed = Signal(str)  # a value variable's value (the list of variables is unchanged)
     output_preview_updated = Signal(object)
 
     def __init__(self, width: int = 0, height: int = 0, bg_color: QColor | None = None, parent=None):
@@ -51,6 +56,7 @@ class LayerTree(LayerYamlMixin, QObject):
         self.variable_groups: list[dict] = [{"name": "Textures", "expanded": True}]
         self.texture_variable_groups: dict[str, str] = {}
         self.fake_user_textures: set[str] = set()
+        self.variables: list[ProjectVariable] = []  # Float / Int / Bool / Color values layer fields bind to
 
         self.selected_layers: list[BaseLayer] = []
         self.primary_layer: BaseLayer | None = None
@@ -371,6 +377,9 @@ class LayerTree(LayerYamlMixin, QObject):
         for k, v in list(self.texture_variable_groups.items()):
             if v == old_name:
                 self.texture_variable_groups[k] = unique
+        for variable in self.variables:
+            if variable.group == old_name:
+                variable.group = unique
         self.variables_changed.emit()
         return unique
 
@@ -386,7 +395,80 @@ class LayerTree(LayerYamlMixin, QObject):
         for k, v in list(self.texture_variable_groups.items()):
             if v == group_name:
                 self.texture_variable_groups[k] = "Textures"
+        for variable in self.variables:
+            if variable.group == group_name:
+                variable.group = "Textures"
         self.variables_changed.emit()
+
+    # ------------------------------------------------------------------
+    # Value variables (Float / Int / Bool / Color) and the fields bound to them
+    # ------------------------------------------------------------------
+
+    def variable(self, name: str) -> ProjectVariable | None:
+        return next((variable for variable in self.variables if variable.name == name), None)
+
+    def add_variable(self, kind: str, group: str = VARIABLE_GROUP) -> ProjectVariable:
+        """A new variable of `kind` with a unique name and the kind's default value."""
+        if kind not in VARIABLE_DEFAULTS:
+            raise ValueError(f"Unknown variable type {kind!r}")
+        self.ensure_variable_group(group)
+        name = unique_variable_name(kind, [variable.name for variable in self.variables])
+        variable = ProjectVariable(name, kind, normalized_value(kind, VARIABLE_DEFAULTS[kind]), group)
+        self.variables.append(variable)
+        self.variables_changed.emit()
+        return variable
+
+    def bound_fields(self, name: str) -> list[tuple[BaseLayer, str]]:
+        """Every (layer, field path) bound to the variable `name`, across all outputs."""
+        return [(layer, path) for layer in self.all_project_layers()
+                for path, variable_name in layer.bindings.items() if variable_name == name]
+
+    def set_variable_value(self, name: str, value):
+        """Change a variable and every field bound to it."""
+        variable = self.variable(name)
+        problem = value_problem(variable.kind, value)
+        if problem:
+            raise ValueError(f"${name} {problem}")
+        variable.value = normalized_value(variable.kind, value)
+        for layer, prop in self.bound_fields(name):
+            set_bound_value(layer, prop, variable.value)
+            layer.changed.emit()
+        self.variable_value_changed.emit(name)
+
+    def rename_variable(self, old_name: str, new_name: str) -> str:
+        """Rename a variable (made unique) and the references to it; returns the name used."""
+        new_name = new_name.strip()
+        if new_name == old_name or name_problem(new_name):
+            return old_name
+        new_name = unique_variable_name(new_name, [v.name for v in self.variables if v.name != old_name])
+        for layer, prop in self.bound_fields(old_name):
+            layer.bindings[prop] = new_name
+        self.variable(old_name).name = new_name
+        self.variables_changed.emit()
+        return new_name
+
+    def remove_variable(self, name: str):
+        """Delete a variable; the fields bound to it keep its value."""
+        for layer, prop in self.bound_fields(name):
+            del layer.bindings[prop]
+            layer.changed.emit()
+        self.variables = [variable for variable in self.variables if variable.name != name]
+        self.variables_changed.emit()
+
+    def bind_field(self, layer: BaseLayer, path: str, name: str):
+        """Bind a layer field (a field path, see BaseLayer.field_target) to a variable:
+        the field takes the variable's value from now on."""
+        problem = binding_problem(type(layer), path, self.variable(name), name)
+        if problem:
+            raise ValueError(f"{path} {problem}")
+        layer.bindings[path] = name
+        set_bound_value(layer, path, self.variable(name).value)
+        layer.changed.emit()
+
+    def unbind_field(self, layer: BaseLayer, path: str):
+        """Detach a field from its variable; it keeps the current value."""
+        del layer.bindings[path]
+        layer.changed.emit()
 
     def set_variable_group_expanded(self, group_name: str, expanded: bool):
         """Set the expanded/collapsed state of a foldable group."""

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QDockWidget, QLabel, QMenu, QApplication, QTabWidget,
     QWidget, QFileDialog, QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout
 )
+from slip import __version__
 from slip.ui.tool_options import ToolOptionsBar
 from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name, custom_layer
 from slip.core.layer_actions import run_layer_action
@@ -155,7 +156,7 @@ class SlipMainWindow(QMainWindow):
     def _update_window_title(self):
         try:
             doc_name = project_folder.project_name(self.current_project_path) if self.current_project_path else "Untitled"
-            self.setWindowTitle(f"SLIP — {doc_name}[*]")
+            self.setWindowTitle(f"SLIP {__version__} — {doc_name}[*]")
             self.setWindowModified(not self.undo_stack.isClean())
             self._update_export_button_text()
         except RuntimeError:
@@ -739,6 +740,14 @@ class SlipMainWindow(QMainWindow):
         act_reference = help_menu.addAction("Layer Reference", self._show_layer_reference)
         act_reference.setShortcut(QKeySequence("F1"))
         act_reference.setShortcutContext(Qt.ApplicationShortcut)
+        help_menu.addAction("&About SLIP", self._show_about)
+
+    def _show_about(self):
+        QMessageBox.about(
+            self, "About SLIP",
+            f"<b>SLIP {__version__}</b><br>Scriptable Layered Image Processor<br><br>"
+            "Open-source libraries and inspirations are listed in credits.md.",
+        )
 
     def _toggle_snapping(self, checked: bool):
         if hasattr(self, "canvas") and hasattr(self.canvas, "snapping_engine"):
@@ -796,8 +805,6 @@ class SlipMainWindow(QMainWindow):
             )
             added = self.layer_tree.add_layer(layer)
             self.commit_undo(f"Add {added.name}")
-            if getattr(added, "LAYER_TYPE", "") == "Draw":
-                self.canvas.paint.tool_state.set_tool("brush")  # a new draw layer is for painting
             self.canvas.render_composite(immediate=True)
             if should_reset_cam:
                 self.canvas.recenter()
@@ -817,7 +824,7 @@ class SlipMainWindow(QMainWindow):
         canvas_column = QVBoxLayout(canvas_area)
         canvas_column.setContentsMargins(0, 0, 0, 0)
         canvas_column.setSpacing(0)
-        self.tool_options = ToolOptionsBar(self.canvas.paint.tool_state, canvas_area)
+        self.tool_options = ToolOptionsBar(self.canvas.tools, canvas_area)
         canvas_column.addWidget(self.tool_options)
         canvas_column.addWidget(self.canvas, 1)
         self.dock_canvas = self._add_dock("Canvas", "Dock_Canvas", canvas_area, Qt.LeftDockWidgetArea)
