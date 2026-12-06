@@ -71,6 +71,22 @@ def test_multiline_write_emits_each_line(console):
     assert "line one" in text and "line two" in text
 
 
+def test_capture_works_without_original_streams(qapp, monkeypatch):
+    """A windowed exe starts with sys.stdout and sys.stderr set to None."""
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    panel = ConsolePanel()
+    panel.capture_streams()
+    try:
+        print("no console here")
+        sys.stdout.flush()
+        _drain()
+        assert "no console here" in panel.log_view.toPlainText()
+    finally:
+        panel.restore_streams()
+    assert sys.stdout is None
+
+
 def test_clear_empties_log(console):
     _write(console, "something to clear\n")
     _drain()

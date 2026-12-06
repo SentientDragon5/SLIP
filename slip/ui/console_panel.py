@@ -6,6 +6,7 @@ read-only, timestamped, color-coded log dock so users can see renderer,
 loader, and traceback output without an external terminal.
 """
 
+import io
 import re
 import sys
 import time
@@ -57,7 +58,8 @@ class _StreamRedirector(QObject):
 
     print() and tracebacks write in fragments; write() accumulates until a
     newline and emits one signal per finished line. The original stream still
-    receives every write so terminal debugging keeps working.
+    receives every write so terminal debugging keeps working; a windowed exe
+    has none (None).
     """
 
     textWritten = Signal(str, bool)  # line, is_stderr
@@ -69,7 +71,8 @@ class _StreamRedirector(QObject):
         self._partial_line = ""
 
     def write(self, text: str) -> int:
-        self._original_stream.write(text)
+        if self._original_stream is not None:
+            self._original_stream.write(text)
         self._partial_line += text
         while "\n" in self._partial_line:
             line, self._partial_line = self._partial_line.split("\n", 1)
@@ -79,12 +82,15 @@ class _StreamRedirector(QObject):
         return len(text)
 
     def flush(self):
-        self._original_stream.flush()
+        if self._original_stream is not None:
+            self._original_stream.flush()
 
     def isatty(self) -> bool:
         return False
 
     def fileno(self):
+        if self._original_stream is None:
+            raise io.UnsupportedOperation("no underlying stream")
         return self._original_stream.fileno()
 
     @property

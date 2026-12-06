@@ -75,3 +75,16 @@ Done (uncommitted): spec bundles the shaders and `examples/screenshot/` instead 
 ## 12. Graph and tri-modal sync
 - [ ] Node graph editor as an equal view of the compositing topology, synced both ways with Hierarchy and Code.
 - [ ] Selection synced across Hierarchy, Graph and Code, styled "selected here" vs "selected elsewhere".
+
+
+Must haves
+- change from ctrl shift a to shift a
+- add a "select tool" icon of a cursor. that works always. put it in the toolbar, allow me to select items off the canvas. allow for multiselect (that works with move tool) similar to game engines. add a rotate tool and scale tool. add a move pivot tool.
+- make it so that layers have certain presets/ailuses
+ - ex i type "circle" put a shape layer named circle with a circle
+ - ex i type "star" put a shape layer named star with a star
+- for shape layer , width and height should be able to be linked (and this should always be the case with widths and heigths)
+- remove the decimal place from px, (users can still use decimal places, but by default show 0 decimals)
+- ctrl d to duplicate
+- typing a new variable into a field ex "$bevel" should create a variable of that type with the prior value of the field
+- "arm 1" should duplicate (or copy paste to) "arm 2" instead of "arm 1 1"
