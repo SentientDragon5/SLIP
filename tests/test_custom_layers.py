@@ -7,7 +7,7 @@ from PySide6.QtCore import QSettings
 
 from helpers import adjusted, image_array, make_solid_image, RED, render
 from slip.core.layer_tree import LayerTree
-from slip.core.output_texture import OutputTexture
+from slip.core.output_raster import OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.core.render_spec import RenderSpec
 from slip.core.texture_format import TextureFormat
@@ -58,7 +58,7 @@ def _trust(project_folder):
 
 def _project_yaml(layer_entry: dict) -> str:
     return yaml.safe_dump({"Outputs": [{
-        "name": "Main", "type": "output_texture", "width": 8, "height": 8, "layers": [layer_entry],
+        "name": "Main", "type": "output_raster", "width": 8, "height": 8, "layers": [layer_entry],
     }]}, sort_keys=False)
 
 

@@ -3,8 +3,8 @@ Textures:
     type: texture
     path: textures/Screenshot 2026-06-17 225828.png
 Outputs:
-  - name: Output Texture
-    type: output_texture
+  - name: Output Raster
+    type: output_raster
     width: 1108
     height: 598
     layers:

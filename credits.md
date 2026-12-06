@@ -46,3 +46,7 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 ### **Adobe Lightroom Vibrance (Inspiration)**
 - **Usage**: Inspiration only (no code copied): a -100 to +100 saturation control weighted toward muted colors that spares already-vivid colors and skin tones (`slip/layers/vibrance_layer.py`). The weighting and skin-protection math are SLIP's own.
 
+
+### **Inigo Quilez's Distance Function Articles (Inspiration)**
+- **Website**: [https://iquilezles.org/articles/](https://iquilezles.org/articles/)
+- **Usage**: The ellipse distance approximation in `slip/layers/shaders/shape.frag` and the polynomial smooth minimum that SDF groups use to blend their shapes (`smooth_union` in `slip/core/gpu_engine.py`).

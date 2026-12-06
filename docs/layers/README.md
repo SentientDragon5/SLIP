@@ -29,6 +29,7 @@ defaults. The same pages open inside SLIP with F1.
       - [Horizon](class_horizon.md) (`horizon`): Rotates the layers below it to level the horizon and crops away the empty corners.
     - [Draw](class_draw.md) (`draw`): Pixels painted on the canvas with the brush, eraser, line and fill tools.
     - [Group](class_group.md) (`group`): Container layer acting as a folder for child layers, inheriting spatial transforms.
+      - [SDF Group](class_sdf_group.md) (`sdf_group`): A group that merges its shape children into one smooth shape.
     - [Import Layer](class_import_layer.md) (`import`): Layer representing an imported raster image (PNG, JPG, JPEG) with background loading.
     - [Procedural Layer](class_procedural_layer.md): A layer generated from layer-local coordinates; its size defaults to the parent frame (the canvas).
       - [Filled Shape Layer](class_filled_shape_layer.md): A filled shape with an optional border and feathered edge.
@@ -36,7 +37,7 @@ defaults. The same pages open inside SLIP with F1.
         - [Rect](class_rect.md) (`rect`): A filled rectangle; its size defaults to the parent frame (the canvas).
         - [Shape](class_shape.md) (`shape`): An ellipse filling the frame, or a regular polygon or star centered in it (outer radius half the frame's short side, first corner pointing up).
       - [Noise](class_noise.md) (`noise`): Procedural noise or gradient mapped from `color_low` (0) to `color_high` (1).
-    - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Texture.
+    - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Raster.
     - [Text](class_text.md) (`text`): Text in a style; fields set on the layer override the style's.
   - [Upscale](class_upscale.md) (`upscale`): Full-frame resample layer: scales the composite below it by scale_x/scale_y.
   - [Vibrance](class_vibrance.md) (`vibrance`): Adjustment layer: saturation weighted toward muted colors, sparing skin when boosting.

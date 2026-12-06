@@ -2,6 +2,8 @@
 
 **Inherits:** [Transform Layer](class_transform_layer.md) **<** [Layer](class_layer.md)
 
+**Inherited By:** [SDF Group](class_sdf_group.md)
+
 **YAML type:** `group`
 
 Container layer acting as a folder for child layers, inheriting spatial transforms.

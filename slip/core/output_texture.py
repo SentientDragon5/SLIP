@@ -1,4 +1,4 @@
-"""SLIP Output Texture: a named layer-tree composition with canvas & export settings."""
+"""SLIP Output Raster: a named layer-tree composition with canvas & export settings."""
 
 from dataclasses import replace
 
@@ -20,7 +20,7 @@ class OutputTexture:
 
     def __init__(
         self,
-        name: str = "Output Texture",
+        name: str = "Output Raster",
         width: int = 512,
         height: int = 512,
         bg_color: QColor | None = None,
@@ -97,7 +97,7 @@ class OutputTexture:
         """Serialize this output texture to a dictionary, storing only overridden parameters."""
         d = {
             "name": self.name,
-            "type": "output_texture",
+            "type": "output_raster",
         }
         if int(self.width) != 512:
             d["width"] = int(self.width)

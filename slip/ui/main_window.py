@@ -193,11 +193,11 @@ class SlipMainWindow(QMainWindow):
         preferences.editor().reset("files.recent")
 
     def new_project(self):
-        """Create a fresh project starting with a default Output Texture as the active workspace."""
+        """Create a fresh project starting with a default Output Raster as the active workspace."""
         if not self._maybe_save_changes():
             return
         default_out = OutputTexture(
-            name="Output Texture",
+            name="Output Raster",
             width=512,
             height=512,
             bg_color=None,
@@ -264,7 +264,7 @@ class SlipMainWindow(QMainWindow):
                     w = layer.width if layer.width > 0 else 512
                     h = layer.height if layer.height > 0 else 512
                     out_tex = OutputTexture(
-                        name="Output Texture",
+                        name="Output Raster",
                         width=w,
                         height=h,
                         bg_color=None,
@@ -815,7 +815,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_viewer = self.layer_hierarchy
         dock_hierarchy = self._add_dock("Layer Hierarchy", "Dock_LayerHierarchy", self.layer_hierarchy, Qt.RightDockWidgetArea, min_w=240)
 
-        # 2. Inspector (Layers, Output Textures & Images)
+        # 2. Inspector (Layers, Output Rasters & Images)
         self.inspector = Inspector(self)
         self.layer_inspector = self.inspector
         dock_inspector = self._add_dock("Inspector", "Dock_Inspector", self.inspector, Qt.RightDockWidgetArea, min_w=200)

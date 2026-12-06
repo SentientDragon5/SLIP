@@ -7,6 +7,7 @@ from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
 from slip.layers.group_layer import GroupLayer
+from slip.layers.sdf_group_layer import SdfGroupLayer
 from slip.layers.rect_layer import RectLayer
 from slip.layers.shape_layer import ShapeLayer
 from slip.layers.noise_layer import NoiseLayer
@@ -39,6 +40,7 @@ from slip.layers.custom_layer import layer_class_for_script
 BUILTIN_LAYER_CLASSES = [
     ImportLayer,
     GroupLayer,
+    SdfGroupLayer,
     RectLayer,
     ShapeLayer,
     NoiseLayer,

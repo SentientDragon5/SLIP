@@ -12,6 +12,9 @@ engine runs one executor per node kind. A layer stack compiles to a chain:
   the layer's transform, opacity and blend mode over everything below. Inputs
   run in order, so everything below is done before a layer's content.
 - A group's content is its children's chain, compiled at the parent's size.
+- An SDF group's content is a `shape_fill` of a chain of `shape_field` nodes:
+  each shape child's signed distance (in the red channel), smooth-unioned with
+  the field of the shapes below it.
 - A Render Texture layer's content is the root node of the referenced output's
   own graph, compiled at that output's size.
 - A Horizon rotation places everything below, rotated, over a transparent node.
@@ -29,8 +32,9 @@ from PySide6.QtGui import QTransform
 
 from slip.core.render_spec import RenderSpec
 from slip.layers.crop_layer import CropLayer
+from slip.layers.filled_shape_layer import FilledShapeLayer
 
-NODE_KINDS = ("empty", "raster", "generator", "filter", "place", "python")
+NODE_KINDS = ("empty", "raster", "generator", "filter", "place", "python", "shape_field", "shape_fill")
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,7 @@ class Node:
     image: object = None  # raster content (QImage)
     placement: Placement | None = None  # place nodes: inputs are (below, content)
     fill: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # empty nodes: premultiplied RGBA
+    union_radius: float = 0.0  # shape_field nodes: smooth-union radius with the input field, in pixels
 
     def __post_init__(self):
         if self.kind not in NODE_KINDS:
@@ -161,6 +166,12 @@ def _compile_layer(view, below: Node) -> Node:
         content = Node("raster", below.size, view=view, image=parent_image(width, height))
         return _place(view, below, content, Placement.parent_space(below.size))
 
+    if layer_type == "SDF Group":
+        content = _compile_shape_field(view, below.size)
+        if content is None:
+            return below
+        return _place(view, below, content, Placement.of_layer(view, below.size, content.size))
+
     if layer_type == "Group":
         content = compile_stack(view.layers, below.size)
         return _place(view, below, content, Placement.of_layer(view, below.size, content.size))
@@ -184,6 +195,20 @@ def _compile_layer(view, below: Node) -> Node:
         return _place(view, below, content, Placement.of_layer(view, below.size, content.size))
 
     raise ValueError(f"Layer type '{layer_type}' has no render node")
+
+
+def _compile_shape_field(view, size: tuple[int, int]) -> Node | None:
+    """An SDF group's shape children merged into one field and filled; None without shapes.
+    Children that are not shapes add nothing."""
+    field = None
+    for child in iter_composite_layers(view.layers):
+        if not isinstance(child, FilledShapeLayer):
+            continue
+        frame_w, frame_h = child.frame_size(*size)
+        if frame_w <= 0 or frame_h <= 0:
+            continue
+        field = Node("shape_field", size, (field,) if field else (), child, union_radius=float(view.smoothness))
+    return Node("shape_fill", size, (field,), view) if field else None
 
 
 def execution_order(root: Node) -> list[Node]:

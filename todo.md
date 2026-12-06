@@ -78,8 +78,7 @@ Done (uncommitted): spec bundles the shaders and `examples/screenshot/` instead 
 
 
 Must haves
-- change from ctrl shift a to shift a
-- add a "select tool" icon of a cursor. that works always. put it in the toolbar, allow me to select items off the canvas. allow for multiselect (that works with move tool) similar to game engines. add a rotate tool and scale tool. add a move pivot tool.
+- add a "select tool" icon of a cursor. that works always. put it in the toolbar, allow me to select items off the canvas. allow for multiselect (that works with move tool) similar to game engines. add a rotate tool and scale tool. add a move pivot tool. use the blender shortcuts such as g to move 
 - make it so that layers have certain presets/ailuses
  - ex i type "circle" put a shape layer named circle with a circle
  - ex i type "star" put a shape layer named star with a star
@@ -88,3 +87,4 @@ Must haves
 - ctrl d to duplicate
 - typing a new variable into a field ex "$bevel" should create a variable of that type with the prior value of the field
 - "arm 1" should duplicate (or copy paste to) "arm 2" instead of "arm 1 1"
+- add export to svg as an export type. output layers should have the info of what type they export to and their path.

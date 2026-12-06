@@ -10,7 +10,7 @@ from slip.ui.inspector_widgets import FieldBinding
 PROJECT = """
 Textures:
 - name: Out
-  type: output_texture
+  type: output_raster
   width: 32
   height: 32
   layers:
@@ -114,7 +114,7 @@ def test_validation_reports_bad_variables_and_references(tree, change, problem):
 RECT_PROJECT = """
 Textures:
 - name: Out
-  type: output_texture
+  type: output_raster
   width: 32
   height: 32
   layers:

@@ -10,8 +10,6 @@ GPU: slip/core/gpu_engine.py (_GENERATOR_HEAD / _GENERATOR_MAIN) binds every
 `u_<name>` uniform the shaders declare from the Prop `name`.
 """
 
-import math
-
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -57,11 +55,6 @@ class ProceduralLayer(TransformLayer):
     def frame_wrap(self) -> str:
         """The wrap actually applied: `wrap`, or UNBOUNDED when there is no frame."""
         return self.wrap if self.has_frame() else UNBOUNDED
-
-    def pixels_per_unit(self, parent_w: float, parent_h: float) -> float:
-        """Canvas pixels per layer pixel (shapes antialias over one canvas pixel)."""
-        transform = self.local_to_parent(parent_w, parent_h)
-        return math.sqrt(abs(transform.m11() * transform.m22() - transform.m12() * transform.m21())) or 1.0
 
     def frame_image(self, parent_w: float, parent_h: float) -> None:
         """Generated per canvas pixel, not drawn from a frame image."""

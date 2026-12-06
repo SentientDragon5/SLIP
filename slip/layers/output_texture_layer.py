@@ -1,7 +1,7 @@
 """
-SLIP Render Texture Layer: samples another Output Texture's live composite.
+SLIP Render Texture Layer: samples another Output Raster's live composite.
 
-Game-engine render-texture semantics: an Output Texture is a render target; a
+Game-engine render-texture semantics: an Output Raster is a render target; a
 Render Texture layer inside another output's stack draws that target's current
 result as a transformed raster layer. The reference is by output name and is
 re-wired automatically when the referenced output is renamed. Cycles (A in B in
@@ -18,7 +18,7 @@ from slip.ui.theme import COLOR_CAUTION, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDAR
 
 
 class OutputTextureLayer(TransformLayer):
-    """Transformable layer drawing the live composite of a referenced Output Texture."""
+    """Transformable layer drawing the live composite of a referenced Output Raster."""
 
     LAYER_TYPE = "Render Texture"
     FRAME_RESIZABLE = False  # the frame is the referenced output's size: the handles scale it

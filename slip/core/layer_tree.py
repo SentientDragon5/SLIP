@@ -64,7 +64,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
         if width > 0 and height > 0:
             initial_out = OutputTexture(
-                name="Output Texture",
+                name="Output Raster",
                 width=width,
                 height=height,
                 bg_color=bg_color,
@@ -119,7 +119,7 @@ class LayerTree(LayerYamlMixin, QObject):
         })
 
     # -------------------------------------------------------------------------
-    # Active Output Texture Delegation Properties
+    # Active Output Raster Delegation Properties
     # -------------------------------------------------------------------------
 
     @property
@@ -205,12 +205,12 @@ class LayerTree(LayerYamlMixin, QObject):
         return self._active_output is not None
 
     # -------------------------------------------------------------------------
-    # Output Texture & Variable Group Management
+    # Output Raster & Variable Group Management
     # -------------------------------------------------------------------------
 
     def ensure_active_output(
         self,
-        name: str = "Output Texture",
+        name: str = "Output Raster",
         width: int = 512,
         height: int = 512,
         is_canvas_established: bool = False,
@@ -246,7 +246,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
     def add_output_texture(
         self,
-        name: str = "Output Texture",
+        name: str = "Output Raster",
         width: int = 512,
         height: int = 512,
         bg_color: QColor | None = None,

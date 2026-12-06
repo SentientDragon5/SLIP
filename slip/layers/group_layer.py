@@ -91,7 +91,6 @@ class GroupLayer(TransformLayer):
 
     def to_dict(self) -> dict:
         d = super().to_dict()
-        d["type"] = "group"
         if not self.is_expanded:
             d["expanded"] = False
         if self.layers:

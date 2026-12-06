@@ -121,6 +121,11 @@ class TransformLayer(BaseLayer):
         rotation.rotate(self.rotation)
         return self.scale_about_pivot(parent_w, parent_h) * rotation * QTransform.fromTranslate(pivot.x(), pivot.y())
 
+    def pixels_per_unit(self, parent_w: float, parent_h: float) -> float:
+        """Parent pixels per layer pixel (shapes antialias over one canvas pixel)."""
+        transform = self.local_to_parent(parent_w, parent_h)
+        return math.sqrt(abs(transform.m11() * transform.m22() - transform.m12() * transform.m21())) or 1.0
+
     def parent_rect(self, parent_w: float, parent_h: float) -> QRectF:
         """Axis-aligned bounds of the layer's content on the parent."""
         return self.local_to_parent(parent_w, parent_h).mapRect(self.content_rect(parent_w, parent_h))

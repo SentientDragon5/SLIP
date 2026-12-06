@@ -9,7 +9,7 @@ from slip.core.layer_tree import LayerTree
 PROJECT = """
 Textures:
 - name: Out
-  type: output_texture
+  type: output_raster
   width: 160
   height: 90
   layers:

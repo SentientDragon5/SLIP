@@ -1,6 +1,6 @@
 """
-SLIP Inspector: Unified Inspector panel for Layers, Output Textures, and Project Images.
-Delegates layer-specific controls to layers, provides canvas/export controls for Output Textures,
+SLIP Inspector: Unified Inspector panel for Layers, Output Rasters, and Project Images.
+Delegates layer-specific controls to layers, provides canvas/export controls for Output Rasters,
 and provides rich metadata and import options when an image texture variable is selected.
 Supports single-layer and multi-layer selection with multi-editing of common parameters.
 """
@@ -38,7 +38,7 @@ BIT_DEPTH_LABELS = {"8-bit": 8, "16-bit": 16, "32-bit Float": 32}
 
 
 class Inspector(QWidget):
-    """Unified Inspector panel for active Layers, Output Textures, and selected Images."""
+    """Unified Inspector panel for active Layers, Output Rasters, and selected Images."""
 
     layerModified = Signal(object)
     imageImportRequested = Signal(str, dict)  # (file_path, options)
@@ -169,7 +169,7 @@ class Inspector(QWidget):
         self.c_layout.addWidget(self.layer_appearance_widget)
 
         # -------------------------------------------------------------
-        # 4. Output Texture Inspector Section
+        # 4. Output Raster Inspector Section
         # -------------------------------------------------------------
         self.output_section_widget = QWidget(self.content)
         ol = QVBoxLayout(self.output_section_widget)
@@ -285,7 +285,7 @@ class Inspector(QWidget):
         self.out_export_path_edit.editingFinished.connect(self._on_out_export_path_edited)
         ol.addWidget(inspector_row("Export Path", self.out_export_path_edit))
 
-        self.btn_export_output = QPushButton("Export Output Texture...")
+        self.btn_export_output = QPushButton("Export Output Raster...")
         self.btn_export_output.setCursor(Qt.PointingHandCursor)
         self.btn_export_output.setStyleSheet(BUTTON_PRIMARY_STYLE)
         self.btn_export_output.clicked.connect(self._on_export_output_clicked)
@@ -495,10 +495,10 @@ class Inspector(QWidget):
             self.setUpdatesEnabled(True)
 
     # -------------------------------------------------------------------------
-    # Output Texture Mode
+    # Output Raster Mode
     # -------------------------------------------------------------------------
     def set_output_texture(self, output_tex: OutputTexture | None):
-        """Display canvas & export properties for a selected Output Texture."""
+        """Display canvas & export properties for a selected Output Raster."""
         if not output_tex:
             self._current_output_tex = None
             if not self._current_layer and not self._current_image_info:

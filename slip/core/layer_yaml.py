@@ -70,7 +70,7 @@ class LayerYamlMixin:
             gname = g["name"]
             items = []
 
-            # 1. Output Textures in this group
+            # 1. Output Rasters in this group
             for out_tex in self.output_textures:
                 out_grp = out_tex.group if out_tex.group in valid_group_set else "Textures"
                 if out_grp != gname:
@@ -165,14 +165,14 @@ class LayerYamlMixin:
                     # Infer type if omitted
                     if not itype:
                         if "layers" in item or "width" in item or "height" in item or "background" in item:
-                            itype = "output_texture"
+                            itype = "output_raster"
                         elif "path" in item:
                             itype = "texture"
                         else:
-                            itype = "output_texture"
+                            itype = "output_raster"
 
-                    if itype == "output_texture":
-                        oname = str(item.get("name", f"Output Texture {len(new_outputs) + 1}")).strip() or "Output Texture"
+                    if itype == "output_raster":
+                        oname = str(item.get("name", f"Output Raster {len(new_outputs) + 1}")).strip() or "Output Raster"
                         ow = int(item.get("width", 512))
                         oh = int(item.get("height", 512))
                         obg = item.get("background", None)
@@ -528,7 +528,7 @@ class LayerYamlMixin:
                             "Group layers property is not a list.",
                         ))
 
-        valid_var_types = {"output_texture", "texture", *VARIABLE_KINDS}
+        valid_var_types = {"output_raster", "texture", *VARIABLE_KINDS}
         seen_variable_names = set()
         for gname, gval in data.items():
             if str(gname) == PREFERENCES_BLOCK:
@@ -571,12 +571,13 @@ class LayerYamlMixin:
                     norm_vtype = raw_vtype.lower().replace(" ", "_")
                     if norm_vtype not in valid_var_types:
                         l, c = find_loc(raw_vtype)
+                        renamed = " It was renamed to 'output_raster'." if norm_vtype == "output_texture" else ""
                         errors.append({
                             "type": "validation",
                             "line": l,
                             "column": c,
-                            "problem": f"Unknown variable type '{raw_vtype}'.",
-                            "context": "Available variable types: output_texture, texture, " + ", ".join(VARIABLE_KINDS),
+                            "problem": f"Unknown variable type '{raw_vtype}'.{renamed}",
+                            "context": "Available variable types: output_raster, texture, " + ", ".join(VARIABLE_KINDS),
                             "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                             "message": f"Unrecognized variable type: {raw_vtype}",
                         })
@@ -611,8 +612,8 @@ class LayerYamlMixin:
                                 "type": "validation",
                                 "line": l,
                                 "column": c,
-                                "problem": f"Output Texture '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
-                                "context": "Output Texture dimensions",
+                                "problem": f"Output Raster '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
+                                "context": "Output Raster dimensions",
                                 "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                                 "message": f"Invalid {dim_key}.",
                             })
@@ -624,8 +625,8 @@ class LayerYamlMixin:
                             "type": "validation",
                             "line": l,
                             "column": c,
-                            "problem": "'layers' in output_texture must be a list of layer configurations.",
-                            "context": "Output Texture layers",
+                            "problem": "'layers' in output_raster must be a list of layer configurations.",
+                            "context": "Output Raster layers",
                             "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                             "message": "Invalid 'layers' format.",
                         })

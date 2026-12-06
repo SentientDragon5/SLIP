@@ -16,8 +16,8 @@ to the pool as soon as its last reader has run.
 
 Intermediate textures are RGBA32F: quantization happens once, when a result is
 read back (`render` for display, `render_final` in the output's declared format).
-Every pass writes valid premultiplied color (channels in [0, 1], color at most
-alpha).
+Every color pass writes valid premultiplied color (channels in [0, 1], color at
+most alpha); a `shape_field` pass writes a signed distance instead.
 
 Blend semantics: `place` nodes blend with the W3C compositing spec formulas on
 straight-alpha colors, calibrated to match QPainter exactly (including partial
@@ -41,6 +41,7 @@ from slip.core.render_graph import Node, compile_output, execution_order
 from slip.core.render_spec import RenderSpec
 from slip.core.texture_format import TextureFormat, encode_output
 from slip.layers.blend import BLEND_MODES
+from slip.layers.filled_shape_layer import FilledShapeLayer
 from slip.layers.procedural_layer import UNBOUNDED
 from slip.layers.transform_layer import WRAP_MODES
 
@@ -140,6 +141,51 @@ void main() {
         color = generate(wrap_local(local, u_frame_size, u_wrap_mode), u_frame_size);
     }
     frag_color = valid_premultiplied(color);
+}
+"""
+
+# Shape field pass (SDF group child): "#version 330", blend.glsl, frame_wrap.glsl,
+# _GENERATOR_HEAD and the shape's GENERATOR_SHADER (its shape_distance), then this.
+# Writes the signed distance in the group's pixels to red, smooth-unioned with the
+# field of the shapes below (u_field) when there is one.
+_SHAPE_FIELD_MAIN = """
+uniform sampler2D u_field;
+uniform bool u_has_field;
+uniform float u_union_radius;
+
+float smooth_union(float a, float b, float radius) {
+    if (radius <= 0.0) return min(a, b);
+    float h = max(radius - abs(a - b), 0.0) / radius;
+    return min(a, b) - h * h * radius * 0.25;
+}
+
+void main() {
+    vec2 local = (u_inverse_transform * vec3(gl_FragCoord.xy, 1.0)).xy;
+    float distance = 1e20;  // outside a clipped frame: no shape
+    if (u_wrap_mode != WRAP_CLIP || inside_frame(local, u_frame_size)) {
+        distance = shape_distance(wrap_local(local, u_frame_size, u_wrap_mode), u_frame_size) * u_pixels_per_unit;
+    }
+    if (u_has_field) {
+        distance = smooth_union(texelFetch(u_field, ivec2(gl_FragCoord.xy), 0).r, distance, u_union_radius);
+    }
+    frag_color = vec4(distance, 0.0, 0.0, 1.0);
+}
+"""
+
+# Shape fill pass (SDF group): filled_shape.glsl colors the merged field, like a single shape.
+_SHAPE_FILL_HEAD = """
+uniform float u_pixels_per_unit;    // canvas pixels per group pixel
+uniform sampler2D u_field;
+out vec4 frag_color;
+"""
+
+_SHAPE_FILL_MAIN = _VALID_PREMULTIPLIED + """
+float shape_distance(vec2 local, vec2 frame_size) {
+    return texelFetch(u_field, ivec2(gl_FragCoord.xy), 0).r;
+}
+
+void main() {
+    frag_color = valid_premultiplied(generate(gl_FragCoord.xy, vec2(textureSize(u_field, 0))));
 }
 """
 
@@ -413,6 +459,14 @@ class GpuRenderer:
         return (_gl_matrix(placement.to_local), _rect_key(placement.rect), placement.opacity,
                 placement.blend_mode, placement.wrap)
 
+    def _shape_field_key(self, node: Node) -> tuple:
+        view = node.view
+        return (view.GENERATOR_SHADER, tuple(self._generator_values(view, node.size).items()),
+                _property_values(view), node.union_radius)
+
+    def _shape_fill_key(self, node: Node) -> tuple:
+        return (_property_values(node.view), node.view.pixels_per_unit(*node.size))
+
     def _python_key(self, node: Node) -> tuple:
         return (type(node.view), _property_values(node.view), float(node.view.opacity))
 
@@ -516,6 +570,37 @@ class GpuRenderer:
         program["u_blend_mode"].value = _BLEND_MODE_IDS[placement.blend_mode]
         program["u_wrap_mode"].value = _WRAP_MODE_IDS[placement.wrap]
         return self._draw_into(node.size, self._place_vao)
+
+    def _run_shape_field(self, node: Node, field: moderngl.Texture | None = None) -> moderngl.Texture:
+        """A shape child's signed distance in its SDF group's pixels, merged with `field`."""
+        view = node.view
+        shader_file = view.GENERATOR_SHADER
+        program, vao = self._program(f"shape_field:{shader_file}", lambda: (
+            f"#version 330\n{self._shared_source}{_GENERATOR_HEAD}"
+            f"{self._load_shader(shader_file)}{_SHAPE_FIELD_MAIN}"
+        ))
+        engine_values = {**self._generator_values(view, node.size),
+                         "u_has_field": field is not None, "u_union_radius": node.union_radius, "u_field": 0}
+        for name, value in engine_values.items():
+            if program.get(name, None) is not None:
+                program[name].value = value
+        bound = set(engine_values) | self._bind_properties(program, view)
+        self._check_uniforms_bound(program, bound, shader_file)
+        if field is not None:
+            field.use(0)
+        return self._draw_into(node.size, vao)
+
+    def _run_shape_fill(self, node: Node, field: moderngl.Texture) -> moderngl.Texture:
+        """The SDF group's merged field filled like one shape (color, border, feather)."""
+        program, vao = self._program("shape_fill", lambda: (
+            f"#version 330\n{_SHAPE_FILL_HEAD}{self._load_shader(FilledShapeLayer.GENERATOR_LIBRARY)}{_SHAPE_FILL_MAIN}"
+        ))
+        program["u_pixels_per_unit"].value = node.view.pixels_per_unit(*node.size)
+        program["u_field"].value = 0
+        bound = {"u_pixels_per_unit", "u_field"} | self._bind_properties(program, node.view)
+        self._check_uniforms_bound(program, bound, FilledShapeLayer.GENERATOR_LIBRARY)
+        field.use(0)
+        return self._draw_into(node.size, vao)
 
     def _run_python(self, node: Node, source: moderngl.Texture) -> moderngl.Texture:
         """Read the texture below, run the custom layer's process() on it and upload the result."""
@@ -724,6 +809,8 @@ _KEY_PARTS = {
     "filter": GpuRenderer._filter_key,
     "place": GpuRenderer._place_key,
     "python": GpuRenderer._python_key,
+    "shape_field": GpuRenderer._shape_field_key,
+    "shape_fill": GpuRenderer._shape_fill_key,
 }
 
 
@@ -734,6 +821,8 @@ _EXECUTORS = {
     "filter": GpuRenderer._run_filter,
     "place": GpuRenderer._run_place,
     "python": GpuRenderer._run_python,
+    "shape_field": GpuRenderer._run_shape_field,
+    "shape_fill": GpuRenderer._run_shape_fill,
 }
 
 
