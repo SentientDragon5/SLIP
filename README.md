@@ -66,3 +66,5 @@ make build
 ## Credits
 
 Libraries and icons listed in [credits.md](credits.md).
+
+SLIP uses Qt for Python (PySide6), licensed under the [LGPLv3](https://www.gnu.org/licenses/lgpl-3.0.html).
