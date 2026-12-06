@@ -2,10 +2,7 @@
 SLIP Saturation Layer: Adjustment layer for saturation (vibrance is VibranceLayer).
 """
 
-import numpy as np
-from PySide6.QtGui import QImage
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, rec601_luma
 from slip.layers.properties import Prop
 
 
@@ -32,30 +29,6 @@ class SaturationLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Saturation")
-
-    def apply(self, img: QImage) -> QImage:
-        """Apply saturation adjustment in-place using vectorized luminance interpolation."""
-        if not self.visible or self.opacity <= 0.0 or abs(self.saturation - 1.0) < 1e-4:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-        lum = rec601_luma(rgb)[..., None]
-        s = 1.0 + (self.saturation - 1.0) * self.opacity
-        arr[:, :, 2::-1] = np.clip(lum + s * (rgb - lum) + 0.5, 0, 255).astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): Rec.601 luma interpolation with opacity-scaled amount."""
-        rgb = arr[:, :, :3]
-        lum = rec601_luma(rgb)[..., None]
-        s = 1.0 + (self.saturation - 1.0) * self.opacity
-        arr[:, :, :3] = lum + s * (rgb - lum)
 
     def __repr__(self) -> str:
         return f"<SaturationLayer '{self.name}' sat={self.saturation:.2f}>"

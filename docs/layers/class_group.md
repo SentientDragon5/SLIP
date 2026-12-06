@@ -20,7 +20,6 @@ Written in project YAML but edited elsewhere in the editor.
 |---:|---|---|
 | Array | [layers](#property-layers) | `[]` |
 | bool | [expanded](#property-expanded) | `true` |
-| bool | [is_expanded](#property-is-expanded) | `true` |
 
 ## Property Descriptions
 
@@ -37,11 +36,3 @@ Child layers, topmost first, in the same format as an output's layers.
 bool **expanded** = `true`
 
 Whether the group is unfolded in the Layer Hierarchy.
-
----
-
-<a id="property-is-expanded"></a>
-
-bool **is_expanded** = `true`
-
-Older spelling of 'expanded'.

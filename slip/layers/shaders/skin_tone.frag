@@ -1,5 +1,5 @@
 // SLIP Skin Tone Adjustment Shader.
-// Mirrors SkinToneLayer._select_and_adjust(): a warm-hue band selects pixels,
+// A warm-hue band selects pixels,
 // then saturation is boosted and a subtle warm push is applied.
 
 uniform float u_hue_center;
@@ -26,9 +26,9 @@ vec4 process(vec4 color, vec2 uv) {
     adjusted = clamp(adjusted, 0.0, 1.0);
 
     return vec4(
-        quant8(mix(color.r, adjusted.r, u_opacity)),
-        quant8(mix(color.g, adjusted.g, u_opacity)),
-        quant8(mix(color.b, adjusted.b, u_opacity)),
+        mix(color.r, adjusted.r, u_opacity),
+        mix(color.g, adjusted.g, u_opacity),
+        mix(color.b, adjusted.b, u_opacity),
         color.a
     );
 }

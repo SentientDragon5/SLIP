@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage
 
 from slip.core.layer_tree import LayerTree
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
+from slip.core.gpu_engine import gui_thread_renderer
 from slip.layers.base_layer import BaseLayer
 
 
@@ -27,7 +27,7 @@ def image_below(layer_tree: LayerTree, layer: BaseLayer) -> QImage:
         outputs=layer_tree.output_textures,
         owner_output=output.name,
     )
-    return SlipRenderer.render(spec, include_background=False)
+    return gui_thread_renderer().render(spec)
 
 
 def run_layer_action(layer_tree: LayerTree, layer: BaseLayer, action_name: str) -> str:

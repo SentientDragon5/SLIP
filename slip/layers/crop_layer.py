@@ -4,10 +4,8 @@ Defines the final spatial framing / crop window applied to the composite image.
 """
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QLabel
-)
+from PySide6.QtGui import QImage, QPainter, QTransform
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.transform_layer import TransformLayer
 from slip.core.auto_crop import recommend_crop
 from slip.ui.inspector_widgets import (
@@ -15,7 +13,6 @@ from slip.ui.inspector_widgets import (
     reset_field, track_override
 )
 from slip.ui.field_editors import ChoiceBox, Vector2Edit
-from slip.ui.theme import COLOR_HIGHLIGHT
 from slip.layers.properties import Action, Prop
 
 
@@ -122,6 +119,16 @@ class CropLayer(TransformLayer):
         top = cy - ch / 2.0
         return (left, top, cw, ch)
 
+    def crop_transform(self, src_w: int, src_h: int) -> tuple[QTransform, tuple[int, int]]:
+        """Document pixels -> pixels of the cropped output, and the output's size."""
+        _left, _top, cw, ch = self.get_crop_rect(src_w, src_h)
+        out_w, out_h = max(1, int(round(cw))), max(1, int(round(ch)))
+        transform = QTransform().translate(out_w / 2.0, out_h / 2.0)
+        if abs(self.rotation) > 1e-4:
+            transform.rotate(-self.rotation)
+        transform.translate(-src_w / 2.0 - self.x, -src_h / 2.0 - self.y)
+        return transform, (out_w, out_h)
+
     def apply_crop(self, source: QImage) -> QImage:
         """Apply crop transform to source image, returning the cropped/framed QImage."""
         if not self.visible or self.opacity <= 0.0:
@@ -131,30 +138,18 @@ class CropLayer(TransformLayer):
         if src_w <= 0 or src_h <= 0:
             return source
 
-        left, top, cw, ch = self.get_crop_rect(src_w, src_h)
-        out_w = max(1, int(round(cw)))
-        out_h = max(1, int(round(ch)))
-
+        transform, (out_w, out_h) = self.crop_transform(src_w, src_h)
         result = QImage(out_w, out_h, QImage.Format_ARGB32_Premultiplied)
         result.fill(Qt.transparent)
 
         painter = QPainter(result)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.setRenderHint(QPainter.Antialiasing)
-
-        # Map source image into cropped coordinate frame
-        painter.translate(out_w / 2.0, out_h / 2.0)
-        if abs(self.rotation) > 1e-4:
-            painter.rotate(-self.rotation)
-        painter.translate(-src_w / 2.0 - self.x, -src_h / 2.0 - self.y)
+        painter.setTransform(transform)
         painter.drawImage(0, 0, source)
         painter.end()
 
         return result
-
-    def render(self, target: QImage, render_child_fn=None):
-        """No-op direct paint onto target since CropLayer transforms the composite output."""
-        pass
 
     def create_inspector_widget(self, parent=None) -> QWidget:
         widget = QWidget(parent)

@@ -14,20 +14,17 @@ import math
 import re
 from PySide6.QtCore import Qt, Signal, QPointF, QRectF, QPoint, QEvent
 from PySide6.QtGui import (
-    QColor, QPainter, QPainterPath, QPen, QBrush, QPixmap, QImage,
-    QCursor, QGuiApplication, QClipboard, QFont, QLinearGradient
+    QColor, QPainter, QPainterPath, QPen, QBrush, QPixmap, QImage, QGuiApplication,
+    QLinearGradient
 )
 from PySide6.QtWidgets import (
-    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QLineEdit, QDoubleSpinBox, QApplication, QFrame,
-    QButtonGroup, QMenu
+    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QApplication, QMenu
 )
 from slip.ui.theme import (
-    COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER,
-    COLOR_BORDER, COLOR_BORDER_LIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
-    COLOR_TEXT_MUTED, COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_HOVER, COLOR_BORDER_FOCUS, COLOR_TEXT_INVERSE, BUTTON_STYLE
+    COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER, COLOR_BORDER,
+    COLOR_BORDER_LIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_HIGHLIGHT,
+    COLOR_HIGHLIGHT_HOVER, COLOR_BORDER_FOCUS, COLOR_TEXT_INVERSE
 )
-from slip.ui.icons import get_pixmap
 
 
 # -----------------------------------------------------------------------------
@@ -173,7 +170,6 @@ class Color:
 def rgb_to_hsv(r: float, g: float, b: float) -> tuple[float, float, float]:
     """Convert RGB (where max can be > 1.0 for HDR) to (Hue [0..360], Saturation [0..1], Value [0..inf])."""
     max_c = max(r, g, b)
-    min_c = min(r, g, b)
     v = max_c
 
     if max_c <= 1e-6:

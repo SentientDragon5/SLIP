@@ -2,15 +2,11 @@
 SLIP Skin Tone Layer: targeted hue/saturation band adjustment for warm skin tones.
 
 Selects pixels whose hue falls in a warm band (reds through yellows) with enough
-saturation, then boosts saturation and adds a subtle warm push. Vectorized CPU
-implementation with a bit-compatible GLSL mirror for the GPU renderer.
+saturation, then boosts saturation and adds a subtle warm push (shaders/skin_tone.frag).
 """
 
-import numpy as np
-from PySide6.QtGui import QImage
 
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity, hue_and_saturation, hue_band_weight, rec601_luma
 from slip.layers.properties import Prop
 
 
@@ -66,43 +62,6 @@ class SkinToneLayer(BaseLayer):
             not self.visible or self.opacity <= 0.0 or self.strength <= 0.0
             or (abs(self.saturation) < 1e-4 and abs(self.warmth) < 1e-4)
         )
-
-    def _select_and_adjust(self, rgb: np.ndarray) -> np.ndarray:
-        """Shared adjustment math on float RGB (0..255 u8 path or 0..1 float path)."""
-        hue, sat = hue_and_saturation(rgb)
-        smooth = hue_band_weight(hue, self.hue_center, self.hue_range)
-        gate_width = max(0.05, 0.4 - self.min_saturation)
-        sat_gate = np.clip((sat - self.min_saturation) / gate_width, 0.0, 1.0)
-        weight = smooth * sat_gate * self.strength
-
-        lum = rec601_luma(rgb)
-        scale = 1.0 + self.saturation * weight
-        result = lum[..., None] + (rgb - lum[..., None]) * scale[..., None]
-        result[..., 0] += self.warmth * 0.12 * weight
-        result[..., 2] -= self.warmth * 0.12 * weight
-        return result
-
-    def apply(self, img: QImage) -> QImage:
-        if self._is_noop():
-            return img
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-        adjusted = self._select_and_adjust(rgb)
-        arr[:, :, 2::-1] = np.clip(
-            blend_opacity(rgb, adjusted, self.opacity) + 0.5, 0, 255
-        ).astype(np.uint8)
-        return img
-
-    def apply_float(self, arr):
-        if self._is_noop():
-            return
-        rgb = arr[:, :, :3]
-        adjusted = self._select_and_adjust(rgb)
-        arr[:, :, :3] = blend_opacity(rgb, adjusted, self.opacity)
 
     def __repr__(self) -> str:
         return f"<SkinToneLayer '{self.name}' hue={self.hue_center:.0f} warmth={self.warmth:.2f}>"

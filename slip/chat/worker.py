@@ -83,7 +83,6 @@ once they trust it. A script defines exactly one class:
 
     import numpy as np
     from slip.layers.custom_layer import CustomLayer
-    from slip.layers.image_math import bgra_view, blend_opacity
     from slip.layers.properties import Prop
 
     class WarmGlowLayer(CustomLayer):
@@ -94,13 +93,13 @@ once they trust it. A script defines exactly one class:
             Prop("strength", "float", 0.5, "How strongly highlights are warmed.", min=0.0, max=1.0),
         )
 
-        def apply(self, img):
-            pixels = bgra_view(img)  # HxWx4 uint8 view, channel order B, G, R, A; edit in place
+        def process(self, rgba):
+            # float32 array (height, width, 4) in [0, 1]: R, G, B, A with straight alpha
             ...
-            return img
+            return rgba
 
-Script rules: edit the image in place with vectorized NumPy and return it; honor
-self.opacity (blend_opacity(original, result, self.opacity) mixes float arrays);
+Script rules: process the array with vectorized NumPy and return one of the same
+shape; SLIP clips it to [0, 1] and mixes it by the layer's opacity itself;
 Prop kinds are float, int, bool, color, choice (with choices=(...)) and text;
 import only numpy, math and slip modules; no file, network or process access.
 """

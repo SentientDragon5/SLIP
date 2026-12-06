@@ -48,8 +48,8 @@ class LayerSnapshot:
         """Rebuild a lightweight renderable instance from this snapshot.
 
         Skips custom __init__ side effects (file loading, UI construction).
-        Layer render()/apply() implementations read only plain attributes, so
-        the materialized view renders exactly like the live layer. Call on the
+        The graph compiler reads only plain attributes, so the materialized
+        view renders exactly like the live layer. Call on the
         rendering thread; the returned instance belongs to that thread.
         """
         view = self.layer_class.__new__(self.layer_class)

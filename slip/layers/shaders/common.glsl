@@ -23,21 +23,12 @@ vec4 output_stored(vec4 rgba) {
     return rgba;
 }
 
-// Quantize a normalized channel to 8-bit precision with round-half-up,
-// mirroring the CPU path's np.clip(v * 255 + 0.5).astype(uint8). The GPU
-// framebuffer is RGBA8, so rounding here (instead of at hardware write time)
-// keeps CPU/GPU parity deterministic.
-float quant8(float v) {
-    return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
-}
-
-// Rec.601 luma weights. Single source of truth shared with the CPU layers in
-// slip/layers/image_math.py; both paths read the same constants.
+// Rec.601 luma weights (slip/layers/image_math.py has the same constants).
 float rec601(vec3 rgb) {
     return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
 }
 
-// HSV hue in degrees [0, 360) and saturation [0, 1]. Mirrors image_math.hue_and_saturation().
+// HSV hue in degrees [0, 360) and saturation [0, 1].
 vec2 hue_and_saturation(vec3 c) {
     float mx = max(c.r, max(c.g, c.b));
     float mn = min(c.r, min(c.g, c.b));
@@ -53,7 +44,7 @@ vec2 hue_and_saturation(vec3 c) {
     return vec2(hue, delta / max(mx, 1e-6));
 }
 
-// Mirrors image_math.hue_band_weight(): 1 at center, smoothstep to 0 at half_width degrees away.
+// 1 at center, smoothstep to 0 at half_width degrees away.
 float hue_band_weight(float hue, float center, float half_width) {
     float distance = abs(mod(hue - center + 180.0, 360.0) - 180.0);
     float band = clamp(1.0 - distance / half_width, 0.0, 1.0);

@@ -1,13 +1,9 @@
-"""CPU blend modes QPainter lacks (Add, Subtract, Clip) and Difference: exact values.
-GPU parity for every mode is in test_gpu_parity.py."""
+"""Blend modes Add, Subtract, Clip and Difference: exact values. Every mode has a golden in test_gpu_render.py."""
 
 import pytest
-from PySide6.QtGui import QPainter
 
-from helpers import image_array, make_solid_image
+from helpers import image_array, make_solid_image, render
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
-from slip.layers.blend import paint_blended
 from slip.layers.import_layer import ImportLayer
 
 
@@ -20,7 +16,7 @@ def gray(level: int, size: int, alpha: int = 255, **attributes) -> ImportLayer:
 
 def composite(layers, size=8):
     """Top-first layers -> (height, width, 4) uint8, no background."""
-    return image_array(SlipRenderer.render(RenderSpec.from_layers(layers, size, size), include_background=False))
+    return image_array(render(RenderSpec.from_layers(layers, size, size), include_background=False))
 
 
 @pytest.mark.parametrize(
@@ -57,9 +53,3 @@ def test_clip_follows_the_layer_alpha_and_opacity(qapp):
     half_opacity = composite([gray(0, 4, blend_mode="Clip", opacity=0.5), gray(200, 8)])
     assert half_opacity[4, 4, 3] == 255  # inside the layer: kept
     assert half_opacity[0, 0, 3] == pytest.approx(128, abs=1)  # outside: half clipped
-
-
-def test_unknown_blend_mode_raises(qapp):
-    target = make_solid_image(2, 2, (0, 0, 0, 255))
-    with pytest.raises(ValueError, match="Unknown blend mode"):
-        paint_blended(target, "Dissolve", 1.0, lambda painter: None)

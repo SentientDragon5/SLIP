@@ -1,6 +1,5 @@
 // SLIP layer blending, shared by the image quad pass and the generator pass.
-// Mode indices follow slip.layers.blend.BLEND_MODES; the CPU equivalent is
-// slip/layers/blend.py (QPainter for modes 0-6, NumPy for Add, Subtract, Clip).
+// Mode indices follow slip.layers.blend.BLEND_MODES.
 
 vec3 unpremul(vec4 p) {
     return p.a > 0.0 ? p.rgb / p.a : vec3(0.0);

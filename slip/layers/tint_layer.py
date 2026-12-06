@@ -2,10 +2,8 @@
 SLIP Tint Layer: Photographic and artistic color tinting with luminosity preservation.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage, QColor
+from PySide6.QtGui import QColor
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.layers.properties import Prop
 
 
@@ -42,52 +40,6 @@ class TintLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def apply(self, img: QImage) -> QImage:
-        """Apply color tint across composite buffer."""
-        if not self.visible or self.opacity <= 0.0 or self.strength <= 0.0:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-        tr, tg, tb = float(self.color.red()), float(self.color.green()), float(self.color.blue())
-        blend = float(self.strength * self.opacity)
-
-        if self.preserve_luminosity:
-            orig_lum = rec601_luma(rgb)[..., None]
-            tint_lum = max(1.0, rec601_luma(np.array([tr, tg, tb], dtype=np.float32)))
-            scale = orig_lum * (1.0 / tint_lum)
-            tinted = np.clip(
-                scale * np.array([tr, tg, tb], dtype=np.float32), 0.0, 255.0
-            )
-        else:
-            tinted = np.array([tr, tg, tb], dtype=np.float32)
-
-        arr[:, :, 2::-1] = np.clip(blend_opacity(rgb, tinted, blend) + 0.5, 0, 255).astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): luma-preserving tint scale, or flat tint mix."""
-        rgb = arr[:, :, :3]
-        tr, tg, tb = self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0
-        blend = float(self.strength * self.opacity)
-
-        if self.preserve_luminosity:
-            orig_lum = rec601_luma(rgb)[..., None]
-            tint_lum = max(1.0 / 255.0, rec601_luma(np.array([tr, tg, tb], dtype=np.float32)))
-            scale = orig_lum * (1.0 / tint_lum)
-            tinted = np.clip(
-                scale * np.array([tr, tg, tb], dtype=np.float32), 0.0, 1.0
-            )
-        else:
-            tinted = np.array([tr, tg, tb], dtype=np.float32)
-
-        arr[:, :, :3] = blend_opacity(rgb, tinted, blend)
 
     def __repr__(self) -> str:
         return f"<TintLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"

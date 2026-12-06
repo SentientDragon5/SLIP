@@ -1,7 +1,6 @@
 // SLIP Dither Filter Shader.
-// Mirrors DitherLayer.apply() with the same integer math: unpremultiply to
-// 8-bit straight values, pick the level with the pixel's Bayer threshold,
-// premultiply back. Bayer rows count from the top, like the CPU image.
+// Integer math on 8-bit values: unpremultiply, pick the level with the pixel's
+// Bayer threshold, premultiply back. Bayer rows count from the top of the image.
 
 uniform int u_levels;
 uniform int u_matrix;  // MATRICES: 0 2x2, 1 4x4, 2 8x8
@@ -33,5 +32,5 @@ vec4 process(vec4 color, vec2 uv) {
         dithered = (straight * alpha + 127) / 255;
     }
     vec3 rgb = mix(vec3(premultiplied), vec3(dithered), u_opacity) / 255.0;
-    return vec4(quant8(rgb.r), quant8(rgb.g), quant8(rgb.b), color.a);
+    return vec4(rgb.r, rgb.g, rgb.b, color.a);
 }

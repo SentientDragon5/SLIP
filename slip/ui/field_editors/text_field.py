@@ -10,13 +10,10 @@ Features:
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
-from PySide6.QtWidgets import QLineEdit, QWidget, QHBoxLayout, QPushButton
-from slip.ui.icons import get_icon
+from PySide6.QtWidgets import QLineEdit, QWidget
 from slip.ui.theme import (
-    COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_FOCUS,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_MUTED, COLOR_TEXT_SECONDARY,
-    ICON_BUTTON_STYLE,
-    COLOR_BG_HOVER, COLOR_BORDER_LIGHT,
+    COLOR_BG_INPUT, COLOR_BORDER, COLOR_BORDER_FOCUS, COLOR_TEXT_PRIMARY, COLOR_BG_HOVER,
+    COLOR_BORDER_LIGHT
 )
 
 

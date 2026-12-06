@@ -87,7 +87,7 @@ def test_restore_resets_redirector_state(console):
 
 def test_classify_stream_origin_is_not_severity():
     # Informational stderr banners (e.g. the GPU notice) are statements, not errors
-    assert classify_line("[SLIP] GPU renderer active: NVIDIA GeForce RTX 3050", True) == "info"
+    assert classify_line("[SLIP] Renderer: NVIDIA GeForce RTX 3050", True) == "info"
     # stdout is always a statement
     assert classify_line("anything", False) == "info"
 

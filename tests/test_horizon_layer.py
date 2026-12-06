@@ -6,10 +6,9 @@ import numpy as np
 import pytest
 from PySide6.QtGui import QImage, QPainter, QPen, QColor
 
-from helpers import RED, image_array, make_solid_image
+from helpers import image_array, make_solid_image, RED, render, render_final
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.layers import discover_layer_types
 from slip.layers.horizon_layer import HorizonLayer, detect_horizon_angle, inscribed_size
 from slip.layers.import_layer import ImportLayer
@@ -81,21 +80,21 @@ def test_zero_angle_changes_nothing():
     photo = ImportLayer(image=make_solid_image(32, 32, RED))
     base = RenderSpec.from_layers([photo], 32, 32)
     with_h = RenderSpec.from_layers([HorizonLayer(), photo], 32, 32)
-    a = image_array(SlipRenderer.render(base, include_background=False))
-    b = image_array(SlipRenderer.render(with_h, include_background=False))
+    a = image_array(render(base, include_background=False))
+    b = image_array(render(with_h, include_background=False))
     assert np.array_equal(a, b)
 
 
 def test_angle_rotates_the_layers_below_live():
     photo = ImportLayer(image=make_solid_image(64, 64, RED))
     above = ImportLayer(image=make_solid_image(64, 64, RED))
-    rotated = image_array(SlipRenderer.render(
+    rotated = image_array(render(
         RenderSpec.from_layers([HorizonLayer(angle=30.0), photo], 64, 64), include_background=False
     ))
     assert rotated[0, 0, 3] == 0 and rotated[32, 32, 3] == 255  # empty corner, full center
 
     # Layers above the horizon are not rotated.
-    covered = image_array(SlipRenderer.render(
+    covered = image_array(render(
         RenderSpec.from_layers([above, HorizonLayer(angle=30.0), photo], 64, 64), include_background=False
     ))
     assert covered[0, 0, 3] == 255
@@ -123,7 +122,7 @@ def test_export_crops_away_the_empty_corners():
     assert out_w < 64 and out_h < 48
 
     spec = RenderSpec.from_layers([horizon, photo], 64, 48)
-    rendered = SlipRenderer.render_final(spec, include_background=False, apply_output_crop=True)
+    rendered = render_final(spec, include_background=False, apply_output_crop=True)
     assert (rendered.width(), rendered.height()) == (out_w, out_h)
     assert image_array(rendered)[:, :, 3].min() == 255  # no transparent pixels left
 
@@ -138,7 +137,7 @@ def test_detect_sets_the_leveling_rotation():
     assert abs(layer.angle + 10.0) <= 1.0  # rotate back by the detected tilt
     assert f"rotation set to {layer.angle:.2f} deg" in summary
 
-    leveled = image_array(SlipRenderer.render(
+    leveled = image_array(render(
         RenderSpec.from_layers([layer, ImportLayer(image=tilted)], 128, 128), include_background=False
     ))
     rows = np.nonzero(leveled[:, 20:108, 1].max(axis=1) > 128)[0]

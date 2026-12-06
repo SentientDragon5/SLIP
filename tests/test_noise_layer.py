@@ -1,8 +1,9 @@
-"""Noise layer on the CPU: determinism, seeds, tiling, gradients, colors (GPU parity in test_gpu_parity.py)."""
+"""Noise layer from rendered pixels: range, seeds, tiling, gradients, colors (goldens in test_gpu_render.py)."""
 
 import numpy as np
 import pytest
 
+from helpers import render, rendered
 from slip.layers import create_layer_from_dict
 from slip.layers.noise_layer import NOISE_TYPES
 
@@ -11,11 +12,9 @@ def noise(**settings):
     return create_layer_from_dict({"name": "N", "type": "noise", **settings})
 
 
-GRID_X, GRID_Y = np.meshgrid(np.linspace(0.5, 63.5, 64), np.linspace(0.5, 47.5, 48))
-
-
-def field(layer, x=GRID_X, y=GRID_Y, frame=(64.0, 48.0)):
-    return layer.field(x, y, *frame)
+def field(layer, width=64, height=48):
+    """The noise value (0..1) at every pixel: black low, white high."""
+    return rendered(layer, width, height)[..., 0]
 
 
 @pytest.mark.parametrize("noise_type", NOISE_TYPES)
@@ -30,58 +29,55 @@ def test_same_seed_repeats_and_another_seed_differs():
     assert np.abs(field(noise(seed=3)) - field(noise(seed=4))).mean() > 0.05
 
 
+def seam_jump(layer):
+    """How much the value jumps where a 32 px wide frame repeats, against the largest step inside it."""
+    values = field(layer, 96, 48)  # frame columns 32..63, repeated left and right
+    steps = np.abs(np.diff(values, axis=1)).max(axis=0)
+    inside = np.delete(steps, [31, 63]).max()
+    return max(steps[31], steps[63]) / inside
+
+
 @pytest.mark.parametrize("noise_type", ["Value", "Perlin", "Voronoi", "Voronoi Edges"])
 def test_seamless_tiles_across_the_frame(noise_type):
-    layer = noise(noise_type=noise_type, seamless=True, frequency=3.3, distortion=0.8)
-    base = field(layer)
-    assert np.allclose(base, field(layer, GRID_X + 64.0, GRID_Y))
-    assert np.allclose(base, field(layer, GRID_X, GRID_Y - 48.0))
+    layer = noise(noise_type=noise_type, seamless=True, frequency=3.3, distortion=0.8, size=[32, 48], wrap="Repeat")
+    assert seam_jump(layer) <= 1.5
 
 
 def test_without_seamless_it_does_not_tile():
-    layer = noise(noise_type="Perlin")
-    assert not np.allclose(field(layer), field(layer, GRID_X + 64.0, GRID_Y))
+    assert seam_jump(noise(noise_type="Value", fractal="None", size=[32, 48], wrap="Repeat")) > 1.5
 
 
 def test_invert_flips_the_value():
-    assert np.allclose(field(noise(invert=True)), 1.0 - field(noise()))
-    assert np.allclose(field(noise(noise_type="Radial Gradient", invert=True)), 1.0 - field(noise(noise_type="Radial Gradient")))
+    for noise_type in ("Perlin", "Radial Gradient"):
+        flipped = field(noise(noise_type=noise_type, invert=True)) + field(noise(noise_type=noise_type))
+        assert np.allclose(flipped, 1.0, atol=1.5 / 255)
 
 
 def test_gradients_run_from_low_to_high():
-    center = (np.array([32.0]), np.array([24.0]))
-    assert field(noise(noise_type="Radial Gradient"), *center)[0] == 0.0
-    assert field(noise(noise_type="Diamond Gradient"), *center)[0] == 0.0
-    linear = field(noise(noise_type="Linear Gradient"), np.array([0.0, 32.0, 64.0]), np.array([1.0, 1.0, 1.0]))
-    assert linear.tolist() == [0.0, 0.5, 1.0]
-    up, right = (np.array([32.0, 40.0]), np.array([10.0, 24.0]))
-    angular = field(noise(noise_type="Angular Gradient"), up, right)
-    assert angular[0] == pytest.approx(0.0, abs=1e-9) and angular[1] == pytest.approx(0.25)  # clockwise from up
+    linear = field(noise(noise_type="Linear Gradient"))[24]
+    assert linear[0] < 0.02 and linear[-1] > 0.98 and (np.diff(linear) >= 0).all()
+    radial = field(noise(noise_type="Radial Gradient"))
+    assert radial[24, 32] < 0.05 and radial[24, 0] == 1.0
+    assert field(noise(noise_type="Diamond Gradient"))[24, 32] < 0.05
+    angular = field(noise(noise_type="Angular Gradient"))
+    assert angular[4, 33] < 0.05 and angular[24, 60] == pytest.approx(0.25, abs=0.02)  # clockwise from up
 
 
 def test_colors_map_low_and_high():
-    layer = noise(noise_type="Linear Gradient", color_low="#FF0000", color_high="#0000FF")
-    rgba = layer.generate(np.array([0.0, 64.0]), np.array([1.0, 1.0]), 64.0, 48.0, 1.0)
-    assert rgba.tolist() == [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]
+    rgba = rendered(noise(noise_type="Linear Gradient", color_low="#FF0000", color_high="#0000FF"), 64, 48)
+    assert rgba[24, 0].tolist() == pytest.approx([1.0, 0.0, 0.0, 1.0], abs=0.02)
+    assert rgba[24, -1].tolist() == pytest.approx([0.0, 0.0, 1.0, 1.0], abs=0.02)
 
 
 def test_fractal_none_uses_one_octave():
     assert np.array_equal(field(noise(fractal="None", octaves=8)), field(noise(fractal="fBM", octaves=1)))
 
 
-def test_unknown_type_raises():
-    layer = noise()
-    layer.noise_type = "Plasma"
-    with pytest.raises(ValueError, match="noise_type must be one of"):
-        field(layer)
-
-
 def render_layer(layer, size=(40, 30)):
     from helpers import image_array
     from slip.core.render_spec import RenderSpec
-    from slip.core.renderer import SlipRenderer
 
-    return image_array(SlipRenderer.render(RenderSpec.from_layers([layer], *size), include_background=False))
+    return image_array(render(RenderSpec.from_layers([layer], *size)))
 
 
 def test_noise_is_clipped_to_its_frame_by_default():

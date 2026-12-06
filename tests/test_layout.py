@@ -6,10 +6,9 @@ from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QGraphicsSceneMouseEvent, QLabel
 
-from helpers import GREEN, RED, image_array, make_solid_image
+from helpers import assert_matches_golden, image_array, make_solid_image, RED, render, rendered
 from slip.core.layer_tree import LayerTree
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.layers import create_layer_from_dict
 from slip.layers.group_layer import GroupLayer
 from slip.layers.import_layer import ImportLayer
@@ -27,7 +26,7 @@ def red_square(size=10, **layout) -> ImportLayer:
 
 def opaque_box(layer, doc_w=DOC_W, doc_h=DOC_H) -> tuple[int, int, int, int]:
     """(left, top, right, bottom) of the opaque pixels after rendering the layer alone."""
-    alpha = image_array(SlipRenderer.render(RenderSpec.from_layers([layer], doc_w, doc_h), include_background=False))[:, :, 3]
+    alpha = image_array(render(RenderSpec.from_layers([layer], doc_w, doc_h), include_background=False))[:, :, 3]
     ys, xs = np.nonzero(alpha > 128)
     return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
 
@@ -95,15 +94,9 @@ def test_yaml_keeps_defaults_out_and_round_trips_layout():
     {"pivot": [0.0, 1.0], "anchor_min": [0.0, 1.0], "anchor_max": [0.0, 1.0], "x": 3.0, "rotation": 20.0},
     {"anchor_min": [0.0, 0.0], "anchor_max": [1.0, 1.0], "scale_x": 0.8},
 ])
-def test_gpu_quad_uses_the_same_layout(layout):
-    from test_gpu_parity import GpuRenderer_render, requires_gpu, _gpu_available
-
-    if not _gpu_available():
-        pytest.skip("no usable ModernGL context")
+def test_layout_renders(layout):
     layer = red_square(size=16, **layout)
-    spec = RenderSpec.from_layers([layer], DOC_W, DOC_H)
-    diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
-    assert diff.max() <= 2, f"max channel diff {diff.max()}"
+    assert_matches_golden(render(RenderSpec.from_layers([layer], DOC_W, DOC_H)))
 
 
 # --- Gizmo ---------------------------------------------------------------------
@@ -269,7 +262,7 @@ def test_rect_defaults_to_a_white_fill_of_the_whole_canvas():
     from slip.layers.rect_layer import RectLayer
 
     rect = RectLayer()
-    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    pixels = image_array(render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
     assert (pixels == 255).all()
     assert rect.to_dict() == {"name": "Rect", "type": "rect"}
 
@@ -280,7 +273,7 @@ def test_rect_bevel_cuts_the_corners(segments, corner_alpha_max):
 
     rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [20, 10], "bevel": 4,
                                    "bevel_segments": segments, "color": "#FF0000"})
-    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    pixels = image_array(render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
     assert opaque_box(rect) == (10, 10, 30, 20)
     assert pixels[10, 10, 3] <= corner_alpha_max  # the corner pixel is cut away
     assert tuple(pixels[15, 20]) == (0, 0, 255, 255)  # red, opaque in the middle
@@ -290,7 +283,7 @@ def test_rect_bevel_cuts_the_corners(segments, corner_alpha_max):
 
 def test_rect_bevels_one_corner_and_round_trips():
     rect = create_layer_from_dict({"name": "Tab", "type": "rect", "size": [20, 10], "bevel_top_left": 4})
-    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    pixels = image_array(render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
     assert pixels[10, 10, 3] == 0  # top-left corner cut
     assert pixels[10, 29, 3] == 255 and pixels[19, 29, 3] == 255 and pixels[19, 10, 3] == 255  # the others square
     assert rect.to_dict() == {"name": "Tab", "type": "rect", "size": [20, 10], "bevel_top_left": 4.0}
@@ -303,7 +296,7 @@ def test_rect_bevels_one_corner_and_round_trips():
 def test_border_paints_inside_the_edge():
     rect = create_layer_from_dict({"name": "Box", "type": "rect", "size": [20, 20], "color": "#FF0000",
                                    "border_width": 3, "border_color": "#0000FF"})
-    pixels = image_array(SlipRenderer.render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
+    pixels = image_array(render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))
     assert tuple(pixels[15, 20]) == (0, 0, 255, 255)  # red fill in the middle (BGRA)
     assert tuple(pixels[15, 11]) == (255, 0, 0, 255)  # blue border just inside the left edge
     assert pixels[15, 9, 3] == 0  # nothing outside the edge
@@ -322,17 +315,16 @@ def test_rect_follows_the_canvas_and_does_not_size_it():
 
 
 def test_bevel_segments_go_from_a_flat_cut_to_a_round_corner():
-    import math
+    def alpha(segments=None):  # a 40x40 rect with a 10 px bevel filling a 40x40 canvas
+        settings = {"name": "R", "type": "rect", "size": [40, 40], "bevel": 10}
+        if segments:
+            settings["bevel_segments"] = segments
+        return rendered(create_layer_from_dict(settings), 40, 40)[..., 3]
 
-    def corner_distance(segments):  # 10 px bevel, a point 3 px outside the corner's 45-degree spot
-        rect = create_layer_from_dict({"name": "R", "type": "rect", "size": [40, 40], "bevel": 10, "bevel_segments": segments})
-        offset = 10 - 10 / math.sqrt(2) - 3 / math.sqrt(2)
-        return float(rect.shape_distance(np.array([offset]), np.array([offset]), 40.0, 40.0)[0])
-
-    flat = create_layer_from_dict({"name": "R", "type": "rect", "size": [40, 40], "bevel": 10})
-    assert float(flat.shape_distance(np.array([5.0]), np.array([5.0]), 40.0, 40.0)[0]) == pytest.approx(0.0)  # on the cut
-    assert corner_distance(64) == pytest.approx(3.0, abs=0.01)  # many segments: the circle
-    assert corner_distance(2) == pytest.approx(3.0)  # an even count has a vertex on the arc at 45 degrees
+    flat, round_corner = alpha(), alpha(64)
+    assert flat[5, 4] == pytest.approx(0.5, abs=0.05)  # pixel center (4.5, 5.5) lies on the cut x + y = 10
+    assert flat[3, 3] == 0.0  # 2.1 px outside the cut
+    assert round_corner[3, 3] > 0.9  # inside the arc of radius 10 around (10, 10)
 
 
 def test_rect_inspector_links_the_corner_bevels(qapp):
@@ -352,17 +344,10 @@ def test_rect_inspector_links_the_corner_bevels(qapp):
     assert create_layer_from_dict(rect.to_dict()).bevel_top_right == 6.0
 
 
-def test_rect_draws_on_the_gpu_like_the_cpu():
-    from test_gpu_parity import GpuRenderer_render, _gpu_available
-
-    if not _gpu_available():
-        pytest.skip("no usable ModernGL context")
+def test_rect_renders():
     rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [24, 14], "bevel": 5,
                                    "bevel_segments": 8, "rotation": 12.0, "color": "#40C0FF"})
-    spec = RenderSpec.from_layers([rect], DOC_W, DOC_H)
-    diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
-    # Both evaluate the shape at each canvas pixel (no image resampling), so even rotated they agree everywhere.
-    assert diff.max() <= 2
+    assert_matches_golden(render(RenderSpec.from_layers([rect], DOC_W, DOC_H)))
 
 
 def test_rect_feather_is_centered_on_the_edge():
@@ -370,9 +355,9 @@ def test_rect_feather_is_centered_on_the_edge():
 
     rect = RectLayer()
     rect.width, rect.height, rect.feather = 20, 20, 10.0
-    alpha = rect.coverage(40, 40)
+    alpha = rendered(rect, 40, 40)[..., 3]
     assert alpha[20, 20] == 1.0  # center: fully inside
-    assert alpha[20, 10] == pytest.approx(0.5 + 0.5 / 11.0)  # pixel center 0.5 px inside the edge
+    assert alpha[20, 10] == pytest.approx(0.5 + 0.5 / 11.0, abs=1 / 255)  # pixel center 0.5 px inside the edge
     assert alpha[20, 4] == 0.0 and alpha[20, 6] > 0.0  # fades out ~5.5 px beyond the edge
 
 

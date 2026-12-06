@@ -1,14 +1,19 @@
-"""Vibrance layer: muted colors change most, vivid colors and skin are spared (GPU parity: test_gpu_parity)."""
+"""Vibrance layer: muted colors change most, vivid colors and skin are spared (golden: test_gpu_render)."""
 
 import numpy as np
-import pytest
 from PySide6.QtGui import QImage
 
+from helpers import adjusted
 from slip.layers import create_layer_from_dict
-from slip.layers.image_math import hue_and_saturation
 from slip.layers.vibrance_layer import VibranceLayer
 
 MUTED_BLUE, VIVID_BLUE, SKIN = (110, 130, 170), (20, 60, 230), (200, 150, 120)
+
+
+def hsv_saturation(bgra: np.ndarray) -> np.ndarray:
+    rgb = bgra[..., :3].astype(np.float32)
+    high, low = rgb.max(axis=-1), rgb.min(axis=-1)
+    return (high - low) / np.maximum(high, 1e-6)
 
 
 def saturations_after(layer, colors=(MUTED_BLUE, VIVID_BLUE, SKIN)):
@@ -17,10 +22,8 @@ def saturations_after(layer, colors=(MUTED_BLUE, VIVID_BLUE, SKIN)):
     pixels = np.frombuffer(image.bits(), np.uint8).reshape(1, len(colors), 4)
     pixels[0, :, 2::-1] = colors
     pixels[0, :, 3] = 255
-    before = hue_and_saturation(pixels[0, :, 2::-1].astype(np.float32))[1]
-    layer.apply(image)
-    after = hue_and_saturation(pixels[0, :, 2::-1].astype(np.float32))[1]
-    return before, after
+    before = hsv_saturation(pixels[0])
+    return before, hsv_saturation(adjusted(layer, image)[0])
 
 
 def test_a_boost_raises_muted_colors_most_and_spares_skin():

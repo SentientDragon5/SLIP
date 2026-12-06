@@ -16,6 +16,8 @@ from datetime import datetime
 from functools import cache
 from typing import Callable
 
+import yaml
+
 from PySide6.QtCore import Qt, QTimer, QBuffer, QIODevice, QElapsedTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (

@@ -5,9 +5,8 @@ against canvas document bounds, other layer bounds, and composition guides.
 """
 
 from dataclasses import dataclass
-import math
 from PySide6.QtCore import Qt, QPointF, QRectF
-from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QPolygonF
+from PySide6.QtGui import QPainter, QColor, QPen, QBrush
 from PySide6.QtWidgets import QGraphicsItem
 from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer

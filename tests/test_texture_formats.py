@@ -1,13 +1,12 @@
 """
 Tests for the texture-format / render-texture feature batch:
 - TextureFormat value model and declared-format finalization (render_final)
-- Float precision pipeline (apply_float parity with the 8-bit path)
 - UpscaleLayer and OutputTextureLayer (render texture semantics, cycles)
 - OutputTexture format fields, effective format inference, rename_output
 - Export honoring declared formats (TIFF for 32F)
 """
 
-import os
+from helpers import render, render_final
 
 import numpy as np
 import pytest
@@ -15,10 +14,7 @@ from PySide6.QtGui import QImage
 
 from slip.core.texture_format import TextureFormat, final_qimage_format, export_file_format
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
-from slip.layers.base_layer import BaseLayer
 from slip.layers.import_layer import ImportLayer
-from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.saturation_layer import SaturationLayer
 from slip.layers.upscale_layer import UpscaleLayer
 from slip.layers.output_texture_layer import OutputTextureLayer
@@ -83,7 +79,7 @@ def _gray_out_rgba(img: QImage) -> np.ndarray:
 def test_render_final_grayscale_r_channel():
     layer = _make_red_layer()
     spec = RenderSpec.from_layers([layer], 16, 16, format=TextureFormat(channels="R"))
-    out = SlipRenderer.render_final(spec, include_background=False, apply_output_crop=False)
+    out = render_final(spec, include_background=False, apply_output_crop=False)
 
     assert out.format() == QImage.Format.Format_Grayscale8
     flat = np.frombuffer(out.bits(), dtype=np.uint8).reshape((16, 16))
@@ -95,14 +91,14 @@ def test_render_final_grayscale_r_channel():
 def test_render_final_rgb_channels_alpha_forced_opaque():
     layer = _make_red_layer()
     spec = RenderSpec.from_layers([layer], 16, 16, format=TextureFormat(channels="RGB"))
-    out = SlipRenderer.render_final(spec, include_background=False, apply_output_crop=False)
+    out = render_final(spec, include_background=False, apply_output_crop=False)
     assert out.format() == QImage.Format.Format_RGB32
 
 
 def test_render_final_linear_color_space():
     layer = _make_red_layer()
     spec = RenderSpec.from_layers([layer], 16, 16, format=TextureFormat(color_space="Linear"))
-    out = SlipRenderer.render_final(spec, include_background=False, apply_output_crop=False)
+    out = render_final(spec, include_background=False, apply_output_crop=False)
     rgb = _gray_out_rgba(out.convertToFormat(QImage.Format.Format_ARGB32))
     # ARGB32 is little-endian BGRA: index 0=B, 1=G, 2=R
     from slip.core.texture_format import srgb_to_linear
@@ -118,8 +114,8 @@ def test_render_final_linear_color_space():
 def test_render_final_default_format_is_byte_identical():
     layer = _make_red_layer()
     spec = RenderSpec.from_layers([layer], 16, 16)
-    out = SlipRenderer.render_final(spec, include_background=False, apply_output_crop=False)
-    expected = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render_final(spec, include_background=False, apply_output_crop=False)
+    expected = render(spec, include_background=False, apply_output_crop=False)
     a = np.frombuffer(out.bits(), dtype=np.uint8)
     b = np.frombuffer(expected.bits(), dtype=np.uint8)
     assert np.array_equal(a, b)
@@ -129,51 +125,6 @@ def test_render_final_default_format_is_byte_identical():
 # Float precision pipeline
 # ---------------------------------------------------------------------------
 
-def test_apply_float_missing_is_fail_fast():
-    class NotFloatCapable(BaseLayer):
-        LAYER_TYPE = "NotFloat"
-
-    layer = NotFloatCapable()
-    with pytest.raises(NotImplementedError):
-        layer.apply_float(np.zeros((4, 4, 4), dtype=np.float32))
-
-
-def test_float_precision_matches_8bit_path():
-    rng = np.random.default_rng(11)
-    h, w = 24, 24
-    src = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-    arr = np.frombuffer(src.bits(), dtype=np.uint8).reshape((h, w, 4))
-    arr[:, :, 0] = rng.integers(0, 256, (h, w))
-    arr[:, :, 1] = rng.integers(0, 256, (h, w))
-    arr[:, :, 2] = rng.integers(0, 256, (h, w))
-    arr[:, :, 3] = 255
-
-    img_layer = ImportLayer(image=src, name="src")
-    img_layer.width, img_layer.height = w, h
-
-    def build_stack():
-        ex = ExposureLayer()
-        ex.exposure = 0.7
-        ex.offset = 0.03
-        ex.gamma = 1.15
-        ex.opacity = 0.8
-        sat = SaturationLayer()
-        sat.saturation = 1.6
-        sat.opacity = 0.9
-        return [img_layer, ex, sat]
-
-    spec8 = RenderSpec.from_layers(build_stack(), w, h)
-    s16 = RenderSpec.from_layers(build_stack(), w, h)
-    spec16 = RenderSpec(s16.layers, s16.width, s16.height, s16.bg_color, TextureFormat(bit_depth=16))
-
-    out8 = SlipRenderer.render(spec8)
-    out16 = SlipRenderer.render(spec16)
-    a8 = np.frombuffer(out8.bits(), dtype=np.uint8).astype(np.int16)
-    a16 = np.frombuffer(out16.bits(), dtype=np.uint8).astype(np.int16)
-    # Float stage should not quantize intermediate results worse than u8 path
-    assert np.abs(a8 - a16).max() <= 1
-
-
 # ---------------------------------------------------------------------------
 # UpscaleLayer
 # ---------------------------------------------------------------------------
@@ -182,7 +133,7 @@ def test_upscale_layer_resamples_composite():
     layer = _make_red_layer(8)
     upscale = UpscaleLayer(scale_x=2.0, scale_y=2.0)
     spec = RenderSpec.from_layers([layer, upscale], 16, 16)
-    out = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render(spec, include_background=False, apply_output_crop=False)
     arr = np.frombuffer(out.bits(), dtype=np.uint8).reshape((16, 16, 4))
     # Upscaled 8x8 red square now covers the whole 16x16 canvas
     assert arr[8, 8, 2] > 200  # R channel red
@@ -192,9 +143,9 @@ def test_upscale_layer_identity_is_noop():
     layer = _make_red_layer(8)
     upscale = UpscaleLayer(scale_x=1.0, scale_y=1.0)
     spec = RenderSpec.from_layers([layer, upscale], 8, 8)
-    out = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render(spec, include_background=False, apply_output_crop=False)
     reference = RenderSpec.from_layers([layer], 8, 8)
-    ref_out = SlipRenderer.render(reference, include_background=False, apply_output_crop=False)
+    ref_out = render(reference, include_background=False, apply_output_crop=False)
     assert np.array_equal(
         np.frombuffer(out.bits(), dtype=np.uint8),
         np.frombuffer(ref_out.bits(), dtype=np.uint8),
@@ -221,7 +172,7 @@ def test_render_texture_layer_samples_nested_output():
         outputs=tree.output_textures,
         owner_output=None,
     )
-    out = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render(spec, include_background=False, apply_output_crop=False)
     arr = np.frombuffer(out.bits(), dtype=np.uint8).reshape((32, 32, 4))
     # Nested 16x16 red composite drawn centered at natural size
     assert arr[16, 16, 2] > 200
@@ -243,7 +194,7 @@ def test_render_texture_layer_cycle_renders_transparent():
         outputs=tree.output_textures,
         owner_output="A",
     )
-    out = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render(spec, include_background=False, apply_output_crop=False)
     arr = np.frombuffer(out.bits(), dtype=np.uint8).reshape((16, 16, 4))
     assert np.all(arr[:, :, 3] == 0)
 
@@ -251,7 +202,7 @@ def test_render_texture_layer_cycle_renders_transparent():
 def test_render_texture_missing_target_renders_transparent():
     rt = OutputTextureLayer(output_name="Nope")
     spec = RenderSpec.from_layers([rt], 16, 16, outputs=[])
-    out = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render(spec, include_background=False, apply_output_crop=False)
     arr = np.frombuffer(out.bits(), dtype=np.uint8).reshape((16, 16, 4))
     assert np.all(arr[:, :, 3] == 0)
 
@@ -369,7 +320,7 @@ def test_transform_layer_dims_resample_source():
     layer.width = 8
     layer.height = 8
     spec = RenderSpec.from_layers([layer], 16, 16)
-    out = SlipRenderer.render(spec, include_background=False, apply_output_crop=False)
+    out = render(spec, include_background=False, apply_output_crop=False)
     arr = np.frombuffer(out.bits(), dtype=np.uint8).reshape((16, 16, 4))
     # 16x16 source drawn into 8x8 rect centered: corners transparent
     assert arr[0, 0, 3] == 0

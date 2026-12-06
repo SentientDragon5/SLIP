@@ -5,11 +5,10 @@ import pytest
 import yaml
 from PySide6.QtCore import QSettings
 
-from helpers import RED, image_array, make_solid_image
+from helpers import adjusted, image_array, make_solid_image, RED, render
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.core.texture_format import TextureFormat
 from slip.layers import create_layer_from_dict, custom_layer
 from slip.layers.custom_layer import (
@@ -21,7 +20,6 @@ from slip.ui.stray_window_guard import show_standalone
 
 DARKEN_SCRIPT = '''
 from slip.layers.custom_layer import CustomLayer
-from slip.layers.image_math import bgra_view
 from slip.layers.properties import Prop
 
 
@@ -31,10 +29,9 @@ class DarkenLayer(CustomLayer):
     LAYER_TYPE = "Darken Test"
     PROPERTIES = (Prop("amount", "float", 0.5, "Fraction of brightness removed.", min=0.0, max=1.0),)
 
-    def apply(self, img):
-        pixels = bgra_view(img)
-        pixels[:, :, :3] = (pixels[:, :, :3] * (1.0 - self.amount)).astype("uint8")
-        return img
+    def process(self, rgba):
+        rgba[..., :3] *= 1.0 - self.amount
+        return rgba
 '''
 
 LAYER_ENTRY = {"name": "Dim", "type": "darken_test", "script": "layers/darken.py", "amount": 0.25}
@@ -67,8 +64,8 @@ def _project_yaml(layer_entry: dict) -> str:
 @pytest.mark.parametrize("code, problem", [
     ("def broken(:", "syntax error on line 1"),
     ("x = 1", "exactly one CustomLayer subclass, found 0"),
-    ("class A(CustomLayer):\n    def apply(self, img): return img", "needs a LAYER_TYPE"),
-    ("class A(CustomLayer):\n    LAYER_TYPE = 'A'", "needs an apply(self, img) method"),
+    ("class A(CustomLayer):\n    def process(self, rgba): return rgba", "needs a LAYER_TYPE"),
+    ("class A(CustomLayer):\n    LAYER_TYPE = 'A'", "needs a process(self, rgba) method"),
 ])
 def test_inspect_script_names_the_problem_without_running_it(code, problem):
     with pytest.raises(ValueError, match=problem.replace("(", r"\(").replace(")", r"\)")):
@@ -86,7 +83,7 @@ def test_untrusted_script_is_a_placeholder_that_keeps_its_settings(qapp, project
     assert isinstance(layer, ScriptPlaceholderLayer) and layer.PROBLEM == NOT_TRUSTED
     assert layer.to_dict() == LAYER_ENTRY
     image = make_solid_image(4, 4, RED)
-    assert np.array_equal(image_array(layer.apply(image)), image_array(make_solid_image(4, 4, RED)))
+    assert np.array_equal(adjusted(layer, image), image_array(image))  # renders as a pass-through
 
 
 def test_trusted_script_runs_with_its_declared_properties(qapp, project):
@@ -94,8 +91,8 @@ def test_trusted_script_runs_with_its_declared_properties(qapp, project):
     layer = create_layer_from_dict(dict(LAYER_ENTRY))
     assert isinstance(layer, CustomLayer) and layer.amount == 0.25
     assert layer.to_dict() == LAYER_ENTRY
-    darker = image_array(layer.apply(make_solid_image(4, 4, RED)))
-    assert darker[0, 0, 2] == int(232 * 0.75)
+    darker = adjusted(layer, make_solid_image(4, 4, RED))
+    assert abs(int(darker[0, 0, 2]) - 232 * 0.75) <= 1
 
 
 def test_editing_a_trusted_script_needs_trust_again(qapp, project):
@@ -142,7 +139,7 @@ def test_custom_layer_renders_in_a_16_bit_output(qapp, project):
     layer = create_layer_from_dict(dict(LAYER_ENTRY))
     photo = ImportLayer(image=make_solid_image(4, 4, RED))
     spec = RenderSpec.from_layers([layer, photo], 4, 4, format=TextureFormat(bit_depth=16))
-    rendered = image_array(SlipRenderer.render(spec, include_background=False))
+    rendered = image_array(render(spec, include_background=False))
     assert rendered[0, 0, 2] == int(232 * 0.75)
 
 
@@ -258,3 +255,95 @@ def test_open_in_vscode_launches_code_cmd_on_windows(window, project, monkeypatc
     monkeypatch.setattr(main_window_module.subprocess, "Popen", lambda args: launched.append(args))
     window.open_in_vscode(str(project / "layers" / "darken.py"))
     assert launched == [["C:/VS Code/bin/code.cmd", str(project.resolve()), str(project / "layers" / "darken.py")]]
+
+
+# --- GLSL custom layers -------------------------------------------------------------
+
+HALVE_SHADER = """// Halves the color.
+// @layer Halve Test
+// @prop amount float 0.5 min=0 max=1 "Fraction of brightness removed."
+uniform float u_amount;
+uniform float u_opacity;
+
+vec4 process(vec4 color, vec2 uv) {
+    return vec4(mix(color.rgb, color.rgb * (1.0 - u_amount), u_opacity), color.a);
+}
+"""
+
+
+def write_shader(project, code, name="halve.frag"):
+    (project / "layers" / name).write_text(code, encoding="utf-8")
+    return {"name": "Half", "type": "halve_test", "script": f"layers/{name}"}
+
+
+def test_a_shader_layer_needs_no_trust_and_renders_on_the_gpu(qapp, project):
+    entry = {**write_shader(project, HALVE_SHADER), "amount": 0.25}
+    layer = create_layer_from_dict(entry)
+    assert isinstance(layer, custom_layer.ShaderLayer) and layer.amount == 0.25
+    assert layer.to_dict() == entry and type(layer).__doc__ == "Halves the color."
+    darker = adjusted(layer, make_solid_image(4, 4, RED))
+    assert abs(int(darker[0, 0, 2]) - 232 * 0.75) <= 1
+
+
+def test_editing_a_shader_renders_the_new_code(qapp, project):
+    entry = write_shader(project, HALVE_SHADER)
+    before = adjusted(create_layer_from_dict(entry), make_solid_image(4, 4, RED))
+    write_shader(project, HALVE_SHADER.replace("(1.0 - u_amount)", "0.0"))
+    after = adjusted(create_layer_from_dict(entry), make_solid_image(4, 4, RED))
+    assert before[0, 0, 2] > 100 and after[0, 0, 2] == 0
+
+
+@pytest.mark.parametrize("changes, problem", [
+    ([("color.a);\n}", "color.a)\n}")], "does not compile: line 9"),  # the '}' after the missing ';'
+    ([("uniform float u_amount;", "uniform float u_amount;\nuniform float u_glow;"),
+      ("(1.0 - u_amount)", "(1.0 - u_amount - u_glow)")], "no @prop for u_glow"),
+    ([("min=0 max=1", "low=0")], "line 3: unknown @prop option 'low'"),
+    ([("// @layer Halve Test\n", "")], "needs a '// @layer <Layer Type>' line"),
+])
+def test_a_broken_shader_is_a_placeholder_naming_the_problem(qapp, project, changes, problem):
+    code = HALVE_SHADER
+    for change in changes:
+        code = code.replace(*change)
+    layer = create_layer_from_dict(write_shader(project, code))
+    assert isinstance(layer, ScriptPlaceholderLayer) and problem in layer.PROBLEM, layer.PROBLEM
+    image = make_solid_image(4, 4, RED)
+    assert np.array_equal(adjusted(layer, image), image_array(image))  # passes the image through
+
+
+# --- Templates and the quick-add palette ----------------------------------------------
+
+def test_templates_make_numbered_layers_that_run(qapp, project):
+    python_ref = custom_layer.new_script_from_template(".py")
+    shader_ref = custom_layer.new_script_from_template(".frag")
+    assert (python_ref, shader_ref) == ("layers/custom_1.py", "layers/custom_2.frag")
+    python_layer = custom_layer.layer_class_for_script(python_ref)(script=python_ref)
+    shader_layer = custom_layer.layer_class_for_script(shader_ref)(script=shader_ref)
+    assert isinstance(python_layer, CustomLayer) and python_layer.LAYER_TYPE == "Custom 1"  # trusted: SLIP wrote it
+    assert isinstance(shader_layer, custom_layer.ShaderLayer) and shader_layer.LAYER_TYPE == "Custom 2"
+    gray = make_solid_image(4, 4, (128, 128, 128, 255))
+    for layer in (python_layer, shader_layer):
+        warmed = adjusted(layer, gray)[0, 0]
+        assert warmed[2] > 128 > warmed[0], layer.LAYER_TYPE  # red up, blue down (BGRA)
+
+
+def test_templates_need_a_saved_project(qapp, project):
+    custom_layer.set_project_dir(None)
+    with pytest.raises(ValueError, match="Save the project first"):
+        custom_layer.new_script_from_template(".py")
+
+
+def test_typing_custom_and_enter_starts_a_python_layer_in_vscode(window, project, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    opened = []
+    monkeypatch.setattr(window, "open_in_vscode", opened.append)
+    palette = window.quick_add_palette
+    palette.show_palette()
+    QTest.keyClicks(palette.search_edit, "custom")
+    labels = [palette.list_widget.item(row).data(Qt.UserRole).label for row in range(palette.list_widget.count())]
+    assert labels[:2] == ["Custom (Python)", "Custom (GLSL)"]
+    QTest.keyClick(palette, Qt.Key_Return)
+    (layer,) = window.layer_tree.all_layers()
+    assert isinstance(layer, CustomLayer) and layer.script == "layers/custom_1.py"
+    assert opened == [str(project / "layers" / "custom_1.py")]

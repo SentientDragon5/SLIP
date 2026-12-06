@@ -4,10 +4,7 @@ Converts an input grayscale heightmap/bumpmap into a tangent-space RGB normal ma
 using high-performance vectorized Sobel spatial gradient filters.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.layers.properties import Prop
 
 
@@ -45,117 +42,6 @@ class NormalMapLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Normal Map")
-
-    def apply(self, img: QImage) -> QImage:
-        """Convert input buffer heightmap into a tangent-space normal map."""
-        if not self.visible or self.opacity <= 0.0:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 1 or h <= 1:
-            return img
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-
-        # Extract luminance as normalized float heightmap [0.0, 1.0]
-        height = rec601_luma(rgb) * (1.0 / 255.0)
-
-        # Pad heightmap by 1 pixel at edges with border clamping
-        hp = np.pad(height, 1, mode="edge")
-
-        # Vectorized 3x3 Sobel spatial gradient filters
-        # dx kernel: [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]] / 8.0
-        # dy kernel: [[-1, -2, -1], [0, 0, 0], [1, 2, 1]] / 8.0
-        # In image coordinates, row index increases downward (positive Y).
-        gx = (
-            (hp[:-2, 2:] + 2.0 * hp[1:-1, 2:] + hp[2:, 2:])
-            - (hp[:-2, :-2] + 2.0 * hp[1:-1, :-2] + hp[2:, :-2])
-        ) * (1.0 / 8.0)
-
-        gy = (
-            (hp[2:, :-2] + 2.0 * hp[2:, 1:-1] + hp[2:, 2:])
-            - (hp[:-2, :-2] + 2.0 * hp[:-2, 1:-1] + hp[:-2, 2:])
-        ) * (1.0 / 8.0)
-
-        # Scale spatial gradients by user strength
-        factor = float(self.strength)
-        nx = -gx * factor
-        # Default OpenGL convention: Y+ points upward, so invert downward image gradient
-        ny = gy * factor if not self.invert_y else -gy * factor
-        if self.invert_x:
-            nx = -nx
-
-        nz = np.ones_like(gx, dtype=np.float32)
-
-        # Vector normalization: N = [nx, ny, nz] / length
-        inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
-        nx *= inv_len
-        ny *= inv_len
-        nz *= inv_len
-
-        # Map tangent-space normal vector [-1.0, 1.0] to uint8 RGB [0, 255]
-        # nx -> Red, ny -> Green, nz -> Blue
-        norm_r = np.clip((nx * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
-        norm_g = np.clip((ny * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
-        norm_b = np.clip((nz * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-        op = float(self.opacity)
-        if op >= 0.999:
-            arr[:, :, 2] = norm_r  # BGRA -> Red
-            arr[:, :, 1] = norm_g  # BGRA -> Green
-            arr[:, :, 0] = norm_b  # BGRA -> Blue
-        else:
-            arr[:, :, 2] = np.clip(blend_opacity(rgb[:, :, 0], norm_r, op) + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(blend_opacity(rgb[:, :, 1], norm_g, op) + 0.5, 0, 255).astype(np.uint8)
-            arr[:, :, 0] = np.clip(blend_opacity(rgb[:, :, 2], norm_b, op) + 0.5, 0, 255).astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): Sobel gradient on Rec.601 luma, normalized, mapped to [0,1]."""
-        h, w = arr.shape[0], arr.shape[1]
-        if w <= 1 or h <= 1:
-            return
-
-        rgb = arr[:, :, :3]
-        height = rec601_luma(rgb)
-
-        # Pad heightmap by 1 pixel at edges with border clamping
-        hp = np.pad(height, 1, mode="edge")
-
-        # Vectorized 3x3 Sobel spatial gradient filters (same kernels as apply())
-        gx = (
-            (hp[:-2, 2:] + 2.0 * hp[1:-1, 2:] + hp[2:, 2:])
-            - (hp[:-2, :-2] + 2.0 * hp[1:-1, :-2] + hp[2:, :-2])
-        ) * (1.0 / 8.0)
-
-        gy = (
-            (hp[2:, :-2] + 2.0 * hp[2:, 1:-1] + hp[2:, 2:])
-            - (hp[:-2, :-2] + 2.0 * hp[:-2, 1:-1] + hp[:-2, 2:])
-        ) * (1.0 / 8.0)
-
-        factor = float(self.strength)
-        nx = -gx * factor
-        ny = gy * factor if not self.invert_y else -gy * factor
-        if self.invert_x:
-            nx = -nx
-
-        nz = np.ones_like(gx, dtype=np.float32)
-        inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
-        nx *= inv_len
-        ny *= inv_len
-        nz *= inv_len
-
-        # Map tangent-space normal vector [-1, 1] to [0, 1]: nx -> R, ny -> G, nz -> B
-        norm_r = np.clip(nx * 0.5 + 0.5, 0.0, 1.0)
-        norm_g = np.clip(ny * 0.5 + 0.5, 0.0, 1.0)
-        norm_b = np.clip(nz * 0.5 + 0.5, 0.0, 1.0)
-
-        op = float(self.opacity)
-        arr[:, :, 0] = blend_opacity(rgb[:, :, 0], norm_r, op)
-        arr[:, :, 1] = blend_opacity(rgb[:, :, 1], norm_g, op)
-        arr[:, :, 2] = blend_opacity(rgb[:, :, 2], norm_b, op)
 
     def __repr__(self) -> str:
         return f"<NormalMapLayer '{self.name}' strength={self.strength:.2f} inv_x={self.invert_x} inv_y={self.invert_y}>"

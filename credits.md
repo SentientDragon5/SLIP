@@ -16,7 +16,7 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 - **Author/Maintainer**: NumPy Developers
 - **Website**: [https://numpy.org/](https://numpy.org/)
 - **License**: BSD 3-Clause License
-- **Usage**: High-performance vectorized numerical operations, 256-level lookup table (LUT) processing for real-time exposure, offset, and gamma color transformations.
+- **Usage**: Image analysis for layer actions (auto crop, horizon detection), Python custom layers, and output format conversion.
 
 ### Google Gemini API (`google-genai`)
 - **Author/Maintainer**: Google LLC

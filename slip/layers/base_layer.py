@@ -2,7 +2,7 @@ import os
 from dataclasses import replace
 import time
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QImage, QColor
+from PySide6.QtGui import QColor
 
 from slip.layers.blend import BLEND_MODES
 from slip.layers.properties import Action, Prop
@@ -16,7 +16,7 @@ COMMON_PROPERTIES = (
     Prop("opacity", "float", 1.0, "Blend strength of the layer over the layers below.",
          min=0.0, max=1.0),
     Prop("blend_mode", "choice", "Normal", "How the layer combines with the layers below.",
-         choices=tuple(BLEND_MODES)),
+         choices=BLEND_MODES),
 )
 
 
@@ -150,26 +150,6 @@ class BaseLayer(QObject):
     # Operations computed from the image below (see slip.layers.properties.Action).
     # Unlike PROPERTIES, a subclass's ACTIONS replace its parent's.
     ACTIONS: tuple[Action, ...] = ()
-
-    def apply(self, img):
-        """Apply adjustment layer transformation to composite image (no-op for non-adjustment layers)."""
-        return img
-
-    def apply_float(self, arr):
-        """In-place float-precision adjustment on a straight RGBA array in [0,1] (HxWx4 float32).
-
-        The renderer routes here instead of apply() when the output texture
-        declares bit depth > 8, so stacked adjustments do not quantize between
-        passes. Adjustment layers that support this mirror apply()'s math
-        exactly, minus the 8-bit rounding. Raster layers never reach this path.
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} declares bit depth > 8 precision but does not implement apply_float()"
-        )
-
-    def render(self, target: QImage, render_child_fn=None):
-        """Render layer into target QImage."""
-        self.apply(target)
 
     def set_opacity(self, op: float):
         self.opacity = max(0.0, min(1.0, float(op)))
@@ -309,9 +289,12 @@ class BaseLayer(QObject):
 
     @classmethod
     def yaml_keys(cls) -> frozenset:
-        """Every key a YAML entry for this layer class may contain."""
+        """Every key a YAML entry for this layer class may contain. Attributes saved
+        inside a pair (x and y in 'position') are written only through the pair."""
+        paired = {attribute for attributes in cls.PAIR_FIELDS.values() for attribute in attributes}
         return frozenset(
             spec.name for spec in (*COMMON_PROPERTIES, *cls.property_specs(), *cls.yaml_field_specs())
+            if spec.name not in paired
         )
 
     def clone(self) -> "BaseLayer":

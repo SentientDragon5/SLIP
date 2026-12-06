@@ -3,7 +3,7 @@ SLIP Layers Package: Dynamic Layer Registry and Discovery.
 """
 
 import os
-from slip.layers.base_layer import BaseLayer, get_unique_layer_name
+from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.import_layer import ImportLayer
 from slip.layers.group_layer import GroupLayer

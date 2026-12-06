@@ -1,15 +1,13 @@
 // SLIP Color Grading Adjustment Shader.
-// Mirrors ColorGradingLayer.apply() full path: lift/gamma/gain tonal curve,
+// Lift/gamma/gain tonal curve,
 // warm/cool temperature shift, and luminance-weighted shadow/highlight tints.
 
 uniform float u_lift;
 uniform float u_gamma;
 uniform float u_gain;
 uniform float u_temperature;
-uniform vec3 u_shadows_tint;      // normalized
-uniform vec3 u_highlights_tint;   // normalized
-uniform bool u_has_shadow_tint;   // shadows_tint differs from black
-uniform bool u_has_high_tint;     // highlights_tint differs from white
+uniform vec3 u_shadows_tint;      // black: no shadow tint
+uniform vec3 u_highlights_tint;   // white: no highlight tint
 uniform float u_opacity;
 
 vec4 process(vec4 color, vec2 uv) {
@@ -29,15 +27,17 @@ vec4 process(vec4 color, vec2 uv) {
     b = clamp(b - temp_shift, 0.0, 1.0);
 
     // 3. Tonal tints, weighted strongest at the matching luminance extreme
-    if (u_has_shadow_tint || u_has_high_tint) {
+    bool has_shadow_tint = u_shadows_tint != vec3(0.0);
+    bool has_high_tint = u_highlights_tint != vec3(1.0);
+    if (has_shadow_tint || has_high_tint) {
         float lum = rec601(vec3(r, g, b));
-        if (u_has_shadow_tint) {
+        if (has_shadow_tint) {
             float w = pow(clamp(1.0 - lum, 0.0, 1.0), 2.0);
             r = clamp(r + (u_shadows_tint.r - lum) * w * 0.5, 0.0, 1.0);
             g = clamp(g + (u_shadows_tint.g - lum) * w * 0.5, 0.0, 1.0);
             b = clamp(b + (u_shadows_tint.b - lum) * w * 0.5, 0.0, 1.0);
         }
-        if (u_has_high_tint) {
+        if (has_high_tint) {
             float w = pow(clamp(lum, 0.0, 1.0), 2.0);
             r = clamp(r + (u_highlights_tint.r - lum) * w * 0.5, 0.0, 1.0);
             g = clamp(g + (u_highlights_tint.g - lum) * w * 0.5, 0.0, 1.0);
@@ -48,9 +48,9 @@ vec4 process(vec4 color, vec2 uv) {
     // 4. Layer opacity blend
     float op = u_opacity;
     return vec4(
-        quant8(mix(color.r, r, op)),
-        quant8(mix(color.g, g, op)),
-        quant8(mix(color.b, b, op)),
+        mix(color.r, r, op),
+        mix(color.g, g, op),
+        mix(color.b, b, op),
         color.a
     );
 }

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QFrame, QPushButton
 )
 from slip.layers.blend import BLEND_MODES
-from slip.layers.base_layer import BaseLayer, get_unique_layer_name
+from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.reference import layer_description
 from slip.core.layer_tree import OutputTexture
@@ -24,7 +24,6 @@ from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.ui.inspector_widgets import FieldBinding, make_reset_btn, inspector_header, inspector_row
 from slip.ui.field_editors.choice_box import ChoiceBox
 from slip.ui.field_editors.slider import Slider
-from slip.ui.field_editors.spinbox import DraggableSpinBox
 from slip.ui.field_editors.vector_edit import Vector2Edit
 from slip.ui.icons import get_pixmap, get_layer_pixmap
 from slip.ui.variables_panel import render_thumbnail

@@ -22,13 +22,10 @@ from PySide6.QtWidgets import (
 )
 from slip.core.layer_tree import LayerTree
 from slip.ui.theme import (
-    COLOR_BG_DARK, COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_HOVER,
-    COLOR_BORDER, COLOR_BORDER_FOCUS, COLOR_HIGHLIGHT, COLOR_SELECTION,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
-    COLOR_WARNING, COLOR_WARNING_BG, COLOR_WARNING_BORDER, COLOR_INFO,
+    COLOR_BG_INPUT, COLOR_BG_HOVER, COLOR_BORDER, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
+    COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_WARNING, COLOR_WARNING_BG, COLOR_INFO,
     CODE_EDITOR_STYLE, ERROR_PANEL_STYLE, ERROR_LIST_STYLE, ERROR_BADGE_STYLE,
-    BUTTON_PRIMARY_STYLE, BUTTON_STYLE,
-    SYNTAX_PALETTE
+    BUTTON_PRIMARY_STYLE, SYNTAX_PALETTE
 )
 
 
@@ -775,9 +772,7 @@ class LayerTextEditor(QWidget):
         try:
             yaml.safe_load(text)
             self.parseStatusChanged.emit(True, 0)
-        except yaml.YAMLError as e:
-            pm = getattr(e, "problem_mark", None)
-            line = (pm.line + 1) if pm else None
+        except yaml.YAMLError:
             self.parseStatusChanged.emit(False, 1)
 
     def set_yaml_text(self, text: str) -> bool:

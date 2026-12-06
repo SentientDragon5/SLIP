@@ -1,8 +1,7 @@
 // SLIP Outline Filter Shader.
-// Mirrors OutlineLayer.apply(): the max (dilation) and min (erosion) of the
-// alpha over a footprint of u_width pixels, the same rows as
-// footprint_half_width(); pixels past the image edge are transparent. Outside
-// draws the stroke behind the image, Inside and Center draw it over.
+// The max (dilation) and min (erosion) of the alpha over a footprint of u_width
+// pixels; pixels past the image edge are transparent. Outside draws the stroke
+// behind the image, Inside and Center draw it over.
 
 uniform vec4 u_color;
 uniform int u_width;
@@ -51,5 +50,5 @@ vec4 process(vec4 color, vec2 uv) {
         rgb = u_color.rgb * coverage + color.rgb * (1.0 - coverage);
         alpha = coverage + color.a * (1.0 - coverage);
     }
-    return vec4(quant8(rgb.r), quant8(rgb.g), quant8(rgb.b), quant8(alpha));
+    return vec4(rgb.r, rgb.g, rgb.b, alpha);
 }

@@ -12,7 +12,7 @@ Features:
 - Dual-access .value property (usable as float or callable: val = w.value or val = w.value())
 """
 
-from PySide6.QtCore import Qt, Signal, QRectF, QPointF
+from PySide6.QtCore import Qt, Signal, QRectF
 from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont, QKeyEvent
 from PySide6.QtWidgets import QWidget, QLineEdit, QSizePolicy
 from slip.ui.theme import (
@@ -312,22 +312,3 @@ class Slider(QWidget):
             pass
         self.line_edit.hide()
         self.update()
-
-
-class FloatSliderSpinBox(Slider):
-    """Standard filled slider with numeric readout and inline entry (compatibility subclass)."""
-
-    def __init__(self, min_val: float = 0.0, max_val: float = 100.0, step: float = 1.0,
-                 default_val: float = 0.0, decimals: int = 2, suffix: str = "", parent=None):
-        super().__init__(
-            label="",
-            min_val=min_val,
-            max_val=max_val,
-            default_val=default_val,
-            step=step,
-            decimals=decimals,
-            suffix=suffix,
-            corner_mode="all",
-            height=24,
-            parent=parent
-        )

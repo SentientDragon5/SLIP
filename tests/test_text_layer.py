@@ -1,8 +1,8 @@
 """Text layers and Text Style variables: a style's fields are the layer's defaults, layer fields override."""
 
-import numpy as np
+from helpers import assert_matches_golden, render, rendered
 import pytest
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor
 
 from slip.core.layer_tree import LayerTree
 
@@ -120,11 +120,8 @@ def test_outline_and_shadow_draw_past_the_text_block(tree):
     assert image_rect.left() < -2 and image_rect.top() < -2  # outline 2 px and shadow up-left
     image = heading.frame_image(160, 90)
     assert (image.width(), image.height()) == (int(image_rect.width()), int(image_rect.height()))
-    target = QImage(160, 90, QImage.Format_ARGB32_Premultiplied)
-    target.fill(0)
-    caption.render(target)
-    pixels = np.frombuffer(target.constBits(), np.uint8).reshape(90, 160, 4)
-    assert pixels[..., 3].max() == 255 and (pixels[..., :3].max(axis=2) == 255).any()  # white glyphs, opaque
+    pixels = rendered(caption, 160, 90)
+    assert pixels[..., 3].max() == 1.0 and (pixels[..., :3].min(axis=2) == 1.0).any()  # white glyphs, opaque
     heading.text = "Hello\nthere, wider"
     assert heading.frame_size(160, 90)[0] > block_w and heading.frame_size(160, 90)[1] == block_h
 
@@ -172,19 +169,11 @@ def test_the_font_box_filters_without_choosing_and_reports_picks(qapp):
         dialog.close()
 
 
-def test_text_matches_on_the_gpu(tree):
-    from test_gpu_parity import GpuRenderer_render, _gpu_available
+def test_text_renders(tree):
     from slip.core.render_spec import RenderSpec
-    from slip.core.renderer import SlipRenderer
 
-    if not _gpu_available():
-        pytest.skip("no GPU")
     heading = layers_by_name(tree)["Heading"]
-    spec = RenderSpec.from_layers([heading], 160, 90)
-    cpu_image, gpu_image = SlipRenderer.render(spec), GpuRenderer_render(spec)  # kept: the arrays view them
-    cpu = np.frombuffer(cpu_image.constBits(), np.uint8)
-    gpu = np.frombuffer(gpu_image.constBits(), np.uint8)
-    assert np.abs(cpu.astype(int) - gpu.astype(int)).max() <= 1  # placed on whole pixels: no resampling
+    assert_matches_golden(render(RenderSpec.from_layers([heading], 160, 90)))
 
 
 def test_the_inspector_takes_its_defaults_from_the_style(qapp):

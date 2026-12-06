@@ -2,10 +2,8 @@
 SLIP Colorize Layer: Adjustment layer for tinting document with a target hue/color.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage, QColor
+from PySide6.QtGui import QColor
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.layers.properties import Prop
 
 
@@ -35,41 +33,6 @@ class ColorizeLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Colorize")
-
-    def apply(self, img: QImage) -> QImage:
-        """Apply color tint across document luminance."""
-        if not self.visible or self.opacity <= 0.0 or self.strength <= 0.0:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-        lum = rec601_luma(rgb)[..., None] * (1.0 / 255.0)
-        blend = float(self.strength * self.opacity)
-
-        target = np.array(
-            [self.color.red(), self.color.green(), self.color.blue()], dtype=np.float32
-        )
-
-        arr[:, :, 2::-1] = np.clip(
-            blend_opacity(rgb, lum * target, blend) + 0.5, 0, 255
-        ).astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): rgb*(1-b) + lum*target*b with Rec.601 luma."""
-        rgb = arr[:, :, :3]
-        lum = rec601_luma(rgb)[..., None]
-        blend = float(self.strength * self.opacity)
-        target = np.array(
-            [self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0],
-            dtype=np.float32,
-        )
-        arr[:, :, :3] = blend_opacity(rgb, lum * target, blend)
 
     def __repr__(self) -> str:
         return f"<ColorizeLayer '{self.name}' color={self.color.name()} strength={self.strength:.2f}>"

@@ -2,7 +2,6 @@
 SLIP Polygon Layer: a freeform filled polygon edited by dragging its vertices.
 """
 
-import numpy as np
 
 from slip.layers.filled_shape_layer import FilledShapeLayer
 from slip.layers.properties import Prop
@@ -57,21 +56,3 @@ class PolygonLayer(FilledShapeLayer):
         new_l.points = [list(point) for point in self.points]
         return new_l
 
-    def shape_distance(self, local_x, local_y, frame_w, frame_h):
-        """Signed distance to the polygon, even-odd inside (Inigo Quilez's sdPolygon).
-        Mirrors shape_distance in shaders/polygon.frag."""
-        vertices = [(x * frame_w, y * frame_h) for x, y in self.points]
-        first_x, first_y = vertices[0]
-        squared = (local_x - first_x) ** 2 + (local_y - first_y) ** 2
-        sign = np.ones_like(local_x)
-        previous_x, previous_y = vertices[-1]
-        for vertex_x, vertex_y in vertices:
-            edge_x, edge_y = previous_x - vertex_x, previous_y - vertex_y
-            to_x, to_y = local_x - vertex_x, local_y - vertex_y
-            along = np.clip((to_x * edge_x + to_y * edge_y) / max(edge_x * edge_x + edge_y * edge_y, 1e-12), 0.0, 1.0)
-            squared = np.minimum(squared, (to_x - edge_x * along) ** 2 + (to_y - edge_y * along) ** 2)
-            above, below, left = local_y >= vertex_y, local_y < previous_y, edge_x * to_y > edge_y * to_x
-            crosses = (above & below & left) | (~above & ~below & ~left)
-            sign = np.where(crosses, -sign, sign)
-            previous_x, previous_y = vertex_x, vertex_y
-        return sign * np.sqrt(squared)

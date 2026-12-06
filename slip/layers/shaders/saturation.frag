@@ -1,5 +1,5 @@
 // SLIP Saturation Adjustment Shader.
-// Mirrors SaturationLayer.apply(): Rec.601 luminance interpolation with the
+// Rec.601 luminance interpolation with the
 // layer opacity folded into the saturation factor.
 
 uniform float u_saturation;
@@ -9,9 +9,9 @@ vec4 process(vec4 color, vec2 uv) {
     float lum = rec601(color.rgb);
     float s = 1.0 + (u_saturation - 1.0) * u_opacity;
     return vec4(
-        quant8(lum + s * (color.r - lum)),
-        quant8(lum + s * (color.g - lum)),
-        quant8(lum + s * (color.b - lum)),
+        lum + s * (color.r - lum),
+        lum + s * (color.g - lum),
+        lum + s * (color.b - lum),
         color.a
     );
 }

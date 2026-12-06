@@ -2,8 +2,7 @@
 SLIP Group Layer: Container layer acting as a folder for organizing and compositing child layers.
 """
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 from slip.layers.base_layer import BaseLayer, layer_dict
 from slip.layers.transform_layer import TransformLayer
@@ -20,7 +19,6 @@ class GroupLayer(TransformLayer):
     YAML_FIELDS = (
         Prop("layers", "list", [], "Child layers, topmost first, in the same format as an output's layers."),
         Prop("expanded", "bool", True, "Whether the group is unfolded in the Layer Hierarchy."),
-        Prop("is_expanded", "bool", True, "Older spelling of 'expanded'."),
     )
     ICON_NAME = "layer_group"
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>'
@@ -85,19 +83,6 @@ class GroupLayer(TransformLayer):
 
         return widget
 
-    def render(self, target: QImage, render_child_fn=None):
-        """Recursively render child layers into target, applying group transform hierarchy."""
-        if not self.layers or render_child_fn is None:
-            return
-
-        group_comp = QImage(target.width(), target.height(), QImage.Format_ARGB32_Premultiplied)
-        group_comp.fill(Qt.transparent)
-
-        for child in reversed(self.layers):
-            render_child_fn(child, group_comp)
-
-        self.draw_in_frame(target, group_comp)
-
     def clone(self) -> "GroupLayer":
         new_l = super().clone()
         new_l.is_expanded = self.is_expanded
@@ -115,7 +100,7 @@ class GroupLayer(TransformLayer):
 
     def update_from_dict(self, d: dict) -> bool:
         changed = super().update_from_dict(d)
-        new_exp = bool(d.get("expanded", d.get("is_expanded", True)))
+        new_exp = bool(d.get("expanded", True))
         if new_exp != self.is_expanded:
             self.is_expanded = new_exp
             changed = True

@@ -19,6 +19,8 @@ import numpy as np
 from dataclasses import dataclass
 from PySide6.QtGui import QImage
 
+from slip.layers.image_math import rec601_luma
+
 CHANNELS_OPTIONS: tuple[str, ...] = ("R", "RG", "RGB", "RGBA")
 BIT_DEPTH_OPTIONS: tuple[int, ...] = (8, 16, 32)
 COLOR_SPACE_OPTIONS: tuple[str, ...] = ("sRGB", "Linear")
@@ -105,4 +107,48 @@ def linear_to_srgb(x: np.ndarray) -> np.ndarray:
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(np.clip(x, 0.0, None), 1.0 / 2.4) - 0.055).astype(np.float32)
 
 
+def encode_output(rgba: np.ndarray, fmt: TextureFormat) -> QImage:
+    """Straight-alpha float RGBA (height, width, 4), top row first, in the declared storage
+    format: channel layout, color-space encoding, then quantization into its QImage container."""
+    if fmt.channels == "R":
+        luma = rec601_luma(rgba[:, :, :3])[..., None]
+        rgba = np.concatenate([luma, luma, luma, rgba[:, :, 3:4]], axis=-1)
+    elif fmt.channels == "RG":
+        zero = np.zeros_like(rgba[:, :, 2:3])
+        rgba = np.concatenate([rgba[:, :, 0:2], zero, rgba[:, :, 3:4]], axis=-1)
+    elif fmt.channels == "RGB":
+        opaque = np.ones_like(rgba[:, :, 3:4])
+        rgba = np.concatenate([rgba[:, :, :3], opaque], axis=-1)
 
+    if fmt.color_space == "Linear":  # the working space is sRGB
+        linear_rgb = srgb_to_linear(np.clip(rgba[:, :, :3], 0.0, 1.0))
+        rgba = np.concatenate([linear_rgb, rgba[:, :, 3:4]], axis=-1).astype(np.float32)
+
+    h, w = rgba.shape[0], rgba.shape[1]
+    qfmt = final_qimage_format(fmt)
+    F = QImage.Format
+    img = QImage(w, h, qfmt)
+
+    if fmt.bit_depth == 32:
+        arr = np.frombuffer(img.bits(), dtype=np.float32).reshape((h, w, 4))
+        arr[:] = np.clip(rgba, 0.0, 1.0)
+        return img
+
+    scale, dtype = (65535.0, np.uint16) if fmt.bit_depth == 16 else (255.0, np.uint8)
+    quant = np.clip(rgba * scale + 0.5, 0, scale).astype(dtype)
+
+    if qfmt in (F.Format_Grayscale8, F.Format_Grayscale16):
+        np.frombuffer(img.bits(), dtype=dtype).reshape((h, w))[:] = quant[:, :, 0]
+        return img
+
+    arr = np.frombuffer(img.bits(), dtype=dtype).reshape((h, w, 4))
+    if fmt.bit_depth == 16:
+        # RGBA64/RGBX64 store R,G,B,A in memory order (no little-endian reversal like
+        # the 32-bit ARGB containers). Qt ignores the X slot of RGBX64; write max.
+        arr[:, :, :3] = quant[:, :, :3]
+        arr[:, :, 3] = quant[:, :, 3] if qfmt == F.Format_RGBA64 else scale
+        return img
+
+    # Little-endian ARGB32/RGB32 containers store BGRA.
+    arr[:] = quant[:, :, [2, 1, 0, 3]]
+    return img

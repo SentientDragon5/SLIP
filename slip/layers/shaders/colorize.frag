@@ -1,5 +1,5 @@
 // SLIP Colorize Adjustment Shader.
-// Mirrors ColorizeLayer.apply(): blend toward the luminance-weighted tint color.
+// Blend toward the luminance-weighted tint color.
 
 uniform vec3 u_color;       // normalized target RGB
 uniform float u_strength;
@@ -10,9 +10,9 @@ vec4 process(vec4 color, vec2 uv) {
     float blend = u_strength * u_opacity;
     vec3 tinted = lum * u_color;
     return vec4(
-        quant8(color.r * (1.0 - blend) + tinted.r * blend),
-        quant8(color.g * (1.0 - blend) + tinted.g * blend),
-        quant8(color.b * (1.0 - blend) + tinted.b * blend),
+        color.r * (1.0 - blend) + tinted.r * blend,
+        color.g * (1.0 - blend) + tinted.g * blend,
+        color.b * (1.0 - blend) + tinted.b * blend,
         color.a
     );
 }

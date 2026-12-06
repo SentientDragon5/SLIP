@@ -5,9 +5,8 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor
 
-from helpers import image_array
+from helpers import assert_matches_golden, image_array, render
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.layers import create_layer_from_dict
 from slip.layers.draw import DrawLayer
 from slip.layers.draw.pixels import TILE_SIZE, PixelTiles, Stroke, disk_footprint, flood_mask, line_points, stamp_mask
@@ -21,8 +20,8 @@ def paint_dot(layer: DrawLayer, x: int, y: int, size: int = 1, color=WHITE) -> S
     return stroke
 
 
-def render(layers, size=(40, 30)):
-    return image_array(SlipRenderer.render(RenderSpec.from_layers(layers, *size), include_background=False))
+def render_pixels(layers, size=(40, 30)):
+    return image_array(render(RenderSpec.from_layers(layers, *size)))
 
 
 # --- Geometry ----------------------------------------------------------------------
@@ -154,9 +153,9 @@ def test_pixels_render_in_layer_space_and_past_the_frame():
     layer.pin_frame(40, 30)
     paint_dot(layer, 0, 0, color=RED)
     paint_dot(layer, 45, 5, color=RED)  # past the frame's right edge
-    assert tuple(render([layer])[0, 0]) == (0, 0, 255, 255)
+    assert tuple(render_pixels([layer])[0, 0]) == (0, 0, 255, 255)
     layer.x = -10.0  # moving the layer brings the far pixel into view
-    pixels = render([layer])
+    pixels = render_pixels([layer])
     assert tuple(pixels[5, 35]) == (0, 0, 255, 255) and pixels[0, 0, 3] == 0
 
 
@@ -164,23 +163,20 @@ def test_resizing_the_canvas_does_not_move_the_drawing_off_its_frame():
     layer = DrawLayer()
     layer.pin_frame(40, 30)
     paint_dot(layer, 0, 0, color=RED)
-    bigger = render([layer], size=(60, 50))
+    bigger = render_pixels([layer], size=(60, 50))
     assert tuple(bigger[10, 10]) == (0, 0, 255, 255)  # still the frame's top left, frame centered
 
 
-def test_draw_layer_matches_on_the_gpu():
-    from test_gpu_parity import GpuRenderer_render, _gpu_available
-
-    if not _gpu_available():
-        pytest.skip("no usable ModernGL context")
+def test_draw_layer_renders():
     layer = DrawLayer()
     layer.pin_frame(40, 30)
-    paint_dot(layer, 3, 4, size=5, color=RED)
-    paint_dot(layer, 70, -9, size=3)
-    layer.x, layer.rotation = -30.0, 10.0
+    paint_dot(layer, 10, 8, size=5, color=RED)
+    paint_dot(layer, 45, 20, size=3)  # past the frame's right edge, brought into view by the move
+    layer.x, layer.rotation = -10.0, 10.0
     spec = RenderSpec.from_layers([layer], 40, 30)
-    diff = np.abs(image_array(SlipRenderer.render(spec)).astype(int) - image_array(GpuRenderer_render(spec)).astype(int))
-    assert diff.max() <= 2
+    image = render(spec)
+    assert image_array(image)[..., 3].astype(bool).sum() > 20  # both dots on the canvas
+    assert_matches_golden(image)
 
 
 # --- Canvas tools -------------------------------------------------------------------------
@@ -273,7 +269,7 @@ def test_alt_click_picks_the_composited_color(painting_window, qapp):
     state.set_foreground(RED)
     drag(window, [(8, 8)])
     # The composite the canvas shows, rendered here rather than waiting for the render thread.
-    window.canvas._last_composite_img = SlipRenderer.render(RenderSpec.from_layers(window.layer_tree.root_layers, 64, 48))
+    window.canvas._last_composite_img = render(RenderSpec.from_layers(window.layer_tree.root_layers, 64, 48))
     state.set_foreground(WHITE)
     drag(window, [(20, 20)], Qt.AltModifier)  # transparent: keeps the color
     assert state.foreground.name() == "#ffffff"

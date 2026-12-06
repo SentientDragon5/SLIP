@@ -3,7 +3,7 @@ SLIP Import Layer: Raster image layer with file metadata and modular loader for 
 """
 
 import os
-from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QFileDialog
 from slip.layers.transform_layer import TransformLayer
 from slip.core.image_loader import ImageLoader
@@ -18,7 +18,6 @@ class ImportLayer(TransformLayer):
     PAIR_FIELDS = {**TransformLayer.PAIR_FIELDS, "size": ("width", "height")}
     YAML_FIELDS = (
         Prop("path", "text", "", "Image file to load, relative to the project or absolute."),
-        Prop("file_path", "text", "", "Older spelling of 'path'."),
         Prop("size", "vector2", [0, 0], "Drawn size in pixels as [w, h] (the image resamples to it); "
              "left out, the image's own size."),
     )
@@ -107,7 +106,7 @@ class ImportLayer(TransformLayer):
 
     def update_from_dict(self, d: dict) -> bool:
         changed = super().update_from_dict(d)
-        new_path = d.get("path", d.get("file_path", None))
+        new_path = d.get("path")
         if new_path and new_path != self.file_path and os.path.isfile(new_path):
             self.file_path = new_path
             cached = ImageLoader.instance().get_cached(new_path)
@@ -139,7 +138,7 @@ class ImportLayer(TransformLayer):
 
     @classmethod
     def from_dict(cls, d: dict) -> "ImportLayer":
-        path = d.get("path", d.get("file_path", ""))
+        path = d.get("path", "")
         name = d.get("name", None)
         layer = cls(file_path=path, name=name)
         layer.update_from_dict(d)

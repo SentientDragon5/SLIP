@@ -6,10 +6,7 @@ for TransformLayer instances, fully synchronized with the Inspector and YAML Tex
 
 import math
 from PySide6.QtCore import Qt, QRectF, QPointF, QLineF
-from PySide6.QtGui import (
-    QTransform, QPainter, QColor, QPen, QBrush, QPolygonF,
-    QPainterPath, QCursor
-)
+from PySide6.QtGui import QTransform, QPainter, QColor, QPen, QBrush, QPolygonF
 from PySide6.QtWidgets import QGraphicsItem
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.context_hints import CANVAS_HINTS, show_hints

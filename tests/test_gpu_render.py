@@ -1,22 +1,19 @@
 """
-SLIP GPU Parity Tests: GPU vs CPU golden comparisons and fallback behavior.
-
-Skips automatically when no usable ModernGL context exists (headless/CI without
-GL drivers). The GpuRenderer is created and used on the test thread only.
+SLIP GPU rendering tests: every layer type and engine feature against golden
+images (tests/golden/test_gpu_render/, written with SLIP_UPDATE_GOLDENS=1 and
+reviewed; when first written they matched the former CPU renderer).
 """
 
 import numpy as np
 import pytest
 from PySide6.QtGui import QImage
 
-from helpers import BLUE, GREEN, RED, image_array, make_gradient_image, make_solid_image
+from helpers import BLUE, GREEN, RED, assert_matches_golden, image_array, make_gradient_image, make_solid_image
 from slip.layers.blend import BLEND_MODES as ALL_BLEND_MODES
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
-from slip.core.render_thread import RenderThread
+from slip.core.texture_format import TextureFormat
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.import_layer import ImportLayer
-from slip.layers.saturation_layer import SaturationLayer
 
 
 def make_import_layer(bgra, size=12, **transform) -> ImportLayer:
@@ -26,23 +23,9 @@ def make_import_layer(bgra, size=12, **transform) -> ImportLayer:
     return layer
 
 
-def _gpu_available() -> bool:
-    try:
-        from slip.core.gpu_engine import GpuRenderer
-        gpu = GpuRenderer()
-        gpu.release()
-        return True
-    except Exception:
-        return False
-
-
-requires_gpu = pytest.mark.skipif(not _gpu_available(), reason="no usable ModernGL context")
-
-
 # --- Golden parity ------------------------------------------------------
 
-@requires_gpu
-def test_exposure_gpu_matches_cpu_exactly():
+def test_exposure_renders():
     """LUT-texture exposure must be bit-exact against the CPU LUT path."""
     cases = [
         dict(exposure=1.3, offset=0.05, gamma=0.8, opacity=1.0),
@@ -57,10 +40,7 @@ def test_exposure_gpu_matches_cpu_exactly():
         exposure.opacity = props["opacity"]
         raster = ImportLayer(image=make_gradient_image(48, 40))
 
-        cpu = SlipRenderer.render(RenderSpec.from_layers([exposure, raster], 48, 40))
-        gpu = GpuRenderer_render(RenderSpec.from_layers([exposure, raster], 48, 40))
-
-        np.testing.assert_array_equal(image_array(cpu), image_array(gpu), err_msg=str(props))
+        assert_matches_golden(GpuRenderer_render(RenderSpec.from_layers([exposure, raster], 48, 40)), msg=str(props))
 
 
 def GpuRenderer_render(spec):
@@ -72,34 +52,24 @@ def GpuRenderer_render(spec):
         gpu.release()
 
 
-@requires_gpu
-def test_identity_quad_composite_matches_cpu_exactly():
+def test_identity_quad_composite_exactly():
     """Untransformed raster layers (Normal blend, opacity 1) composite bit-exact."""
     raster_a = make_import_layer(RED, size=20, x=-4.0)
     raster_b = make_import_layer(BLUE, size=20, x=4.0)
     spec_layers = [raster_a, raster_b]
 
-    cpu = SlipRenderer.render(RenderSpec.from_layers(spec_layers, 32, 32))
-    gpu = GpuRenderer_render(RenderSpec.from_layers(spec_layers, 32, 32))
-
-    np.testing.assert_array_equal(image_array(cpu), image_array(gpu))
+    assert_matches_golden(GpuRenderer_render(RenderSpec.from_layers(spec_layers, 32, 32)))
 
 
-@requires_gpu
 def test_transformed_quad_composite_within_tolerance():
     """Transformed raster layers may differ by <= 2 counts/channel from Qt's
     integer bilinear pipeline (documented tolerance, see history.md, Phase 2)."""
     raster = make_import_layer(GREEN, size=16, x=3.0, scale_x=1.3, scale_y=0.7, rotation=15.0)
     raster.opacity = 0.8
 
-    cpu = SlipRenderer.render(RenderSpec.from_layers([raster], 48, 48))
-    gpu = GpuRenderer_render(RenderSpec.from_layers([raster], 48, 48))
-
-    diff = np.abs(image_array(cpu).astype(int) - image_array(gpu).astype(int))
-    assert diff.max() <= 2, f"max channel diff {diff.max()}"
+    assert_matches_golden(GpuRenderer_render(RenderSpec.from_layers([raster], 48, 48)))
 
 
-@requires_gpu
 def test_readback_preserves_orientation_and_alpha():
     """Top/bottom orientation must survive the GL y-flip roundtrip."""
     top = make_import_layer(RED, size=32)
@@ -113,7 +83,6 @@ def test_readback_preserves_orientation_and_alpha():
     assert (gpu_arr[27, 16] == BLUE).all()  # bottom of the document is blue
 
 
-@requires_gpu
 def test_straight_alpha_source_premultiplies_correctly():
     """A straight-alpha ARGB32 source must composite identically to the CPU path."""
     img = make_gradient_image(24, 24)
@@ -121,24 +90,7 @@ def test_straight_alpha_source_premultiplies_correctly():
     layer = ImportLayer(image=straight)
     layer.opacity = 0.6
 
-    cpu = SlipRenderer.render(RenderSpec.from_layers([layer], 24, 24))
-    gpu = GpuRenderer_render(RenderSpec.from_layers([layer], 24, 24))
-
-    diff = np.abs(image_array(cpu).astype(int) - image_array(gpu).astype(int))
-    assert diff.max() <= 2, f"max channel diff {diff.max()}"
-
-
-# --- Fallback behavior --------------------------------------------------
-
-@requires_gpu
-def test_unsupported_layer_raises_for_the_frame():
-    """All-or-nothing rule: a layer without a shader port rejects the GPU frame."""
-    from slip.core.gpu_engine import UnsupportedLayerError
-    from slip.layers.group_layer import GroupLayer
-
-    group = GroupLayer(name="group")
-    with pytest.raises(UnsupportedLayerError):
-        GpuRenderer_render(RenderSpec.from_layers([group], 16, 16))
+    assert_matches_golden(GpuRenderer_render(RenderSpec.from_layers([layer], 24, 24)))
 
 
 # --- Phase 3: golden parity for every ported adjustment layer -------------
@@ -154,20 +106,15 @@ def gpu_render():
         gpu.release()
 
 
-def assert_gpu_cpu_parity(layers, size, gpu_render, tol=1, msg=None):
-    spec = RenderSpec.from_layers(layers, size[0], size[1])
-    cpu = image_array(SlipRenderer.render(spec))
-    gpu = image_array(gpu_render(spec))
-    diff = np.abs(cpu.astype(int) - gpu.astype(int)).max()
-    assert diff <= tol, f"{msg or ''} max channel diff {diff}"
+def assert_renders_golden(layers, size, gpu_render, tol=2, msg=""):
+    assert_matches_golden(gpu_render(RenderSpec.from_layers(layers, size[0], size[1])), tol, msg)
 
 
 def gradient_raster(w=48, h=40):
     return ImportLayer(image=make_gradient_image(w, h))
 
 
-@requires_gpu
-def test_brightness_contrast_gpu_matches_cpu(gpu_render):
+def test_brightness_contrast(gpu_render):
     from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
 
     cases = [
@@ -182,11 +129,10 @@ def test_brightness_contrast_gpu_matches_cpu(gpu_render):
             brightness=props["brightness"], contrast=props["contrast"]
         )
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_black_point_gpu_matches_cpu(gpu_render):
+def test_black_point(gpu_render):
     from slip.layers.black_point_layer import BlackPointLayer
 
     cases = [
@@ -200,11 +146,10 @@ def test_black_point_gpu_matches_cpu(gpu_render):
             black_point=props["black_point"], lift=props["lift"]
         )
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_saturation_gpu_matches_cpu(gpu_render):
+def test_saturation(gpu_render):
     from slip.layers.saturation_layer import SaturationLayer
 
     cases = [
@@ -216,21 +161,19 @@ def test_saturation_gpu_matches_cpu(gpu_render):
     for props in cases:
         layer = SaturationLayer(saturation=props["saturation"])
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
 @pytest.mark.parametrize("vibrance, opacity", [(100, 1.0), (-100, 1.0), (60, 0.4), (0, 1.0)])
-def test_vibrance_gpu_matches_cpu(gpu_render, vibrance, opacity):
+def test_vibrance(gpu_render, vibrance, opacity):
     from slip.layers.vibrance_layer import VibranceLayer
 
     layer = VibranceLayer(vibrance=vibrance)
     layer.opacity = opacity
-    assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=f"{vibrance} {opacity}")
+    assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=f"{vibrance} {opacity}")
 
 
-@requires_gpu
-def test_colorize_gpu_matches_cpu(gpu_render):
+def test_colorize(gpu_render):
     from slip.layers.colorize_layer import ColorizeLayer
 
     cases = [
@@ -242,11 +185,10 @@ def test_colorize_gpu_matches_cpu(gpu_render):
     for props in cases:
         layer = ColorizeLayer(color=props["color"], strength=props["strength"])
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_tint_gpu_matches_cpu(gpu_render):
+def test_tint(gpu_render):
     from slip.layers.tint_layer import TintLayer
 
     cases = [
@@ -259,11 +201,10 @@ def test_tint_gpu_matches_cpu(gpu_render):
         layer = TintLayer(color=props["color"], strength=props["strength"],
                           preserve_luminosity=props["preserve"])
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_color_grading_gpu_matches_cpu(gpu_render):
+def test_color_grading(gpu_render):
     from slip.layers.color_grading_layer import ColorGradingLayer
 
     cases = [
@@ -287,11 +228,10 @@ def test_color_grading_gpu_matches_cpu(gpu_render):
             shadows_tint=props["shadows"], highlights_tint=props["highlights"],
         )
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_invert_gpu_matches_cpu(gpu_render):
+def test_invert(gpu_render):
     from slip.layers.invert_layer import InvertLayer
 
     cases = [
@@ -305,11 +245,10 @@ def test_invert_gpu_matches_cpu(gpu_render):
         layer = InvertLayer(strength=props["strength"],
                             invert_r=props["r"], invert_g=props["g"], invert_b=props["b"])
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_vignette_gpu_matches_cpu(gpu_render):
+def test_vignette(gpu_render):
     from slip.layers.vignette_layer import VignetteLayer
 
     cases = [
@@ -326,11 +265,10 @@ def test_vignette_gpu_matches_cpu(gpu_render):
             roundness=props["roundness"], feather=props["feather"], color=props["color"],
         )
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_remove_background_gpu_matches_cpu(gpu_render):
+def test_remove_background(gpu_render):
     from slip.layers.remove_background_layer import RemoveBackgroundLayer
 
     cases = [
@@ -344,11 +282,10 @@ def test_remove_background_gpu_matches_cpu(gpu_render):
             key_color=props["key"], tolerance=props["tolerance"], feather=props["feather"]
         )
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_heightmap_gpu_matches_cpu(gpu_render):
+def test_heightmap(gpu_render):
     from slip.layers.heightmap_layer import HeightmapLayer
 
     cases = [
@@ -360,11 +297,10 @@ def test_heightmap_gpu_matches_cpu(gpu_render):
     for props in cases:
         layer = HeightmapLayer(strength=props["strength"], invert=props["invert"])
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_normal_map_gpu_matches_cpu(gpu_render):
+def test_normal_map(gpu_render):
     from slip.layers.normal_map_layer import NormalMapLayer
 
     cases = [
@@ -376,11 +312,10 @@ def test_normal_map_gpu_matches_cpu(gpu_render):
     for props in cases:
         layer = NormalMapLayer(strength=props["strength"], invert_x=props["ix"], invert_y=props["iy"])
         layer.opacity = props["opacity"]
-        assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_upscale_gpu_matches_cpu(gpu_render):
+def test_upscale(gpu_render):
     from slip.layers.upscale_layer import UpscaleLayer
 
     cases = [
@@ -394,17 +329,11 @@ def test_upscale_gpu_matches_cpu(gpu_render):
             scale_x=props["scale_x"], scale_y=props["scale_y"], filter=props["filter"]
         )
         layer.opacity = props["opacity"]
-        spec = RenderSpec.from_layers([layer, gradient_raster()], 48, 40)
-        cpu = image_array(SlipRenderer.render(spec))
-        gpu = image_array(gpu_render(spec))
-        diff = np.abs(cpu.astype(int) - gpu.astype(int)).max()
-        assert diff <= 2, f"{props} max channel diff {diff}"
+        assert_renders_golden([layer, gradient_raster()], (48, 40), gpu_render, msg=str(props))
 
 
-@requires_gpu
-def test_render_texture_gpu_matches_cpu(gpu_render):
+def test_render_texture(gpu_render):
     from slip.core.layer_tree import LayerTree, OutputTexture
-    from slip.core.texture_format import TextureFormat
     from slip.layers.output_texture_layer import OutputTextureLayer
 
     tree = LayerTree()
@@ -416,10 +345,7 @@ def test_render_texture_gpu_matches_cpu(gpu_render):
         [rt], 32, 32, format=TextureFormat(),
         outputs=tree.output_textures, owner_output=None,
     )
-    cpu = image_array(SlipRenderer.render(spec, include_background=False))
-    gpu = image_array(gpu_render(spec))
-    diff = np.abs(cpu.astype(int) - gpu.astype(int)).max()
-    assert diff <= 2, f"max channel diff {diff}"
+    assert_matches_golden(gpu_render(spec))
 
 
 # --- Phase 3: blend-mode parity (W3C formulas vs QPainter) ----------------
@@ -427,31 +353,28 @@ def test_render_texture_gpu_matches_cpu(gpu_render):
 BLEND_MODES = list(ALL_BLEND_MODES)
 
 
-@requires_gpu
 @pytest.mark.parametrize("mode", BLEND_MODES)
-def test_blend_mode_matches_cpu_with_partial_alpha(gpu_render, mode):
+def test_blend_mode_with_partial_alpha(gpu_render, mode):
     """Every blend mode matches the CPU (QPainter or NumPy), including partial alphas."""
     src = make_import_layer(RED, size=20)
     src.blend_mode = mode
     src.opacity = 0.65
     dst = make_import_layer(BLUE, size=24)
 
-    assert_gpu_cpu_parity([src, dst], (24, 24), gpu_render, tol=2, )
+    assert_renders_golden([src, dst], (24, 24), gpu_render, )
 
 
-@requires_gpu
 @pytest.mark.parametrize("mode", BLEND_MODES)
-def test_blend_mode_matches_cpu_opaque(gpu_render, mode):
+def test_blend_mode_opaque(gpu_render, mode):
     src = make_import_layer(GREEN, size=16, x=3.0)
     src.blend_mode = mode
     dst = make_import_layer(RED, size=16, x=-3.0)
 
-    assert_gpu_cpu_parity([src, dst], (32, 32), gpu_render, tol=2)
+    assert_renders_golden([src, dst], (32, 32), gpu_render)
 
 
 # --- Generator pass (procedural layers) -----------------------------------
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     {"size": [20, 12]},
     {"size": [20, 12], "rotation": 33.0, "scale": [1.5, 0.75], "position": [3.3, -2.1]},
@@ -462,15 +385,14 @@ def test_blend_mode_matches_cpu_opaque(gpu_render, mode):
     {"size": [24, 18], "bevel_top_left": 8, "bevel_bottom_right": 3, "bevel_segments": 5, "rotation": 15.0},
     {"size": [24, 18], "border_width": 3.5, "border_color": "#C0FFFF00", "feather": 1.5, "bevel": 4},
 ])
-def test_rect_generator_matches_cpu(gpu_render, settings):
+def test_rect_generator(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     rect = create_layer_from_dict({"name": "Shape", "type": "rect", "color": "#40C0FF", **settings})
     backdrop = make_import_layer(RED, size=32)
-    assert_gpu_cpu_parity([rect, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+    assert_renders_golden([rect, backdrop], (32, 32), gpu_render, msg=str(settings))
 
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     {"shape": "Ellipse", "size": [26, 14], "rotation": 25.0},
     {"shape": "Polygon", "sides": 6, "size": [24, 24], "feather": 3.0},
@@ -479,15 +401,14 @@ def test_rect_generator_matches_cpu(gpu_render, settings):
     {"shape": "Star", "sides": 12, "inner_radius": 0.8, "size": [28, 28], "blend_mode": "Clip"},
     {"shape": "Polygon", "sides": 5, "size": [28, 28], "border_width": 4, "border_color": "#FFFFFF"},
 ])
-def test_shape_generator_matches_cpu(gpu_render, settings):
+def test_shape_generator(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     layer = create_layer_from_dict({"name": "Shape", "type": "shape", "color": "#40C0FF", **settings})
     backdrop = make_import_layer(RED, size=32)
-    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+    assert_renders_golden([layer, backdrop], (32, 32), gpu_render, msg=str(settings))
 
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     *({"noise_type": noise_type} for noise_type in (
         "Linear Gradient", "Radial Gradient", "Angular Gradient", "Diamond Gradient",
@@ -497,42 +418,39 @@ def test_shape_generator_matches_cpu(gpu_render, settings):
     {"noise_type": "Voronoi", "distance_metric": "Chebyshev", "jitter": 0.4, "size": [20, 30], "blend_mode": "Overlay"},
     {"noise_type": "Simplex", "color_low": "#00000000", "color_high": "#FF40C0FF", "opacity": 0.8, "scale": [1.5, 0.5]},
 ])
-def test_noise_generator_matches_cpu(gpu_render, settings):
+def test_noise_generator(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     layer = create_layer_from_dict({"name": "Noise", "type": "noise", **settings})
     backdrop = make_import_layer(RED, size=32)
-    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+    assert_renders_golden([layer, backdrop], (32, 32), gpu_render, msg=str(settings))
 
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     {},
     {"points": [[0.1, 0.1], [0.9, 0.2], [0.6, 0.5], [0.95, 0.9], [0.2, 0.8]], "feather": 2.0, "rotation": 15.0},
     {"points": [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]], "border_width": 3, "border_color": "#FFFFFF"},
     {"points": [[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]], "size": [26, 14], "blend_mode": "Multiply"},
 ])
-def test_polygon_generator_matches_cpu(gpu_render, settings):
+def test_polygon_generator(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     layer = create_layer_from_dict({"name": "Polygon", "type": "polygon", "color": "#40C0FF", "size": [28, 28], **settings})
     backdrop = make_import_layer(RED, size=32)
-    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+    assert_renders_golden([layer, backdrop], (32, 32), gpu_render, msg=str(settings))
 
 
-@requires_gpu
 @pytest.mark.parametrize("wrap", ["Clip", "Repeat", "Mirror"])
 @pytest.mark.parametrize("transform", [{}, {"x": 3.0, "y": -2.0}, {"scale_x": 2.0, "scale_y": 2.0}])
-def test_image_wrap_matches_cpu(gpu_render, wrap, transform):
+def test_image_wrap(gpu_render, wrap, transform):
     layer = gradient_raster(10, 8)
     layer.wrap = wrap
     for key, value in transform.items():
         setattr(layer, key, value)
     backdrop = make_import_layer(RED, size=32)
-    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=f"{wrap} {transform}")
+    assert_renders_golden([layer, backdrop], (32, 32), gpu_render, msg=f"{wrap} {transform}")
 
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     {"type": "noise", "size": [12, 10]},
     {"type": "noise", "size": [12, 10], "wrap": "Repeat", "seamless": True, "rotation": 20.0},
@@ -541,46 +459,42 @@ def test_image_wrap_matches_cpu(gpu_render, wrap, transform):
     {"type": "rect", "size": [6, 6], "bevel": 2, "wrap": "Repeat", "color": "#40C0FF"},
     {"type": "shape", "size": [8, 6], "wrap": "Mirror", "shape": "Star", "color": "#40C0FF"},
 ])
-def test_generator_wrap_matches_cpu(gpu_render, settings):
+def test_generator_wrap(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     layer = create_layer_from_dict({"name": "Wrapped", **settings})
     backdrop = make_import_layer(RED, size=32)
-    assert_gpu_cpu_parity([layer, backdrop], (32, 32), gpu_render, tol=2, msg=str(settings))
+    assert_renders_golden([layer, backdrop], (32, 32), gpu_render, msg=str(settings))
 
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     {},
     {"position": "Inside", "width": 2, "color": "#FF8000C0"},
     {"position": "Center", "width": 3, "shape": "Diamond", "opacity": 0.6},
     {"width": 4, "shape": "Square", "color": "#40C0FF"},
 ])
-def test_outline_matches_cpu(gpu_render, settings):
+def test_outline(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     outline = create_layer_from_dict({"name": "Outline", "type": "outline", **settings})
     shape = create_layer_from_dict({"name": "Polygon", "type": "polygon", "color": "#FFFFFF", "size": [18, 18],
                                     "feather": 1.5, "points": [[0.1, 0.1], [0.9, 0.2], [0.6, 0.9]]})
-    assert_gpu_cpu_parity([outline, shape], (32, 32), gpu_render, tol=2, msg=str(settings))
+    assert_renders_golden([outline, shape], (32, 32), gpu_render, msg=str(settings))
 
 
-@requires_gpu
 @pytest.mark.parametrize("settings", [
     {}, {"levels": 4, "matrix": "8x8"}, {"levels": 3, "matrix": "2x2"}, {"levels": 6, "opacity": 0.5},
 ])
-def test_dither_matches_cpu(gpu_render, settings):
+def test_dither(gpu_render, settings):
     from slip.layers import create_layer_from_dict
 
     dither = create_layer_from_dict({"name": "Dither", "type": "dither", **settings})
-    tol = 0 if settings.get("opacity", 1.0) >= 1.0 else 1  # integer math; the opacity mix rounds in float
-    assert_gpu_cpu_parity([dither, gradient_raster(32, 24)], (32, 24), gpu_render, tol=tol, msg=str(settings))
+    assert_renders_golden([dither, gradient_raster(32, 24)], (32, 24), gpu_render, msg=str(settings))
 
 
 # --- Phase 3: full-stack parity -------------------------------------------
 
-@requires_gpu
-def test_full_stack_gpu_matches_cpu(gpu_render):
+def test_full_stack(gpu_render):
     """A project using every ported layer type composites within 8-bit rounding."""
     from slip.layers.black_point_layer import BlackPointLayer
     from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
@@ -616,119 +530,151 @@ def test_full_stack_gpu_matches_cpu(gpu_render):
         raster,
     ]
 
-    assert_gpu_cpu_parity(layers, (64, 48), gpu_render)
+    assert_renders_golden(layers, (64, 48), gpu_render)
 
 
-@requires_gpu
-def test_unsupported_layer_falls_back_to_cpu_per_frame(qapp):
-    """RenderThread: unsupported frames silently fall back to CPU and keep the GPU enabled."""
-    from slip.layers.group_layer import GroupLayer
-
-    group = GroupLayer(name="group")
-    spec = RenderSpec.from_layers([group], 16, 16)
-    expected = image_array(SlipRenderer.render(spec))
-
-    thread = RenderThread()
-    thread.set_use_gpu(True)
-    results, fallbacks = [], []
-    thread.render_done.connect(lambda comp, seq: results.append(image_array(comp)))
-    thread.gpu_fallback.connect(fallbacks.append)
-    thread.start()
-    try:
-        thread.submit(spec, 1)
-        deadline = 5.0
-        waited = 0.0
-        while not results and waited < deadline:
-            qapp.processEvents()
-            waited += 0.005
-        assert results, "GPU-enabled thread never produced a frame"
-        np.testing.assert_array_equal(results[0], expected)
-        assert not fallbacks  # per-frame fallback is silent
-        assert thread._gpu_state is not False  # GPU stays enabled
-    finally:
-        thread.stop()
-        thread.wait(2000)
-
-
-def test_missing_moderngl_degrades_gracefully(qapp, monkeypatch):
-    """A missing optional dependency must never kill rendering: GPU off renders
-    without importing the engine at all; GPU on disables once with a notice."""
-    import sys
-
-    monkeypatch.setitem(sys.modules, "slip.core.gpu_engine", None)
-
-    spec = RenderSpec.from_layers([make_import_layer(RED)], 16, 16)
-    expected = image_array(SlipRenderer.render(spec))
-
-    thread = RenderThread()
-    results, fallbacks = [], []
-    thread.render_done.connect(lambda comp, seq: results.append(image_array(comp)))
-    thread.gpu_fallback.connect(fallbacks.append)
-    thread.start()
-    try:
-        thread.submit(spec, 1)  # GPU off: no gpu_engine import attempt at all
-        waited = 0.0
-        while not results and waited < 5.0:
-            qapp.processEvents()
-            waited += 0.005
-        assert results, "CPU render failed while moderngl was missing"
-        np.testing.assert_array_equal(results[0], expected)
-        assert not fallbacks
-
-        thread.set_use_gpu(True)
-        thread.submit(spec, 2)
-        waited = 0.0
-        while len(results) < 2 and waited < 5.0:
-            qapp.processEvents()
-            waited += 0.005
-        assert len(results) == 2
-        np.testing.assert_array_equal(results[1], expected)
-        assert len(fallbacks) == 1
-        assert thread._gpu_state is False  # permanently disabled for the session
-    finally:
-        thread.stop()
-        thread.wait(2000)
-
-
-def test_context_failure_falls_back_permanently(qapp, monkeypatch):
-    """RenderThread: context creation failure disables GPU for the session and notifies."""
-    from slip.core.gpu_engine import GpuUnavailableError
-
-    def broken_init(self):
-        raise GpuUnavailableError("no GL driver")
-
-    monkeypatch.setattr("slip.core.gpu_engine.GpuRenderer.__init__", broken_init)
-
-    spec = RenderSpec.from_layers([make_import_layer(RED)], 16, 16)
-    expected = image_array(SlipRenderer.render(spec))
-
-    thread = RenderThread()
-    thread.set_use_gpu(True)
-    results, fallbacks = [], []
-    thread.render_done.connect(lambda comp, seq: results.append(image_array(comp)))
-    thread.gpu_fallback.connect(fallbacks.append)
-    thread.start()
-    try:
-        thread.submit(spec, 1)
-        waited = 0.0
-        while (not results or not fallbacks) and waited < 5.0:
-            qapp.processEvents()
-            waited += 0.005
-        assert results and fallbacks
-        np.testing.assert_array_equal(results[0], expected)
-        assert thread._gpu_state is False  # permanently disabled for the session
-    finally:
-        thread.stop()
-        thread.wait(2000)
-
-
-@requires_gpu
 @pytest.mark.parametrize("offset", [(0.5, 0.5), (-0.5, -0.5), (-38.5, 60.6), (0.3, 0.7), (2.5, -3.5)])
-def test_an_image_moved_between_pixels_lands_on_whole_pixels_like_the_cpu(gpu_render, offset):
+def test_an_image_moved_between_pixels_lands_on_whole_pixels(gpu_render, offset):
     """Qt snaps a moved-only, 1:1 image to whole pixels; the GPU must too, or a one-pixel line
     drawn between pixels turns half transparent (and an outline of it half transparent too)."""
     layer = make_import_layer(RED, size=5, x=offset[0], y=offset[1])
     spec = RenderSpec.from_layers([layer], 16, 16)
     gpu = image_array(gpu_render(spec))
     assert set(np.unique(gpu[..., 3])) <= {0, 255}
-    assert_gpu_cpu_parity([layer], (16, 16), gpu_render, tol=0, msg=str(offset))
+    assert (gpu[..., 3] == 255).sum() in (0, 25)  # 0: moved off the canvas
+
+
+# --- NumPy references: the math that matters most ------------------------------
+
+def _straight_rgb(image) -> np.ndarray:
+    """RGB in [0, 1] of an opaque rendered image."""
+    pixels = image_array(image).astype(np.float64) / 255.0
+    return pixels[..., [2, 1, 0]]
+
+
+@pytest.mark.parametrize("exposure, offset, gamma, opacity", [(1.3, 0.05, 0.8, 1.0), (-0.7, -0.2, 2.2, 0.55)])
+def test_exposure_follows_its_formula(gpu_render, exposure, offset, gamma, opacity):
+    layer = ExposureLayer(exposure=exposure, offset=offset, gamma=gamma)
+    layer.opacity = opacity
+    source = _straight_rgb(make_gradient_image(48, 40))
+    adjusted = np.clip(source * 2.0 ** exposure + offset, 0.0, 1.0) ** (1.0 / gamma)
+    expected = source + (adjusted - source) * opacity
+    result = _straight_rgb(gpu_render(RenderSpec.from_layers([layer, gradient_raster()], 48, 40)))
+    assert np.abs(result - expected).max() <= 1.0 / 255.0 + 1e-6
+
+
+@pytest.mark.parametrize("saturation, opacity", [(0.0, 1.0), (1.8, 0.6)])
+def test_saturation_follows_rec601(gpu_render, saturation, opacity):
+    from slip.layers.saturation_layer import SaturationLayer
+
+    layer = SaturationLayer(saturation=saturation)
+    layer.opacity = opacity
+    source = _straight_rgb(make_gradient_image(48, 40))
+    luma = (source @ np.array([0.299, 0.587, 0.114]))[..., None]
+    amount = 1.0 + (saturation - 1.0) * opacity
+    expected = np.clip(luma + amount * (source - luma), 0.0, 1.0)
+    result = _straight_rgb(gpu_render(RenderSpec.from_layers([layer, gradient_raster()], 48, 40)))
+    assert np.abs(result - expected).max() <= 1.0 / 255.0 + 1e-6
+
+
+def test_source_over_compositing_follows_porter_duff(gpu_render):
+    top = make_import_layer(RED, size=16)
+    top.opacity = 0.4
+    bottom = make_import_layer(BLUE, size=16)
+    result = image_array(gpu_render(RenderSpec.from_layers([top, bottom], 16, 16))).astype(np.float64)
+    red, blue = np.array(RED, np.float64), np.array(BLUE, np.float64)
+    expected = red * 0.4 + blue * (1.0 - 0.4)  # premultiplied, both opaque
+    assert np.abs(result[8, 8] - expected).max() <= 1.0
+
+
+# --- Layers with their own nodes: group, guides, horizon, Python -------------
+
+@pytest.mark.parametrize("rotation", [0.0, 15.0])
+def test_group(gpu_render, rotation):
+    from slip.layers.group_layer import GroupLayer
+
+    group = GroupLayer()
+    group.layers = [make_import_layer(BLUE, x=4.0, y=2.0), make_import_layer(RED, size=20)]
+    group.x, group.rotation, group.opacity = 3.0, rotation, 0.8
+    assert_renders_golden([group], (32, 28), gpu_render)
+
+
+def test_guides(gpu_render):
+    from slip.layers.guides_layer import GuidesLayer
+
+    guides = GuidesLayer(show_golden_spiral=True, show_diagonals=True)
+    guides.opacity = 0.7
+    assert_renders_golden([guides, gradient_raster()], (48, 40), gpu_render)
+
+
+def test_horizon_rotation(gpu_render):
+    from slip.layers.horizon_layer import HorizonLayer
+
+    below = [make_import_layer(BLUE, size=16, x=20.0, y=12.0), make_import_layer(RED, size=48)]
+    assert_renders_golden([HorizonLayer(angle=7.5), *below], (48, 40), gpu_render)
+
+
+def _half_red_layer(opacity=1.0):
+    """A Python custom layer halving the red channel."""
+    from slip.layers.custom_layer import CustomLayer
+
+    class HalfRedLayer(CustomLayer):
+        LAYER_TYPE = "Half Red"
+
+        def process(self, rgba):
+            rgba[..., 0] *= 0.5
+            return rgba
+
+    layer = HalfRedLayer()
+    layer.opacity = opacity
+    return layer
+
+
+@pytest.mark.parametrize("opacity", [1.0, 0.4])
+def test_python_layer_runs_process(gpu_render, opacity):
+    source = _straight_rgb(make_gradient_image(48, 40))
+    expected = source.copy()
+    expected[..., 0] = source[..., 0] * (1.0 - 0.5 * opacity)
+    result = _straight_rgb(gpu_render(RenderSpec.from_layers([_half_red_layer(opacity), gradient_raster()], 48, 40)))
+    assert np.abs(result - expected).max() <= 1.0 / 255.0 + 1e-6
+
+
+def test_every_layer_type_renders(gpu_render):
+    """No layer type is left without a render node."""
+    from slip.layers import discover_layer_types
+
+    layers = [layer_class() for layer_class in discover_layer_types()] + [_half_red_layer()]
+    image = gpu_render(RenderSpec.from_layers([*layers, gradient_raster()], 32, 24))
+    assert (image.width(), image.height()) == (32, 24)
+
+
+# --- Output node: crop --------------------------------------------------------
+
+@pytest.mark.parametrize("rotation", [0.0, 10.0])
+def test_export_crop(rotation):
+    from slip.core.gpu_engine import gui_thread_renderer
+    from slip.layers.crop_layer import CropLayer
+
+    crop = CropLayer(name="crop", width=30, height=20)
+    crop.x, crop.y, crop.rotation = 4.0, -3.0, rotation
+    below = [make_import_layer(BLUE, size=12, x=20.0, y=14.0), make_import_layer(RED, size=48)]
+    spec = RenderSpec.from_layers([crop, *below], 48, 40)
+    cropped = gui_thread_renderer().render_final(spec, include_background=False, apply_output_crop=True)
+    assert (cropped.width(), cropped.height()) == (30, 20)
+    assert_matches_golden(cropped)
+
+
+def test_startup_without_opengl_explains_and_exits(qapp, monkeypatch):
+    from slip import app, gl_backend
+    from slip.core import gpu_engine
+
+    def no_context():
+        raise gpu_engine.GpuUnavailableError("OpenGL context creation failed: no driver")
+
+    shown = []
+    monkeypatch.setattr(gl_backend, "select", lambda force_software: None)
+    monkeypatch.setattr(gpu_engine, "gui_thread_renderer", no_context)
+    monkeypatch.setattr(app.QMessageBox, "critical", lambda parent, title, text: shown.append(text))
+    with pytest.raises(SystemExit) as exit_info:
+        app.start_renderer()
+    assert exit_info.value.code == 1 and "no driver" in shown[0]

@@ -15,7 +15,7 @@ from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
 from slip.core.layer_tree import LayerTree
 from slip.ui.variables_panel import MIME_VARIABLE_ITEM
-from slip.ui.icons import get_icon, get_pixmap, get_layer_pixmap
+from slip.ui.icons import get_icon, get_layer_pixmap
 from slip.ui.theme import (
     TREE_VIEW_STYLE, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY,
     COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED, COLOR_BG_HOVER,

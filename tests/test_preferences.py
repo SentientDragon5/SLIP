@@ -3,7 +3,6 @@ in editor and project scopes."""
 
 import pytest
 import yaml
-from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QComboBox
 
 from slip.chat.worker import DEFAULT_MODEL  # registers the chat preferences
@@ -26,7 +25,7 @@ def test_editor_file_holds_only_overridden_values(tmp_path):
     path = tmp_path / "preferences.yaml"
     prefs = EditorPreferences(path)
     prefs.set("chat.max_changes", 8)
-    prefs.set("renderer.use_gpu", True)  # the default: not written
+    prefs.set("renderer.force_software", False)  # the default: not written
     assert yaml.safe_load(path.read_text()) == {"chat": {"max_changes": 8}}
     assert EditorPreferences(path).get("chat.max_changes") == 8
     prefs.reset("chat.max_changes")
@@ -52,18 +51,6 @@ def test_keys_of_unloaded_modules_survive_a_save(tmp_path):
     assert yaml.safe_load(path.read_text()) == {"chat": {"max_changes": 4}, "plugin": {"speed": 3}}
 
 
-def test_values_move_once_from_qsettings(tmp_path):
-    stored = QSettings()
-    stored.setValue("chat/max_changes", 32)
-    stored.setValue("renderer/use_gpu", "false")
-    stored.setValue("recent_files", ["a.slip"])
-    prefs = EditorPreferences(tmp_path / "preferences.yaml")
-    assert prefs.get("chat.max_changes") == 32
-    assert prefs.get("renderer.use_gpu") is False
-    assert prefs.get("files.recent") == ["a.slip"]
-    assert not stored.contains("chat/max_changes")
-
-
 def test_project_preferences_save_in_the_project_and_drive_the_default_format():
     tree = LayerTree(8, 8)
     tree.set_project_preference("textures.bit_depth", 16)
@@ -84,9 +71,9 @@ def test_project_preferences_save_in_the_project_and_drive_the_default_format():
 def test_an_edited_editor_preference_stays_saved_at_its_default(tmp_path):
     path = tmp_path / "preferences.yaml"
     prefs = EditorPreferences(path)
-    prefs.mark_override("renderer.use_gpu")  # the user edits it without changing the value
-    assert prefs.is_overridden("renderer.use_gpu")
-    assert yaml.safe_load(path.read_text()) == {"renderer": {"use_gpu": True}}
+    prefs.mark_override("renderer.force_software")  # the user edits it without changing the value
+    assert prefs.is_overridden("renderer.force_software")
+    assert yaml.safe_load(path.read_text()) == {"renderer": {"force_software": False}}
     prefs.set("chat.max_changes", 8)
     prefs.set("chat.max_changes", 16)  # back to the default: still overridden
     assert EditorPreferences(path).is_overridden("chat.max_changes")

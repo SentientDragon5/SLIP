@@ -2,14 +2,14 @@
 SLIP UI Field Editors Package: Standardized property field editors.
 """
 
-from slip.ui.field_editors.slider import Slider, FloatSliderSpinBox, _FloatCallable
+from slip.ui.field_editors.slider import Slider, _FloatCallable
 from slip.ui.field_editors.color_picker import (
     Color, ColorPickerDialog, ColorWheelWidget,
     ValueBarWidget, rgb_to_hsv, hsv_to_rgb, rgb_to_hsl, hsl_to_rgb
 )
-from slip.ui.field_editors.color_box import ColorPickerBox, ColorBox, ColorButton
+from slip.ui.field_editors.color_box import ColorPickerBox
 from slip.ui.field_editors.spinbox import (
-    ScrubMixin, DraggableDoubleSpinBox, DraggableSpinBox, DoubleSpinBox, SpinBox
+    ScrubMixin, DraggableDoubleSpinBox, DraggableSpinBox
 )
 from slip.ui.field_editors.vector_edit import LinkedValuesEdit, Vector2Edit
 from slip.ui.field_editors.text_field import TextField, LineEdit
@@ -20,7 +20,6 @@ from slip.ui.field_editors.reference import REFERENCE_PREFIX, ReferenceField, se
 __all__ = [
     # Slider
     "Slider",
-    "FloatSliderSpinBox",
     "_FloatCallable",
     # Color
     "Color",
@@ -28,8 +27,6 @@ __all__ = [
     "ColorWheelWidget",
     "ValueBarWidget",
     "ColorPickerBox",
-    "ColorBox",
-    "ColorButton",
     "rgb_to_hsv",
     "hsv_to_rgb",
     "rgb_to_hsl",
@@ -38,8 +35,6 @@ __all__ = [
     "ScrubMixin",
     "DraggableDoubleSpinBox",
     "DraggableSpinBox",
-    "DoubleSpinBox",
-    "SpinBox",
     # Vector
     "Vector2Edit",
     "LinkedValuesEdit",

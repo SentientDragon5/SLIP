@@ -9,7 +9,6 @@ Features:
 """
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QBrush, QPixmap
 from PySide6.QtWidgets import QPushButton, QWidget
 from slip.ui.theme import COLOR_BORDER, COLOR_BORDER_LIGHT
 
@@ -104,8 +103,3 @@ class ColorPickerBox(QPushButton):
 
         dlg.colorChanged.connect(on_dialog_color_changed)
         dlg.exec()
-
-
-# Aliases
-ColorBox = ColorPickerBox
-ColorButton = ColorPickerBox

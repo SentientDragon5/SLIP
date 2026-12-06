@@ -6,11 +6,11 @@
 
 - **Non-destructive layer stack**: image, group, shape, noise, polygon, text and draw layers, plus adjustments (exposure, saturation, color grading, tint, black point, invert, vignette, outline, dither and more). Every layer and its settings are listed in [docs/layers](docs/layers/README.md).
 - **Several outputs per project**: each output texture has its own size, format (8 or 16 bit, RGBA or grayscale) and export path, and can draw another output as a Render Texture layer.
-- **GPU compositing** (OpenGL 3.3) with an automatic CPU fallback.
+- **GPU compositing** (OpenGL 3.3) in float precision. Machines without a capable graphics driver render with the bundled Mesa software renderer instead; the status bar names the renderer in use.
 - **Godot-style transforms**: position, rotation, scale, pivot and anchors (including stretch presets), with an on-canvas gizmo and snapping.
 - **Draw layers**: brush, eraser, line and fill tools on a layer with its own resolution.
 - **Crop and horizon tools** with automatic suggestions.
-- **Custom layers**: write a small Python class and use it like a built-in layer (it runs only after you trust it).
+- **Custom layers**: in the quick-add palette (Ctrl+Shift+A) type `custom` and press Enter for a new Python layer, or pick Custom (GLSL) for a shader. SLIP writes a commented template into the project's `layers/` folder, adds the layer and opens the file in VS Code. A Python layer is a class with a `process(rgba)` method working on a NumPy array (it runs only after you trust it); a GLSL layer is one `.frag` file whose `// @prop` lines become its fields, and runs on the GPU.
 - **Chat assistant** (optional): describe a change and Gemini edits the project YAML for you; every change can be reverted.
 
 ## Download
@@ -19,7 +19,6 @@ Get `slip.exe` from the [Releases](https://github.com/SentientDragon5/SLIP/relea
 
 **Requirements**
 - Windows 10 or 11, 64-bit.
-- A graphics driver with OpenGL 3.3 for GPU rendering (falls back to the CPU otherwise).
 - Optional: a Google Gemini API key for the chat assistant. The key is stored in the Windows Credential Manager, never in project files.
 
 Windows SmartScreen may warn about an unsigned download; choose "More info", then "Run anyway".
@@ -32,7 +31,7 @@ A project is a folder:
 my_project/
     project.slip      the whole document as YAML
     textures/         images the project uses
-    layers/           custom layer scripts
+    layers/           custom layer scripts (.py) and shaders (.frag)
     chat_hist.yaml    the chat transcript
 ```
 

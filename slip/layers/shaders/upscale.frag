@@ -1,13 +1,13 @@
 // SLIP Upscale Adjustment Shader.
-// Mirrors UpscaleLayer.render(): resample the accumulated composite about the
-// canvas centre. The destination was cleared by the CPU path before drawing, so
-// transparent is written outside the resampled source rect. The fullscreen pass
+// Resamples the composite below about the canvas centre; transparent outside
+// the resampled source rect. The fullscreen pass
 // reads u_source at the inverse-scaled coordinate; Nearest uses a direct fetch
 // (the accumulation texture is NEAREST), Smooth does manual bilinear on the
 // premultiplied channels so no extra LINEAR texture copy is needed.
 
-uniform vec2 u_scale;
-uniform bool u_nearest;
+uniform float u_scale_x;
+uniform float u_scale_y;
+uniform int u_filter;  // FILTER_OPTIONS index: 0 Smooth, 1 Nearest
 uniform float u_opacity;
 
 vec4 sample_nearest(vec2 uv, vec2 size) {
@@ -37,11 +37,11 @@ vec4 process(vec4 color, vec2 uv) {
     // uv is fragcoord-based (y-up). Qt's translate(centre)/scale maps the source
     // rect symmetrically about the centre, so the inverse in this space is the
     // same for both axes.
-    vec2 src_uv = (uv - 0.5) / u_scale + 0.5;
+    vec2 src_uv = (uv - 0.5) / vec2(u_scale_x, u_scale_y) + 0.5;
     if (any(lessThan(src_uv, vec2(0.0))) || any(greaterThanEqual(src_uv, vec2(1.0)))) {
         return vec4(0.0);  // cleared destination outside the scaled source
     }
     vec2 size = vec2(textureSize(u_source, 0));
-    vec4 src = u_nearest ? sample_nearest(src_uv, size) : sample_smooth(src_uv, size);
+    vec4 src = u_filter == 1 ? sample_nearest(src_uv, size) : sample_smooth(src_uv, size);
     return src * u_opacity;
 }

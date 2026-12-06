@@ -1,8 +1,6 @@
 // SLIP Normal Map Adjustment Shader.
-// Mirrors NormalMapLayer.apply(): Sobel gradients of the buffer luminance,
-// scaled by strength, normalized, and encoded as tangent-space RGB. Neighbor
-// taps use texel-center offsets clamped into the valid center range, which
-// reproduces the CPU's 1-pixel edge padding exactly.
+// Sobel gradients of the luminance below, scaled by strength, normalized and
+// encoded as tangent-space RGB. Neighbor taps clamp to the edge texels.
 
 uniform float u_strength;
 uniform bool u_invert_x;
@@ -11,7 +9,7 @@ uniform float u_opacity;
 
 float height_at(vec2 p) {
     vec2 size = vec2(textureSize(u_source, 0));
-    // Clamp into texel-center range: edge-replicate, like np.pad(mode="edge")
+    // Clamp into the texel-center range: the edge texels repeat
     p = clamp(p, vec2(0.5) / size, vec2(1.0) - vec2(0.5) / size);
     vec4 texel = texture(u_source, p);
     return rec601(texel.rgb);
@@ -29,7 +27,7 @@ vec4 process(vec4 color, vec2 uv) {
     float down_mid   = height_at(uv + vec2( 0.0,     -texel.y));
     float down_right = height_at(uv + vec2( texel.x, -texel.y));
 
-    // 3x3 Sobel, /8 normalized (matches the CPU kernels)
+    // 3x3 Sobel, /8 normalized
     float gx = ((up_right + 2.0 * mid_right + down_right)
               - (up_left + 2.0 * mid_left + down_left)) / 8.0;
     float gy = ((down_left + 2.0 * down_mid + down_right)
@@ -52,20 +50,7 @@ vec4 process(vec4 color, vec2 uv) {
     ny *= inv_len;
     nz *= inv_len;
 
-    // Encode [-1, 1] to 8-bit channels: nx -> R, ny -> G, nz -> B (rounded)
-    vec3 norm8 = floor(clamp(vec3(nx, ny, nz) * 0.5 + 0.5, 0.0, 1.0) * 255.0 + 0.5);
-
-    float op = u_opacity;
-    float r, g, b;
-    if (op >= 0.999) {
-        r = norm8.r / 255.0;
-        g = norm8.g / 255.0;
-        b = norm8.b / 255.0;
-    } else {
-        // CPU blends the already-rounded normal channels with the originals
-        r = quant8(color.r * (1.0 - op) + norm8.r / 255.0 * op);
-        g = quant8(color.g * (1.0 - op) + norm8.g / 255.0 * op);
-        b = quant8(color.b * (1.0 - op) + norm8.b / 255.0 * op);
-    }
-    return vec4(r, g, b, color.a);
+    // Encode [-1, 1] as [0, 1]: nx -> R, ny -> G, nz -> B
+    vec3 encoded = vec3(nx, ny, nz) * 0.5 + 0.5;
+    return vec4(mix(color.rgb, encoded, u_opacity), color.a);
 }

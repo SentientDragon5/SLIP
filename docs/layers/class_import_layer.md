@@ -19,7 +19,6 @@ Written in project YAML but edited elsewhere in the editor.
 | Type | Name | Default |
 |---:|---|---|
 | String | [path](#property-path) | `""` |
-| String | [file_path](#property-file-path) | `""` |
 | Vector2 | [size](#property-size) | `[0, 0]` |
 
 ## Property Descriptions
@@ -29,14 +28,6 @@ Written in project YAML but edited elsewhere in the editor.
 String **path** = `""`
 
 Image file to load, relative to the project or absolute.
-
----
-
-<a id="property-file-path"></a>
-
-String **file_path** = `""`
-
-Older spelling of 'path'.
 
 ---
 

@@ -6,15 +6,15 @@ lives in slip.core.output_texture. Both are re-exported here for API stability.
 
 import os
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QColor, QImage, QTransform
+from PySide6.QtGui import QColor, QTransform
 from slip.layers.base_layer import BaseLayer, get_unique_layer_name
 from slip.layers.group_layer import GroupLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.core.texture_format import TextureFormat
 from slip.core.preferences import PREFERENCES_BY_KEY, PROJECT, validated
 from slip.core import project_folder
-from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
-from slip.core.layer_yaml import LayerYamlMixin, IndentedYamlDumper
+from slip.core.output_texture import OutputTexture
+from slip.core.layer_yaml import LayerYamlMixin
 from slip.core.variables import (
     VARIABLE_DEFAULTS, VARIABLE_GROUP, ProjectVariable, binding_problem, name_problem, normalized_value,
     set_bound_value, unique_variable_name, value_problem,
@@ -696,7 +696,6 @@ class LayerTree(LayerYamlMixin, QObject):
         if not getattr(layer, "is_valid", True):
             return layer
 
-        was_empty_project = (self._active_output is None)
         self.ensure_active_output(is_canvas_established=False)
 
         # Ensure unique name within active output texture

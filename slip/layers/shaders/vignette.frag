@@ -1,8 +1,7 @@
 // SLIP Vignette Adjustment Shader.
-// Mirrors VignetteLayer.apply(): radial falloff mask from the document center
-// with softness/feather shaping, blending toward the vignette color (amount >
-// 0) or toward white (amount < 0). uv is in GL texture space (y up), so the
-// coordinate mapping reproduces the CPU's top-down [-1, 1] frame.
+// Radial falloff mask from the document center with softness/feather shaping,
+// blending toward the vignette color (amount > 0) or toward white (amount < 0).
+// uv is in GL texture space (y up); the mask uses a top-down [-1, 1] frame.
 
 uniform float u_amount;
 uniform float u_radius;
@@ -16,9 +15,8 @@ vec4 process(vec4 color, vec2 uv) {
     vec2 size = vec2(textureSize(u_source, 0));
     float aspect = size.x / size.y;
 
-    // CPU builds the distance field with np.linspace over pixel indices
-    // (endpoints inclusive), so convert texel-center uv back to index space:
-    // u in [0,1] left-to-right, v_row the top-down row index.
+    // Pixel-index space with inclusive endpoints: u in [0, 1] left to right,
+    // v_row the top-down row index.
     float u = (uv.x * size.x - 0.5) / max(size.x - 1.0, 1.0);
     float v_row = size.y - 0.5 - uv.y * size.y;
     float v = v_row / max(size.y - 1.0, 1.0);
@@ -52,5 +50,5 @@ vec4 process(vec4 color, vec2 uv) {
         dg = color.g + (1.0 - color.g) * falloff;
         db = color.b + (1.0 - color.b) * falloff;
     }
-    return vec4(quant8(dr), quant8(dg), quant8(db), color.a);
+    return vec4(dr, dg, db, color.a);
 }

@@ -6,10 +6,8 @@ and imported 2D Textures with live previews, search filtering, and drag-and-drop
 
 import os
 import copy
-from PySide6.QtCore import Qt, Signal, QSize, QPoint, QTimer, QUrl, QMimeData
-from PySide6.QtGui import (
-    QPixmap, QImage, QPainter, QColor, QCursor, QDrag
-)
+from PySide6.QtCore import Qt, Signal, QTimer, QUrl, QMimeData
+from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QDrag
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QFrame, QMenu, QFileDialog,
@@ -19,7 +17,7 @@ from slip.layers.import_layer import ImportLayer
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.image_loader import ImageLoader
 from slip.core.render_spec import RenderSpec
-from slip.core.preview_thread import PreviewThread
+from slip.core.render_thread import RenderThread
 from slip.core.variables import VARIABLE_GROUP, VARIABLE_KINDS, ProjectVariable
 from slip.layers.text_layer import TEXT_STYLE_PROPERTIES, style_field_value, with_style_field
 from slip.ui.field_editors import ColorPickerBox, DraggableDoubleSpinBox, DraggableSpinBox
@@ -346,7 +344,7 @@ class OutputTextureCardWidget(VariableCardBase):
         else:
             self.view_badge.hide()
 
-        # Previews are composited asynchronously by the panel's PreviewThread;
+        # Previews are composited asynchronously by the panel's own RenderThread;
         # this only presents the cached result (when one has arrived).
         preview = output_tex.preview_image
 
@@ -910,12 +908,12 @@ class VariablesPanel(QWidget):
         self.add_var_btn.setStyleSheet(BUTTON_STYLE)
 
         self.add_var_menu = QMenu(self)
-        act_add_tex = self.add_var_menu.addAction(
+        self.add_var_menu.addAction(
             get_icon("layer_image", COLOR_HIGHLIGHT, 14),
             "Texture (Import Image...)",
             lambda: self._import_texture_dialog("Textures"),
         )
-        act_add_out = self.add_var_menu.addAction(
+        self.add_var_menu.addAction(
             get_icon("output_texture", COLOR_HIGHLIGHT, 14),
             "Output Texture (Layer Tree)",
             lambda: self._add_output_texture("Textures"),
@@ -925,7 +923,7 @@ class VariablesPanel(QWidget):
                 f"{label} Variable", lambda kind=kind: self._add_value_variable(kind, VARIABLE_GROUP)
             )
         self.add_var_menu.addSeparator()
-        act_add_grp = self.add_var_menu.addAction(
+        self.add_var_menu.addAction(
             get_icon("folder_plus", COLOR_TEXT_PRIMARY, 14),
             "Foldable Group",
             self._add_foldable_group,
@@ -989,7 +987,7 @@ class VariablesPanel(QWidget):
 
         # GPU-backed preview compositor: keeps synchronous rendering off the GUI
         # thread when the panel rebuilds its cards.
-        self._preview_thread = PreviewThread(self)
+        self._preview_thread = RenderThread(self)
         self._preview_thread.render_done.connect(self._on_preview_done)
         self._preview_thread.render_failed.connect(self._on_preview_failed)
         self._preview_thread.start()

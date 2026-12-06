@@ -12,9 +12,8 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
-from helpers import BLUE, GREEN, RED, image_array, make_gradient_image, make_solid_image
+from helpers import BLUE, GREEN, image_array, make_gradient_image, make_solid_image, RED, render
 from slip.core.render_spec import LayerSnapshot, RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.layers.crop_layer import CropLayer
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.group_layer import GroupLayer
@@ -53,57 +52,6 @@ def test_bg_color_is_copied_into_spec():
     assert spec.bg_color.red() == 255
 
 
-# --- Materialized-view parity with live layers --------------------------
-
-def test_materialized_adjustment_matches_live_layer():
-    live = ExposureLayer(exposure=1.3, offset=0.05, gamma=0.8)
-    live.opacity = 0.7
-
-    img_live = make_gradient_image(64, 48)
-    live.apply(img_live)
-
-    view = LayerSnapshot.from_layer(live).materialize()
-    img_view = make_gradient_image(64, 48)
-    view.apply(img_view)
-
-    np.testing.assert_array_equal(image_array(img_live), image_array(img_view))
-
-
-def test_materialized_import_matches_live_layer():
-    live = make_import_layer(RED, x=5.0, scale_x=1.5, scale_y=0.5, rotation=17.0)
-
-    target_live = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
-    target_live.fill(Qt.transparent)
-    live.render(target_live)
-
-    view = LayerSnapshot.from_layer(live).materialize()
-    target_view = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
-    target_view.fill(Qt.transparent)
-    view.render(target_view)
-
-    np.testing.assert_array_equal(image_array(target_live), image_array(target_view))
-
-
-def test_materialized_group_matches_live_layer():
-    child_a = make_import_layer(RED, x=-3.0)
-    child_b = make_import_layer(BLUE, x=3.0, scale_y=0.5)
-    live = GroupLayer(name="grp")
-    live.scale_x = 1.2
-    live.rotation = 5.0
-    live.layers = [child_a, child_b]
-
-    target_live = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
-    target_live.fill(Qt.transparent)
-    live.render(target_live, render_child_fn=SlipRenderer.render_layer)
-
-    view = LayerSnapshot.from_layer(live).materialize()
-    target_view = QImage(64, 64, QImage.Format_ARGB32_Premultiplied)
-    target_view.fill(Qt.transparent)
-    view.render(target_view, render_child_fn=SlipRenderer.render_layer)
-
-    np.testing.assert_array_equal(image_array(target_live), image_array(target_view))
-
-
 # --- Spec-driven composite behavior -------------------------------------
 
 def _sample_document():
@@ -121,22 +69,22 @@ def test_spec_render_reflects_state_at_snapshot_time():
     layers = _sample_document()
 
     spec_before = RenderSpec.from_layers(layers, 64, 64)
-    img_before = SlipRenderer.render(spec_before)
+    img_before = render(spec_before)
 
     layers[0].exposure = 4.0  # live mutation AFTER the snapshot
-    img_stale = SlipRenderer.render(spec_before)  # same spec re-rendered
+    img_stale = render(spec_before)  # same spec re-rendered
     np.testing.assert_array_equal(image_array(img_before), image_array(img_stale))
 
     spec_after = RenderSpec.from_layers(layers, 64, 64)
-    img_after = SlipRenderer.render(spec_after)
+    img_after = render(spec_after)
     assert not np.array_equal(image_array(img_before), image_array(img_after))
 
 
 def test_spec_render_is_deterministic():
     layers = _sample_document()
     spec = RenderSpec.from_layers(layers, 64, 64)
-    img_a = SlipRenderer.render(spec)
-    img_b = SlipRenderer.render(spec)
+    img_a = render(spec)
+    img_b = render(spec)
     np.testing.assert_array_equal(image_array(img_a), image_array(img_b))
 
 
@@ -147,7 +95,7 @@ def test_always_on_top_renders_after_normal_layers():
     bottom.always_on_top = True                     # instance attribute override
 
     spec = RenderSpec.from_layers([top, bottom], 32, 32)
-    arr = image_array(SlipRenderer.render(spec))
+    arr = image_array(render(spec))
 
     assert tuple(arr[16, 16]) == BLUE  # center pixel belongs to the always-on-top layer
 
@@ -157,10 +105,10 @@ def test_apply_output_crop_uses_crop_layer_geometry():
     crop = CropLayer(width=8, height=6)
     spec = RenderSpec.from_layers(doc_layers + [crop], 64, 64)
 
-    uncropped = SlipRenderer.render(spec)
+    uncropped = render(spec)
     expected = crop.apply_crop(uncropped)
 
-    cropped = SlipRenderer.render(spec, apply_output_crop=True)
+    cropped = render(spec, apply_output_crop=True)
     assert (cropped.width(), cropped.height()) == (8, 6)
     np.testing.assert_array_equal(image_array(cropped), image_array(expected))
 
@@ -172,10 +120,10 @@ def test_worker_thread_render_matches_gui_thread_render():
     layers = _sample_document()
     spec = RenderSpec.from_layers(layers, 64, 64)
 
-    gui_arr = image_array(SlipRenderer.render(spec))
+    gui_arr = image_array(render(spec))
 
     worker_arr: list[np.ndarray] = []
-    thread = threading.Thread(target=lambda: worker_arr.append(image_array(SlipRenderer.render(spec))))
+    thread = threading.Thread(target=lambda: worker_arr.append(image_array(render(spec))))
     thread.start()
     # Mutate live state from the "GUI" thread while the worker renders the frozen spec
     layers[0].exposure = 7.0
@@ -187,7 +135,7 @@ def test_worker_thread_render_matches_gui_thread_render():
 
 def test_render_rejects_invalid_dimensions():
     spec = RenderSpec.from_layers(_sample_document(), 0, 64)
-    assert SlipRenderer.render(spec).isNull()
+    assert render(spec).isNull()
 
 
 def test_visible_and_opacity_gate_rendering():
@@ -197,6 +145,6 @@ def test_visible_and_opacity_gate_rendering():
     transparent.opacity = 0.0
 
     spec = RenderSpec.from_layers([hidden, transparent], 32, 32)
-    arr = image_array(SlipRenderer.render(spec))
+    arr = image_array(render(spec))
 
     assert arr[:, :, 3].max() == 0  # nothing rendered at all

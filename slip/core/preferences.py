@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from PySide6.QtCore import QObject, QSettings, QStandardPaths, Signal
+from PySide6.QtCore import QObject, QStandardPaths, Signal
 
 from slip.core.texture_format import BIT_DEPTH_OPTIONS, CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.layers.properties import Prop
@@ -51,8 +51,8 @@ class Pref(Prop):
 
 
 PREFERENCES: list[Pref] = [
-    Pref("use_gpu", "bool", True, "Composite on the GPU (OpenGL 3.3). A layer the GPU cannot draw falls back to the CPU for that frame.",
-         category="renderer", label="GPU Renderer", check_text="Use the GPU shader renderer"),
+    Pref("force_software", "bool", False, "Render with Mesa llvmpipe on the CPU instead of the graphics driver, for broken drivers. Takes effect at the next start.",
+         category="renderer", label="Software Rendering", check_text="Force software rendering (restart)"),
     Pref("recent", "list", [], "Recently opened projects, newest first.", category="files", shown=False),
     Pref("new_project_agents_md", "bool", False, "When a project folder is created, write agents.md and the layer reference (docs/layers/) into it, for people and AI agents.",
          category="files", label="agents.md", check_text="Write agents.md and docs/layers/ in new projects"),
@@ -75,17 +75,6 @@ def register(*prefs: Pref):
             raise ValueError(f"Preference {pref.key} is declared twice")
         PREFERENCES.append(pref)
         PREFERENCES_BY_KEY[pref.key] = pref
-
-# Keys that used to live in QSettings, moved once into preferences.yaml.
-_QSETTINGS_KEYS = {
-    "renderer/use_gpu": "renderer.use_gpu",
-    "chat/model": "chat.model",
-    "chat/max_image_size": "chat.max_image_size",
-    "chat/rescale_percent": "chat.rescale_percent",
-    "chat/max_changes": "chat.max_changes",
-    "recent_files": "files.recent",
-}
-
 
 def prefs_in(scope: str, category: str | None = None) -> list[Pref]:
     return [p for p in PREFERENCES if p.scope == scope and (category is None or p.category == category)]
@@ -163,8 +152,6 @@ class EditorPreferences(QObject):
                         self._load_value(key, value)
                     else:
                         self._unregistered[key] = value
-        else:
-            self._migrate_from_qsettings()
 
     def _load_value(self, key: str, value):
         try:
@@ -220,30 +207,6 @@ class EditorPreferences(QObject):
             nested.setdefault(category, {})[name] = value
         text = yaml.safe_dump(nested, sort_keys=False) if nested else ""
         self.path.write_text(text, encoding="utf-8")
-
-    def _migrate_from_qsettings(self):
-        """First run with preferences.yaml: take over the values that lived in QSettings."""
-        stored = QSettings()
-        for old_key, key in _QSETTINGS_KEYS.items():
-            if key not in PREFERENCES_BY_KEY or not stored.contains(old_key):
-                continue  # e.g. chat keys while the chat module is not loaded
-            raw = stored.value(old_key)
-            pref = PREFERENCES_BY_KEY[key]
-            try:
-                if pref.kind == "bool":
-                    raw = str(raw).lower() != "false"
-                elif pref.kind == "int":
-                    raw = int(raw)
-                elif pref.kind == "list":
-                    raw = [str(p) for p in (raw if isinstance(raw, list) else [raw] if raw else [])]
-                value = validated(key, raw)
-            except (TypeError, ValueError):
-                continue  # e.g. a retired chat model: keep the default
-            if value != pref.default:
-                self._values[key] = value
-            stored.remove(old_key)
-        if self._values:
-            self._save()
 
 
 _editor: EditorPreferences | None = None

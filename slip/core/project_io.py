@@ -9,11 +9,12 @@ import shutil
 from pathlib import Path
 
 import yaml
-from PySide6.QtGui import QImage, QColor
+from PySide6.QtGui import QImage
 from slip.layers import custom_layer
 from slip.core import preferences, project_folder
-from slip.core.layer_tree import LayerTree, IndentedYamlDumper, OutputTexture
-from slip.core.renderer import SlipRenderer
+from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_yaml import IndentedYamlDumper
+from slip.core.gpu_engine import gui_thread_renderer
 from slip.core.render_spec import RenderSpec
 from slip.core.texture_format import TextureFormat, export_file_format
 
@@ -143,12 +144,9 @@ class ProjectIO:
     @classmethod
     def load_project(cls, layer_tree: LayerTree, file_path: str) -> bool:
         """Load a project file (`.slip`) or plain YAML file.
-        Its folder becomes the project folder custom layer scripts resolve against.
-        An old ZIP `.slip` must be converted first (project_folder.convert_bundle)."""
+        Its folder becomes the project folder custom layer scripts resolve against."""
         if not os.path.isfile(file_path):
             return False
-        if project_folder.is_bundle(file_path):
-            raise ValueError(f"{file_path} is an old single-file project; convert it with project_folder.convert_bundle")
         custom_layer.set_project_dir(os.path.dirname(os.path.abspath(file_path)))
         return cls.load_yaml(layer_tree, file_path)
 
@@ -234,8 +232,7 @@ class ProjectIO:
                 w, h = output_tex.width, output_tex.height
                 bg_color_src = output_tex.bg_color
             if w <= 0 or h <= 0:
-                # Fallback to 512x512 if uninitialized
-                w, h = 512, 512
+                raise ValueError(f"Cannot export a {w}x{h} output")
 
             bg_color = bg_color_src if include_background else None
             out_format = output_tex.get_effective_format() if output_tex is not None else TextureFormat()
@@ -245,11 +242,8 @@ class ProjectIO:
                 outputs=layer_tree.output_textures,
                 owner_output=output_tex.name if output_tex is not None else None,
             )
-            composite: QImage = SlipRenderer.render_final(
-                spec,
-                include_background=include_background and (bg_color is not None),
-                apply_output_crop=True
-            )
+            composite: QImage = gui_thread_renderer().render_final(
+                spec, include_background=include_background, apply_output_crop=True)
 
             if composite.isNull():
                 return False

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 from slip import __version__
 from slip.ui.tool_options import ToolOptionsBar
-from slip.layers import discover_layer_types, is_menu_creatable, get_unique_layer_name, custom_layer
+from slip.layers import discover_layer_types, is_menu_creatable, custom_layer
 from slip.core.layer_actions import run_layer_action
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.project_io import ProjectIO
@@ -227,7 +227,7 @@ class SlipMainWindow(QMainWindow):
         self.status_bar.set_last_action("New Project Created", can_undo=False)
 
     def open_project(self, file_path: str = None):
-        """Open a .slip bundle, .yaml project file, or image file."""
+        """Open a project file (.slip, .yaml) or an image file."""
         if hasattr(self.canvas, "_empty_state"):
             self.canvas._empty_state.hide()
 
@@ -250,15 +250,6 @@ class SlipMainWindow(QMainWindow):
         if not os.path.isfile(path):
             QMessageBox.warning(self, "Open Error", f"File not found:\n{path}")
             return
-        if project_folder.is_bundle(path):
-            try:
-                converted = str(project_folder.convert_bundle(path))
-            except (ValueError, OSError) as e:
-                QMessageBox.warning(self, "Open Error", f"Could not convert the old project file:\n{e}")
-                return
-            print(f"[SLIP] Converted {path} into the project folder {os.path.dirname(converted)} (the original file is unchanged)")
-            path = converted
-
         ext = os.path.splitext(path)[1].lower()
         act_name = f"Opening {os.path.basename(path)}..."
         self.status_bar.start_activity(act_name, total_steps=100)
@@ -724,14 +715,6 @@ class SlipMainWindow(QMainWindow):
         )
         self.act_onion.setCheckable(True)
 
-        # GPU compositing is on by default (Phase 4 benchmarks: 1.8x-44x vs CPU
-        # at 1080p-8K, parity green on AMD and NVIDIA); CPU stays the oracle and
-        # the automatic fallback.
-        self.act_gpu = self.view_menu.addAction("&GPU Shader Renderer")
-        self.act_gpu.setCheckable(True)
-        self.act_gpu.setChecked(preferences.editor().get("renderer.use_gpu"))
-        self.act_gpu.toggled.connect(lambda checked: preferences.editor().set("renderer.use_gpu", checked))
-        self.canvas._render_thread.set_use_gpu(self.act_gpu.isChecked())
         preferences.editor().changed.connect(self._on_editor_preference_changed)
 
         self.win_menu = mb.addMenu("&Window")
@@ -770,11 +753,7 @@ class SlipMainWindow(QMainWindow):
         self.canvas.set_comparison_mode(new_mode)
 
     def _on_editor_preference_changed(self, key: str):
-        if key == "renderer.use_gpu":
-            use_gpu = preferences.editor().get(key)
-            self.act_gpu.setChecked(use_gpu)
-            self.canvas._render_thread.set_use_gpu(use_gpu)
-        elif key == "files.recent":
+        if key == "files.recent":
             self._update_recent_menu()
 
     def _show_preferences(self):
@@ -945,6 +924,18 @@ class SlipMainWindow(QMainWindow):
             )
             return
         subprocess.Popen([code_command, str(folder), *([file_path] if file_path else [])])
+
+    def add_custom_layer(self, suffix: str):
+        """A new custom layer from the Python (".py") or GLSL (".frag") template: the script
+        goes in the project's layers/ folder, the layer on the stack, the file in VS Code."""
+        try:
+            ref = custom_layer.new_script_from_template(suffix)
+        except ValueError as e:
+            QMessageBox.information(self, "Custom Layer", str(e))
+            return
+        layer = custom_layer.layer_class_for_script(ref)(script=ref)
+        if self.add_layer(layer) is not None:
+            self.open_in_vscode(str(custom_layer.resolve_script(ref)))
 
     def open_custom_layer_in_vscode(self, layer):
         try:

@@ -1,14 +1,12 @@
 import os
 import sys
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
-from PySide6.QtGui import QPainter, QColor, QPixmap, QImage, QBrush, QPen
+from PySide6.QtGui import QColor, QPixmap, QImage, QBrush, QPainter, QPen
 from PySide6.QtWidgets import (
-    QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QGraphicsRectItem,
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+    QGraphicsView, QGraphicsScene, QApplication, QWidget, QVBoxLayout, QLabel, QPushButton
 )
-from slip.layers.base_layer import BaseLayer
-from slip.core.renderer import SlipRenderer
 from slip.core.layer_tree import LayerTree
+from slip.core.gpu_engine import NODE_CACHE_BUDGET_BYTES
 from slip.core.render_thread import RenderThread
 from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
@@ -28,6 +26,33 @@ from slip.ui.ruler import CanvasRuler, RULER_THICKNESS
 
 # Opened by the welcome screen's Open Example; bundled into the exe by slip.spec.
 EXAMPLE_PROJECT = os.path.join("examples", "screenshot", "project.slip")
+
+
+
+_CHECKER_BRUSHES: dict[int, QBrush] = {}
+
+
+def checker_brush(tile_size: int) -> QBrush:
+    """Aseprite-style checkerboard brush, cached per tile size."""
+    if tile_size not in _CHECKER_BRUSHES:
+        tile = QPixmap(tile_size * 2, tile_size * 2)
+        painter = QPainter(tile)
+        light, dark = QColor("#2A2D36"), QColor("#1E2028")
+        painter.fillRect(0, 0, tile_size, tile_size, light)
+        painter.fillRect(tile_size, tile_size, tile_size, tile_size, light)
+        painter.fillRect(tile_size, 0, tile_size, tile_size, dark)
+        painter.fillRect(0, tile_size, tile_size, tile_size, dark)
+        painter.end()
+        _CHECKER_BRUSHES[tile_size] = QBrush(tile)
+    return _CHECKER_BRUSHES[tile_size]
+
+
+def background_brush(width: int, height: int, bg_color: QColor | None) -> QBrush:
+    """The canvas background: a solid color, or a checkerboard scaled to the canvas."""
+    if bg_color is not None:
+        return QBrush(bg_color)
+    min_dim = min(width, height) if (width > 0 and height > 0) else 32
+    return checker_brush(4 if min_dim <= 32 else (8 if min_dim <= 256 else 16))
 
 
 class CanvasEmptyOverlay(QWidget):
@@ -75,7 +100,6 @@ class CanvasEmptyOverlay(QWidget):
 
         btn_open = QPushButton("Open a Project or Image  [Ctrl+O]")
         btn_open.setCursor(Qt.PointingHandCursor)
-        btn_new_open_ctx = btn_open
         btn_open.setStyleSheet(btn_style)
         btn_open.clicked.connect(self._on_open_project)
         box_layout.addWidget(btn_open)
@@ -244,11 +268,11 @@ class CanvasView(QGraphicsView):
         self.setMouseTracking(True)
 
         # Decoupled Asynchronous Compositing Pipeline (persistent render thread)
-        self._render_thread = RenderThread()
+        self._render_thread = RenderThread(cache_budget_bytes=NODE_CACHE_BUDGET_BYTES)
         self._render_thread.render_done.connect(self._on_thread_render_done)
         self._render_thread.render_failed.connect(self._on_thread_render_failed)
-        self._render_thread.gpu_fallback.connect(self._on_gpu_fallback)
         self._render_thread.gpu_notice.connect(self._on_gpu_notice)
+        self._render_thread.renderer_named.connect(self._on_renderer_named)
         self._render_thread.start()
         app_instance = QApplication.instance()
         if app_instance is not None:
@@ -384,7 +408,7 @@ class CanvasView(QGraphicsView):
         self.canvas_height = height
         self._doc_rect = QRectF(-width / 2.0, -height / 2.0, width, height)
 
-        bg_brush = SlipRenderer.get_bg_brush(width, height, self.bg_color)
+        bg_brush = background_brush(width, height, self.bg_color)
         if self._bg_rect_item is None:
             self._bg_rect_item = self.scene().addRect(
                 self._doc_rect,
@@ -405,7 +429,7 @@ class CanvasView(QGraphicsView):
         """Set the canvas background color (None for transparent checkerboard)."""
         self.bg_color = color
         if self._bg_rect_item is not None and self.canvas_width > 0 and self.canvas_height > 0:
-            self._bg_rect_item.setBrush(SlipRenderer.get_bg_brush(self.canvas_width, self.canvas_height, color))
+            self._bg_rect_item.setBrush(background_brush(self.canvas_width, self.canvas_height, color))
 
     def request_render(self, delay_ms: int | None = None):
         """Schedule an asynchronous composite render decoupled from UI/Gizmo interactions."""
@@ -453,7 +477,6 @@ class CanvasView(QGraphicsView):
 
     def _ensure_comparison_thread(self):
         if self._comparison_thread is None:
-            from slip.core.render_thread import RenderThread
 
             self._comparison_thread = RenderThread()
             self._comparison_thread.render_done.connect(self._on_comparison_done)
@@ -545,9 +568,9 @@ class CanvasView(QGraphicsView):
         SlipStatusBar.start_activity(task)
         QTimer.singleShot(6000, lambda: SlipStatusBar.finish_activity(task))
 
-    def _on_gpu_fallback(self, message: str):
-        """Surface GPU renderer fallback notices without interrupting the workflow."""
-        self._show_gpu_status(message)
+    def _on_renderer_named(self, name: str):
+        print(f"[SLIP] Renderer: {name}", file=sys.stderr)
+        SlipStatusBar.set_renderer(name)
 
     def _on_gpu_notice(self, message: str):
         """Surface informational GPU status (activation adapter, routing hints)."""

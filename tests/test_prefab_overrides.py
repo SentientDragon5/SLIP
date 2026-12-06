@@ -3,10 +3,9 @@
 import numpy as np
 import pytest
 
-from helpers import RED, image_array, make_solid_image
+from helpers import image_array, make_solid_image, RED, render
 from slip.core.layer_tree import LayerTree, OutputTexture
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.layers.import_layer import ImportLayer
 from slip.layers.output_texture_layer import OutputTextureLayer
 
@@ -23,7 +22,7 @@ def render_instance(tree, rt):
     spec = RenderSpec.from_layers(
         [rt], 16, 16, outputs=tree.output_textures, owner_output=None
     )
-    return image_array(SlipRenderer.render(spec, include_background=False))
+    return image_array(render(spec, include_background=False))
 
 
 def test_override_serialization_roundtrip():

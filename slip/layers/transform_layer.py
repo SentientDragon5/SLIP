@@ -4,11 +4,10 @@ SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transfo
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QImage, QPainter, QTransform
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QImage, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer
-from slip.layers.blend import paint_blended
 from slip.ui.canvas_tools import CanvasTool
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
@@ -36,10 +35,10 @@ class TransformLayer(BaseLayer):
     PAIR_FIELDS = {"position": ("x", "y"), "scale": ("scale_x", "scale_y")}
     CANVAS_TOOLS = (MoveTool,)
     PROPERTIES = (
-        Prop("x", "float", 0.0, "Horizontal offset in pixels. Usually written as position: [x, y].", suffix=" px"),
-        Prop("y", "float", 0.0, "Vertical offset in pixels. Usually written as position: [x, y].", suffix=" px"),
-        Prop("scale_x", "float", 1.0, "Horizontal scale. Usually written as scale: [x, y].", min=0.01, max=1000.0),
-        Prop("scale_y", "float", 1.0, "Vertical scale. Usually written as scale: [x, y].", min=0.01, max=1000.0),
+        Prop("x", "float", 0.0, "Horizontal offset in pixels; written as position: [x, y].", suffix=" px"),
+        Prop("y", "float", 0.0, "Vertical offset in pixels; written as position: [x, y].", suffix=" px"),
+        Prop("scale_x", "float", 1.0, "Horizontal scale; written as scale: [x, y].", min=0.01, max=1000.0),
+        Prop("scale_y", "float", 1.0, "Vertical scale; written as scale: [x, y].", min=0.01, max=1000.0),
         Prop("rotation", "float", 0.0, "Rotation in degrees.", min=-360.0, max=360.0, suffix=" deg"),
         Prop("pivot", "vector2", [0.5, 0.5],
              "Point of the layer that position places and that rotation and scale turn around, "
@@ -282,9 +281,9 @@ class TransformLayer(BaseLayer):
         covers another area (a draw layer's painted pixels)."""
         return QRectF(0.0, 0.0, *self.frame_size(parent_w, parent_h))
 
-    def placed_image_rect(self, parent_w: float, parent_h: float, image: QImage,
+    def placed_image_rect(self, parent_w: float, parent_h: float, image_size: tuple[int, int],
                           image_rect: QRectF | None = None) -> QRectF:
-        """Where every renderer draws `image` in layer pixels: `image_rect` (default: image_rect()),
+        """Where every renderer draws an image of `image_size` in layer pixels: `image_rect` (default: image_rect()),
         moved by under a pixel so that, when the layer is only moved and the image is drawn 1:1,
         its pixels land on whole parent pixels. Drawn between pixels, every pixel would blend two
         (a one-pixel line turning half transparent); Qt's raster engine snaps such draws itself,
@@ -292,45 +291,10 @@ class TransformLayer(BaseLayer):
         rect = self.image_rect(parent_w, parent_h) if image_rect is None else image_rect
         to_parent = self.local_to_parent(parent_w, parent_h)
         moved_only = to_parent.type() in (QTransform.TxNone, QTransform.TxTranslate)
-        if not moved_only or (rect.width(), rect.height()) != (image.width(), image.height()):
+        if not moved_only or (rect.width(), rect.height()) != image_size:
             return rect
         corner = to_parent.map(rect.topLeft())
         return rect.translated(math.floor(corner.x() + 0.5) - corner.x(), math.floor(corner.y() + 0.5) - corner.y())
-
-    def render(self, target: QImage, render_child_fn=None):
-        """Render transformed image into target buffer."""
-        image = self.frame_image(target.width(), target.height())
-        if image is None or image.isNull():
-            return
-
-        self.draw_in_frame(target, image, self.image_rect(target.width(), target.height()))
-
-    def draw_in_frame(self, target: QImage, image: QImage, image_rect: QRectF | None = None):
-        """Draw `image` stretched over `image_rect` (default: the layer's local frame), placed
-        on `target` (the parent) by local_to_parent with this layer's opacity and blend mode."""
-        if image_rect is None:
-            image_rect = QRectF(0.0, 0.0, *self.frame_size(target.width(), target.height()))
-        image_rect = self.placed_image_rect(target.width(), target.height(), image, image_rect)
-
-        to_parent = self.local_to_parent(target.width(), target.height())
-
-        def paint(painter: QPainter):
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            painter.setTransform(to_parent)
-            if self.wrap == "Clip":
-                # Rect-based draw: the frame (width/height) declares the drawn size and
-                # resamples the source when it differs from the native image dimensions.
-                painter.drawImage(image_rect, image)
-                return
-            # Repeat / Mirror: fill the whole target with the frame as a tiled brush;
-            # Mirror tiles a 2x2 block of the image flipped across each edge.
-            tile = image if self.wrap == "Repeat" else _mirror_tile(image)
-            brush = QBrush(tile)
-            brush.setTransform(QTransform.fromScale(image_rect.width() / image.width(), image_rect.height() / image.height())
-                               * QTransform.fromTranslate(image_rect.x(), image_rect.y()))
-            painter.fillRect(to_parent.inverted()[0].mapRect(QRectF(0.0, 0.0, target.width(), target.height())), brush)
-
-        paint_blended(target, self.blend_mode, self.opacity, paint)
 
     def _native_dimensions(self) -> tuple[int, int]:
         """Natural source dimensions (raster image), or (0, 0) when non-raster."""
@@ -405,9 +369,6 @@ class TransformLayer(BaseLayer):
                 nx, ny = float(pos[0]), float(pos[1])
             else:
                 nx, ny = 0.0, 0.0
-        elif "x" in d or "y" in d:
-            nx = float(d.get("x", 0.0))
-            ny = float(d.get("y", 0.0))
         else:
             nx, ny = 0.0, 0.0
         if abs(nx - self.x) > 1e-4 or abs(ny - self.y) > 1e-4:
@@ -427,9 +388,6 @@ class TransformLayer(BaseLayer):
                 nsx, nsy = float(sc[0]), float(sc[1])
             else:
                 nsx, nsy = 1.0, 1.0
-        elif "scale_x" in d or "scale_y" in d:
-            nsx = float(d.get("scale_x", 1.0))
-            nsy = float(d.get("scale_y", 1.0))
         else:
             nsx, nsy = 1.0, 1.0
         if abs(nsx - self.scale_x) > 1e-4 or abs(nsy - self.scale_y) > 1e-4:
@@ -444,23 +402,6 @@ class TransformLayer(BaseLayer):
         return changed
 
 
-
-
-def _mirror_tile(image: QImage) -> QImage:
-    """The image and its mirror images as a 2x2 block that tiles seamlessly."""
-    tile = QImage(image.width() * 2, image.height() * 2, QImage.Format_ARGB32_Premultiplied)
-    tile.fill(0)
-    painter = QPainter(tile)
-    painter.setCompositionMode(QPainter.CompositionMode_Source)
-    for column, row in ((0, 0), (1, 0), (0, 1), (1, 1)):
-        painter.drawImage(column * image.width(), row * image.height(), _flipped(image, bool(column), bool(row)))
-    painter.end()
-    return tile
-
-
-def _flipped(image: QImage, horizontally: bool, vertically: bool) -> QImage:
-    orientations = (Qt.Horizontal if horizontally else Qt.Orientation(0)) | (Qt.Vertical if vertically else Qt.Orientation(0))
-    return image.flipped(orientations) if orientations else image
 
 
 def _lerp(start: float, end: float, fraction: float) -> float:

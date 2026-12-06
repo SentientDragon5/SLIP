@@ -61,10 +61,15 @@ Don't build the application unless directly told to.
 ## 2. Architecture & Layer System
 
 ### **Modular Layer Hierarchy**
-- **`BaseLayer`**: Pure base class for all layers. Contains ONLY universal layer properties (`name`, `visible`, `opacity`, `blend_mode`, `is_valid`, `apply()`, `create_layer()`, `from_file()`). Contains **NO spatial transform properties**.
+- **`BaseLayer`**: Pure base class for all layers. Contains ONLY universal layer properties (`name`, `visible`, `opacity`, `blend_mode`, `is_valid`, `create_layer()`, `from_file()`). Contains **NO spatial transform properties**.
 - **`TransformLayer(BaseLayer)`**: Abstract base class for layers with dimensions and 2D transforms (`width`, `height`, `x`, `y`, `scale_x`, `scale_y`, `rotation`).
-- **Handles resize, not scale**: the gizmo calls `resize_frame(width, height)`. A layer whose frame is not its own `width`/`height` (groups, output textures) sets `FRAME_RESIZABLE = False` and is scaled instead. Images drawn 1:1 go through `placed_image_rect` so CPU and GPU land them on the same whole pixels.
-- **Adjustment Layers (e.g. `ExposureLayer`)**: Inherit directly from `BaseLayer` (no spatial transform). Implement vectorized, high-performance in-place image processing in `apply(img: QImage) -> QImage`.
+- **Handles resize, not scale**: the gizmo calls `resize_frame(width, height)`. A layer whose frame is not its own `width`/`height` (groups, output textures) sets `FRAME_RESIZABLE = False` and is scaled instead. Images drawn 1:1 go through `placed_image_rect` so they land on whole pixels.
+- **Adjustment Layers (e.g. `ExposureLayer`)**: Inherit directly from `BaseLayer` (no spatial transform). Their pixel math is GLSL only: `SHADER_FILE` in `slip/layers/shaders/` defines `vec4 process(vec4 color, vec2 uv)` on premultiplied float RGBA. Every `u_<prop>` uniform is bound from the Prop of that name (plus `u_opacity`); compute derived values in the shader. No NumPy copy of the math.
+
+### **One GPU Render Graph**
+- Everything renders through `slip/core/render_graph.py` (compile a RenderSpec to nodes) and `slip/core/gpu_engine.py` (one executor per node kind). There is no CPU renderer and no fallback: Mesa (`slip/gl_backend.py`) stands in when there is no hardware OpenGL 3.3.
+- Intermediate textures are RGBA32F, premultiplied; quantize only at output. Never round to 8 bits in a shader.
+- Procedural layers give `GENERATOR_SHADER`; images give `frame_image()`; Python custom layers give `process(self, rgba)` (a Python node); GLSL custom layers (`.frag` with `// @layer` and `// @prop` lines) are filter nodes. Templates for both are in `slip/templates/`.
 
 ### **Decoupled Discovery & CLI**
 - Do NOT hardcode concrete layer classes in `SlipMainWindow`.
@@ -82,7 +87,7 @@ Don't build the application unless directly told to.
 ### Keep It Lean (KISS & Anti-Bloat)
 - **No Double Solving**: Do not implement multiple overlapping solutions for the same issue.
 - **Use Native/Built-In Solutions**: Prefer built-in Qt / NumPy / Python capabilities over heavy custom reinventions.
-- **High Performance**: Use vectorized operations (such as NumPy 256-level LUTs for 8-bit channel operations) for real-time composite rendering.
+- **High Performance**: Pixel work runs on the GPU; NumPy is for analysis (actions such as Crop recommend) and Python custom layers.
 - **Zero Dead Code**: Regularly review code to eliminate orphaned classes, redundant signal chains, and duplicate wrapper logic.
 
 ### Attribution

@@ -2,10 +2,7 @@
 SLIP Invert Layer: Photographic negative and channel inversion adjustment layer.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view
 from slip.layers.properties import Prop
 
 
@@ -45,49 +42,6 @@ class InvertLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def apply(self, img: QImage) -> QImage:
-        """Apply channel inversion."""
-        if not self.visible or self.opacity <= 0.0 or self.strength <= 0.0:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        arr = bgra_view(img)
-        blend = float(self.strength * self.opacity)
-
-        channels = []
-        if self.invert_b: channels.append(0)
-        if self.invert_g: channels.append(1)
-        if self.invert_r: channels.append(2)
-        if not channels:
-            return img
-
-        # Compute 256-entry lookup table (O(1) memory, zero float allocations)
-        if blend >= 0.999:
-            for ch in channels:
-                arr[:, :, ch] = 255 - arr[:, :, ch]
-        else:
-            x = np.arange(256, dtype=np.float32)
-            lut = np.clip(x * (1.0 - 2.0 * blend) + 255.0 * blend + 0.5, 0, 255).astype(np.uint8)
-            for ch in channels:
-                arr[:, :, ch] = lut[arr[:, :, ch]]
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): per-channel linear inversion blend x*(1-2k)+k."""
-        blend = float(self.strength * self.opacity)
-        channels = []
-        if self.invert_r: channels.append(0)
-        if self.invert_g: channels.append(1)
-        if self.invert_b: channels.append(2)
-        if not channels:
-            return
-        for ch in channels:
-            arr[:, :, ch] = np.clip(arr[:, :, ch] * (1.0 - 2.0 * blend) + blend, 0.0, 1.0)
 
     def __repr__(self) -> str:
         return f"<InvertLayer '{self.name}' strength={self.strength:.2f}>"

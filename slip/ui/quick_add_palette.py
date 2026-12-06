@@ -5,22 +5,24 @@ Features:
 - Dynamic filtering across all discovered BaseLayer subclasses
 - Results hidden until user begins typing to keep UI clean
 - Keyboard-first interaction (Up/Down navigation, Enter to add first/selected match, Esc to cancel)
+- "Custom (Python)" and "Custom (GLSL)" start a new custom layer from its template
 """
 
-import os
-from PySide6.QtCore import Qt, QPoint, QSize, QEvent
-from PySide6.QtGui import QKeyEvent, QColor, QFont
+from dataclasses import dataclass
+
+from PySide6.QtCore import Qt, QSize, QEvent
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLineEdit,
     QListWidget, QListWidgetItem, QLabel, QWidget
 )
 from slip.layers import discover_layer_types, is_menu_creatable
+from slip.layers.custom_layer import CustomLayer
 from slip.ui.icons import get_layer_pixmap
 from slip.ui.theme import (
-    COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER,
-    COLOR_BORDER, COLOR_BORDER_FOCUS, COLOR_HIGHLIGHT,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
-    COLOR_BORDER_LIGHT, COLOR_TEXT_INVERSE,
+    COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER, COLOR_BORDER_FOCUS,
+    COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_BORDER_LIGHT,
+    COLOR_TEXT_INVERSE
 )
 
 
@@ -64,33 +66,77 @@ QListWidget::item:selected {{
 """
 
 
-class LayerPaletteItemWidget(QWidget):
-    """Custom row widget displaying layer icon, clean name, and breadcrumb category."""
+@dataclass(frozen=True)
+class PaletteEntry:
+    """One row: what it adds, how it is found, and what Enter does."""
 
-    def __init__(self, layer_cls, parent=None):
+    label: str
+    category: str
+    icon_class: type  # the layer class whose icon the row shows
+    search_text: str  # lower case: class name and layer type
+    add: object  # callable(main_window)
+
+
+def layer_entry(layer_cls) -> PaletteEntry:
+    def add(main_window):
+        layer = layer_cls.create_layer(main_window)
+        if layer:
+            main_window.add_layer(layer)
+
+    return PaletteEntry(
+        layer_cls.MENU_LABEL.replace("&", "").strip(),
+        " > ".join(part.replace("&", "").strip() for part in getattr(layer_cls, "MENU_PARENT", ())),
+        layer_cls,
+        f"{layer_cls.__name__} {getattr(layer_cls, 'LAYER_TYPE', '')}".lower(),
+        add,
+    )
+
+
+# New custom layers from slip/templates/, Python first: Enter on "custom" picks it.
+CUSTOM_ENTRIES = (
+    PaletteEntry("Custom (Python)", "Layer > Custom", CustomLayer, "custom python script",
+                 lambda main_window: main_window.add_custom_layer(".py")),
+    PaletteEntry("Custom (GLSL)", "Layer > Custom", CustomLayer, "custom glsl shader",
+                 lambda main_window: main_window.add_custom_layer(".frag")),
+)
+
+
+def entry_score(query: str, entry: PaletteEntry) -> int:
+    """How well `query` (lower case) matches an entry; 0 is no match."""
+    label = entry.label.lower()
+    if query == label:
+        return 100
+    if label.startswith(query):
+        return 80
+    if query in label:
+        return 60
+    if query in entry.search_text:
+        return 40
+    if query in entry.category.lower():
+        return 20
+    return 0
+
+
+class LayerPaletteItemWidget(QWidget):
+    """Row widget displaying the entry's icon, name, and breadcrumb category."""
+
+    def __init__(self, entry: PaletteEntry, parent=None):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 8, 2)
         layout.setSpacing(10)
 
-        # Icon
         self.icon_lbl = QLabel()
         self.icon_lbl.setFixedSize(16, 16)
-        pix = get_layer_pixmap(layer_cls, COLOR_HIGHLIGHT, 16)
-        self.icon_lbl.setPixmap(pix)
+        self.icon_lbl.setPixmap(get_layer_pixmap(entry.icon_class, COLOR_HIGHLIGHT, 16))
         layout.addWidget(self.icon_lbl)
 
-        # Layer Name
-        clean_name = layer_cls.MENU_LABEL.replace("&", "").strip()
-        self.name_lbl = QLabel(clean_name)
+        self.name_lbl = QLabel(entry.label)
         self.name_lbl.setStyleSheet(f"color: {COLOR_TEXT_PRIMARY}; font-size: 13px; font-weight: 500;")
         layout.addWidget(self.name_lbl, 1)
 
-        # Breadcrumb Category
-        parents = getattr(layer_cls, "MENU_PARENT", ())
-        if parents:
-            cat_str = " > ".join(p.replace("&", "").strip() for p in parents)
-            cat_lbl = QLabel(cat_str)
+        if entry.category:
+            cat_lbl = QLabel(entry.category)
             cat_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
             layout.addWidget(cat_lbl)
 
@@ -151,33 +197,9 @@ class QuickAddCommandPalette(QDialog):
             self.adjustSize()
             return
 
-        all_types = discover_layer_types()
-        matches = []
-        for cls in all_types:
-            if not is_menu_creatable(cls):
-                continue
-            clean_name = cls.MENU_LABEL.replace("&", "").strip().lower()
-            cls_name = cls.__name__.lower()
-            layer_type = getattr(cls, "LAYER_TYPE", "").lower()
-            parents = " ".join(p.replace("&", "").strip().lower() for p in cls.MENU_PARENT)
-
-            score = 0
-            if query == clean_name:
-                score = 100
-            elif clean_name.startswith(query):
-                score = 80
-            elif query in clean_name:
-                score = 60
-            elif query in cls_name or query in layer_type:
-                score = 40
-            elif query in parents:
-                score = 20
-
-            if score > 0:
-                matches.append((score, cls))
-
-        # Sort matches by score descending
-        matches.sort(key=lambda m: m[0], reverse=True)
+        entries = [*CUSTOM_ENTRIES, *(layer_entry(cls) for cls in discover_layer_types() if is_menu_creatable(cls))]
+        matches = [(score, entry) for entry in entries if (score := entry_score(query, entry)) > 0]
+        matches.sort(key=lambda match: match[0], reverse=True)  # stable: ties keep the order above
 
         self.list_widget.clear()
         if not matches:
@@ -185,12 +207,12 @@ class QuickAddCommandPalette(QDialog):
             item.setFlags(Qt.NoItemFlags)
             self.list_widget.addItem(item)
         else:
-            for _, cls in matches:
+            for _, entry in matches:
                 item = QListWidgetItem()
-                item.setData(Qt.UserRole, cls)
+                item.setData(Qt.UserRole, entry)
                 item.setSizeHint(QSize(0, 36))
                 self.list_widget.addItem(item)
-                row_widget = LayerPaletteItemWidget(cls, self.list_widget)
+                row_widget = LayerPaletteItemWidget(entry, self.list_widget)
                 self.list_widget.setItemWidget(item, row_widget)
 
             self.list_widget.setCurrentRow(0)
@@ -201,15 +223,13 @@ class QuickAddCommandPalette(QDialog):
         self.adjustSize()
 
     def _on_item_activated(self, item: QListWidgetItem):
-        cls = item.data(Qt.UserRole)
-        if cls:
-            self._instantiate_and_add(cls)
+        entry = item.data(Qt.UserRole)
+        if entry:
+            self._add(entry)
 
-    def _instantiate_and_add(self, cls):
+    def _add(self, entry: PaletteEntry):
         self.close()
-        layer = cls.create_layer(self.main_window)
-        if layer:
-            self.main_window.add_layer(layer)
+        entry.add(self.main_window)
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
@@ -223,9 +243,9 @@ class QuickAddCommandPalette(QDialog):
             if not curr_item and self.list_widget.count() > 0:
                 curr_item = self.list_widget.item(0)
             if curr_item:
-                cls = curr_item.data(Qt.UserRole)
-                if cls:
-                    self._instantiate_and_add(cls)
+                entry = curr_item.data(Qt.UserRole)
+                if entry:
+                    self._add(entry)
                     event.accept()
                     return
 

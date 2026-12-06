@@ -1,15 +1,10 @@
-"""Wrap modes: what a layer shows outside its frame (Clip, Repeat, Mirror) on the CPU.
-GPU parity in test_gpu_parity.py."""
+"""Wrap modes: what a layer shows outside its frame (Clip, Repeat, Mirror)."""
 
-import numpy as np
-import pytest
 
-from helpers import image_array
+from helpers import image_array, render
 from slip.core.render_spec import RenderSpec
-from slip.core.renderer import SlipRenderer
 from slip.layers import create_layer_from_dict
 from slip.layers.import_layer import ImportLayer
-from slip.layers.procedural_layer import wrap_coordinates
 from PySide6.QtGui import QColor, QImage
 
 DOC_W, DOC_H = 24, 12
@@ -28,8 +23,8 @@ def two_tone_layer(wrap) -> ImportLayer:
     return layer
 
 
-def render(layer):
-    return image_array(SlipRenderer.render(RenderSpec.from_layers([layer], DOC_W, DOC_H), include_background=False))
+def composite(layer):
+    return image_array(render(RenderSpec.from_layers([layer], DOC_W, DOC_H), include_background=False))
 
 
 def red_row(pixels):
@@ -38,16 +33,16 @@ def red_row(pixels):
 
 
 def test_clip_shows_nothing_outside_the_frame():
-    assert red_row(render(two_tone_layer("Clip"))) == "." * 10 + "RRBB" + "." * 10
+    assert red_row(composite(two_tone_layer("Clip"))) == "." * 10 + "RRBB" + "." * 10
 
 
 # The frame spans canvas columns 10-13, so tiles start 2 columns into the image.
 def test_repeat_tiles_the_frame():
-    assert red_row(render(two_tone_layer("Repeat"))) == "BBRR" * 6
+    assert red_row(composite(two_tone_layer("Repeat"))) == "BBRR" * 6
 
 
 def test_mirror_flips_every_other_tile():
-    assert red_row(render(two_tone_layer("Mirror"))) == "RRRRBBBB" * 3
+    assert red_row(composite(two_tone_layer("Mirror"))) == "RRRRBBBB" * 3
 
 
 def test_crop_has_no_wrap():
@@ -56,17 +51,7 @@ def test_crop_has_no_wrap():
     assert "wrap" not in {spec.name for spec in CropLayer.property_specs()}
 
 
-@pytest.mark.parametrize("mode, expected", [
-    ("Repeat", [9.0, 1.0, 0.0, 5.0]),
-    ("Mirror", [1.0, 9.0, 0.0, 5.0]),
-    ("Clip", [-1.0, 11.0, 20.0, 5.0]),
-])
-def test_wrap_coordinates(mode, expected):
-    x, _ = wrap_coordinates(np.array([-1.0, 11.0, 20.0, 5.0]), np.zeros(4), 10.0, 10.0, mode)
-    assert x.tolist() == pytest.approx(expected)
-
-
 def test_a_procedural_layer_repeats_its_frame():
     stripe = create_layer_from_dict({"name": "R", "type": "rect", "size": [4, 4], "wrap": "Repeat"})
-    alpha = render(stripe)[..., 3]
+    alpha = composite(stripe)[..., 3]
     assert (alpha == 255).all()  # 4x4 rect filling its frame tiles the whole canvas

@@ -10,7 +10,6 @@ A) are detected at spec-build time; cyclic layers render as transparent.
 
 import copy
 
-from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLabel, QLineEdit, QPushButton
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.inspector_widgets import inspector_header, inspector_row
@@ -249,21 +248,6 @@ class OutputTextureLayer(TransformLayer):
         if out is not None:
             return out.width, out.height
         return self.width, self.height
-
-    def render(self, target: QImage, render_child_fn=None):
-        """Composite the referenced output's current result as a transformed raster."""
-        if self.nested_spec is None or not self.visible or self.opacity <= 0.0:
-            return
-
-        # Lazy import: slip.core.renderer imports slip.layers, so a module-level
-        # import here would be circular.
-        from slip.core.renderer import SlipRenderer
-
-        nested = SlipRenderer.render(self.nested_spec, include_background=False)
-        if nested.isNull():
-            return
-
-        self.draw_in_frame(target, nested)
 
     def clone(self) -> "OutputTextureLayer":
         new_l = super().clone()

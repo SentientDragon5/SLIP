@@ -1,6 +1,5 @@
-"""Projects as folders: layout, texture gathering, optional extras, old ZIP conversion."""
+"""Projects as folders: layout, texture gathering, optional extras."""
 
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -100,50 +99,3 @@ def test_new_project_extras_follow_the_preferences(qapp, tmp_path):
     assert ProjectIO.save_project(tree, str(project_file))
     assert (project_file.parent / "agents.md").is_file()
     assert any((project_file.parent / "docs" / "layers").glob("*.md"))
-
-
-def _write_bundle(bundle: Path, manifest: dict, textures: dict[str, bytes]):
-    with zipfile.ZipFile(bundle, "w") as archive:
-        archive.writestr("project.yaml", yaml.safe_dump(manifest))
-        for name, data in textures.items():
-            archive.writestr(f"textures/{name}", data)
-
-
-def test_convert_bundle_makes_a_folder_and_keeps_the_zip(qapp, tmp_path):
-    image = tmp_path / "red.png"
-    tree = _tree_with_image(image)
-    manifest = yaml.safe_load(tree.to_yaml())
-    _rewrite_paths(manifest, lambda p: "textures/red.png")
-    bundle = tmp_path / "Old.slip"
-    _write_bundle(bundle, manifest, {"red.png": image.read_bytes()})
-    zip_bytes = bundle.read_bytes()
-
-    assert project_folder.is_bundle(bundle)
-    project_file = project_folder.convert_bundle(bundle)
-
-    assert project_file == tmp_path / "Old" / project_folder.PROJECT_FILE
-    assert bundle.read_bytes() == zip_bytes
-    assert (project_file.parent / "textures" / "red.png").is_file()
-    assert (project_file.parent / ".gitignore").is_file()
-    assert project_folder.convert_bundle(bundle) == project_file  # converting again reopens it
-
-    loaded = LayerTree(4, 4)
-    assert ProjectIO.load_project(loaded, str(project_file))
-    (layer,) = loaded.all_project_layers()
-    assert Path(layer.file_path) == project_file.parent / "textures" / "red.png"
-
-
-def test_convert_bundle_refuses_a_folder_that_is_not_a_project(tmp_path):
-    bundle = tmp_path / "Old.slip"
-    _write_bundle(bundle, {"outputs": []}, {})
-    (tmp_path / "Old").mkdir()
-    (tmp_path / "Old" / "notes.txt").write_text("mine", encoding="utf-8")
-    with pytest.raises(ValueError, match="not a project"):
-        project_folder.convert_bundle(bundle)
-
-
-def test_load_project_rejects_an_unconverted_bundle(tmp_path):
-    bundle = tmp_path / "Old.slip"
-    _write_bundle(bundle, {"outputs": []}, {})
-    with pytest.raises(ValueError, match="convert"):
-        ProjectIO.load_project(LayerTree(4, 4), str(bundle))

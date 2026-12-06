@@ -1,7 +1,5 @@
 // SLIP Heightmap Adjustment Shader.
-// Mirrors HeightmapLayer.apply(): luminance conversion with invert and
-// strength, opacity-blended against the original channels. The CPU op >= 1
-// path truncates (astype) instead of rounding, so that branch mirrors it.
+// Luminance with invert and strength, mixed with the input by the layer opacity.
 
 uniform float u_strength;
 uniform bool u_invert;
@@ -14,17 +12,5 @@ vec4 process(vec4 color, vec2 uv) {
     }
     lum = clamp(lum * u_strength, 0.0, 1.0);
 
-    float op = u_opacity;
-    float r, g, b;
-    if (op < 1.0) {
-        r = quant8(mix(color.r, lum, op));
-        g = quant8(mix(color.g, lum, op));
-        b = quant8(mix(color.b, lum, op));
-    } else {
-        // CPU writes lum.astype(uint8): truncation, not rounding
-        r = floor(lum * 255.0) / 255.0;
-        g = r;
-        b = r;
-    }
-    return vec4(r, g, b, color.a);
+    return vec4(mix(color.rgb, vec3(lum), u_opacity), color.a);
 }

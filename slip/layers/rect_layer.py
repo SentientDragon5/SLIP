@@ -2,7 +2,6 @@
 SLIP Rect Layer: a filled rectangle with beveled corners (flat cuts to rounded).
 """
 
-import numpy as np
 
 from slip.layers.filled_shape_layer import FilledShapeLayer
 from slip.layers.properties import Prop
@@ -41,36 +40,6 @@ class RectLayer(FilledShapeLayer):
         for corner in CORNERS:
             setattr(self, f"bevel_{corner}", 0.0)
         self.bevel_segments = 1
-
-    def shape_distance(self, local_x, local_y, frame_w, frame_h):
-        """Box filling the frame; each corner is cut by `bevel_segments` straight segments
-        on the quarter circle of its bevel radius. Mirrors shape_distance in shaders/rect.frag."""
-        half_w, half_h = frame_w / 2.0, frame_h / 2.0
-        right, below = local_x > half_w, local_y > half_h
-        bevel = np.where(
-            right,
-            np.where(below, self.bevel_bottom_right, self.bevel_top_right),
-            np.where(below, self.bevel_bottom_left, self.bevel_top_left),
-        )
-        bevel = np.clip(bevel, 0.0, min(half_w, half_h))
-        # q: offset from the corner arc's center; the corner is a polyline on that arc.
-        qx = np.abs(local_x - half_w) - (half_w - bevel)
-        qy = np.abs(local_y - half_h) - (half_h - bevel)
-        step_angle = (np.pi / 2.0) / self.bevel_segments
-        face_offset = bevel * np.cos(step_angle / 2.0)
-        plane_distance = np.maximum(qx, qy) - bevel  # convex: inside, the nearest face wins
-        corner_distance = np.full_like(qx, np.inf)
-        for k in range(self.bevel_segments):
-            middle = (k + 0.5) * step_angle
-            plane_distance = np.maximum(plane_distance, qx * np.cos(middle) + qy * np.sin(middle) - face_offset)
-            start_x, start_y = bevel * np.cos(k * step_angle), bevel * np.sin(k * step_angle)
-            edge_x = bevel * np.cos((k + 1) * step_angle) - start_x
-            edge_y = bevel * np.sin((k + 1) * step_angle) - start_y
-            to_x, to_y = qx - start_x, qy - start_y
-            along = np.clip((to_x * edge_x + to_y * edge_y) / np.maximum(edge_x * edge_x + edge_y * edge_y, 1e-12), 0.0, 1.0)
-            corner_distance = np.minimum(corner_distance, np.hypot(to_x - edge_x * along, to_y - edge_y * along))
-        outside_distance = np.where((qx > 0.0) & (qy > 0.0), corner_distance, np.maximum(qx, qy) - bevel)
-        return np.where(plane_distance <= 0.0, plane_distance, outside_distance)
 
     def to_dict(self) -> dict:
         d = super().to_dict()

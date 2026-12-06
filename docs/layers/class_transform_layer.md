@@ -37,7 +37,7 @@ Written in project YAML but edited elsewhere in the editor.
 
 float **x** = `0.0`
 
-Horizontal offset in pixels. Usually written as position: [x, y].
+Horizontal offset in pixels; written as position: [x, y].
 
 ---
 
@@ -45,7 +45,7 @@ Horizontal offset in pixels. Usually written as position: [x, y].
 
 float **y** = `0.0`
 
-Vertical offset in pixels. Usually written as position: [x, y].
+Vertical offset in pixels; written as position: [x, y].
 
 ---
 
@@ -55,7 +55,7 @@ float **scale_x** = `1.0`
 
 - Range: 0.01 to 1000
 
-Horizontal scale. Usually written as scale: [x, y].
+Horizontal scale; written as scale: [x, y].
 
 ---
 
@@ -65,7 +65,7 @@ float **scale_y** = `1.0`
 
 - Range: 0.01 to 1000
 
-Vertical scale. Usually written as scale: [x, y].
+Vertical scale; written as scale: [x, y].
 
 ---
 

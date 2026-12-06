@@ -16,10 +16,9 @@ from PySide6.QtWidgets import (
 from slip.core.image_loader import ImageLoader
 from slip.ui.context_hints import ContextHintBar
 from slip.ui.theme import (
-    STATUS_BAR_STYLE, PROGRESS_BAR_STYLE, PARSE_WARNING_BUTTON_STYLE,
-    COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BORDER, COLOR_HIGHLIGHT,
-    COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, COLOR_TEXT_MUTED,
-    COLOR_WARNING, COLOR_WARNING_BG, COLOR_WARNING_BORDER
+    STATUS_BAR_STYLE, PROGRESS_BAR_STYLE, PARSE_WARNING_BUTTON_STYLE, COLOR_BG_PANEL,
+    COLOR_BG_INPUT, COLOR_BORDER, COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
+    COLOR_TEXT_MUTED
 )
 
 
@@ -76,7 +75,14 @@ class SlipStatusBar(QStatusBar):
         self.parse_status_btn.hide()
         self.addPermanentWidget(self.parse_status_btn)
 
-        # 3. Right Section: Auto Code Sync Toggle Box
+        # 3. Right Section: the OpenGL renderer frames are drawn with
+        self.renderer_lbl = QLabel("", self)
+        self.renderer_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px; margin-right: 6px;")
+        self.renderer_lbl.setToolTip("OpenGL renderer. (software) means Mesa llvmpipe on the CPU; see Preferences > Renderer.")
+        self.renderer_lbl.hide()
+        self.addPermanentWidget(self.renderer_lbl)
+
+        # 4. Right Section: Auto Code Sync Toggle Box
         self.auto_sync_enabled = True
         self.auto_sync_check = QCheckBox("Auto Sync", self)
         self.auto_sync_check.setChecked(True)
@@ -111,7 +117,7 @@ class SlipStatusBar(QStatusBar):
         self.auto_sync_check.toggled.connect(self._on_auto_sync_toggled)
         self.addPermanentWidget(self.auto_sync_check)
 
-        # 4. Far Bottom-Right Corner: Background Operation Progress Bar & Process Label
+        # 5. Far Bottom-Right Corner: Background Operation Progress Bar & Process Label
         self.progress_container = QWidget(self)
         prog_layout = QHBoxLayout(self.progress_container)
         prog_layout.setContentsMargins(6, 0, 4, 0)
@@ -129,9 +135,6 @@ class SlipStatusBar(QStatusBar):
         prog_layout.addWidget(self.progress_bar)
         self.progress_container.hide()
         self.addPermanentWidget(self.progress_container)
-
-        # Alias for backwards compatibility if referenced
-        self.auto_sync_btn = self.auto_sync_check
 
         self._active_tasks: dict[str, tuple[int, int]] = {}
         SlipStatusBar._instance = self
@@ -210,6 +213,13 @@ class SlipStatusBar(QStatusBar):
     @classmethod
     def instance(cls) -> "SlipStatusBar | None":
         return cls._instance
+
+    @classmethod
+    def set_renderer(cls, name: str):
+        """Name the renderer for good, e.g. "Renderer: Mesa llvmpipe (software)"."""
+        if cls._instance:
+            cls._instance.renderer_lbl.setText(f"Renderer: {name}")
+            cls._instance.renderer_lbl.show()
 
     @classmethod
     def start_activity(cls, process_name: str, total_steps: int = 0):

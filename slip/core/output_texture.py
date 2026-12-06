@@ -54,7 +54,7 @@ class OutputTexture:
 
     @texture_format.setter
     def texture_format(self, fmt: TextureFormat):
-        """Legacy assignment: record each field that differs from the default."""
+        """Assigning a format records each field that differs from the default as an override."""
         self.set_overrides_from_format(fmt)
 
     def get_default_format(self) -> TextureFormat:

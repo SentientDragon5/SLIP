@@ -7,11 +7,8 @@ later layers composite against the resampled result. Typically added via the
 inspector offer when image dimensions exceed the source resolution.
 """
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
-from slip.layers.blend import paint_blended
 from slip.ui.field_editors import Vector2Edit
 from slip.ui.inspector_widgets import (
     FieldOverride, inspector_choice_row, inspector_header, inspector_row, make_bindable, make_reset_btn,
@@ -101,27 +98,6 @@ class UpscaleLayer(BaseLayer):
         ))
 
         return widget
-
-    def render(self, target: QImage, render_child_fn=None):
-        """Resample the accumulated composite below this layer by the scale factor."""
-        if abs(self.scale_x - 1.0) <= 1e-6 and abs(self.scale_y - 1.0) <= 1e-6:
-            return
-
-        w, h = target.width(), target.height()
-        source = QImage(target)
-        mode = Qt.TransformationMode.FastTransformation if self.filter == "Nearest" else Qt.TransformationMode.SmoothTransformation
-
-        # Clear first: regions no longer covered by the resampled content must
-        # fall back to transparent, not keep the pre-resample pixels.
-        target.fill(Qt.transparent)
-
-        def paint(painter: QPainter):
-            painter.setRenderHint(QPainter.SmoothPixmapTransform, mode == Qt.TransformationMode.SmoothTransformation)
-            painter.translate(w / 2.0, h / 2.0)
-            painter.scale(self.scale_x, self.scale_y)
-            painter.drawImage(-w / 2.0, -h / 2.0, source)
-
-        paint_blended(target, self.blend_mode, self.opacity, paint)
 
     def __repr__(self) -> str:
         return f"<UpscaleLayer '{self.name}' scale=({self.scale_x:.2f},{self.scale_y:.2f}) filter={self.filter}>"

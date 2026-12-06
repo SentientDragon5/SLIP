@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from slip.layers.crop_layer import CropLayer
@@ -140,21 +140,6 @@ class HorizonLayer(CropLayer):
     # ------------------------------------------------------------------
     # Rendering: rotate everything below, crop at the output boundary
     # ------------------------------------------------------------------
-
-    def render(self, target: QImage, render_child_fn=None):
-        """Rotate the composite so far about the document center, in place."""
-        if abs(self.angle) < 1e-4 or target.width() <= 0 or target.height() <= 0:
-            return
-        source = target.copy()
-        target.fill(Qt.transparent)
-        painter = QPainter(target)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.translate(target.width() / 2.0, target.height() / 2.0)
-        painter.rotate(self.angle)
-        painter.translate(-target.width() / 2.0, -target.height() / 2.0)
-        painter.drawImage(0, 0, source)
-        painter.end()
 
     def get_window_size(self, doc_width: int, doc_height: int) -> tuple[float, float]:
         """The level crop window: the empty-corner-free rectangle, or the whole document."""

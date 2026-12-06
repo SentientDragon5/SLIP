@@ -7,16 +7,10 @@ holds back on skin tones (orange hues) so faces do not turn orange. Negative val
 mute the dull colors first and keep the vivid ones.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage
 
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, hue_and_saturation, hue_band_weight, rec601_luma
 from slip.layers.properties import Prop
 
-SKIN_HUE = 25.0             # degrees: the orange of skin, as in SkinToneLayer's default band
-SKIN_HUE_HALF_WIDTH = 40.0  # degrees
-SKIN_PROTECTION = 0.5       # share of a boost held back on skin hues
 
 
 class VibranceLayer(BaseLayer):
@@ -46,29 +40,6 @@ class VibranceLayer(BaseLayer):
 
     def _is_noop(self) -> bool:
         return not self.visible or self.opacity <= 0.0 or abs(self.vibrance) < 1e-4
-
-    def _vibrant(self, rgb: np.ndarray) -> np.ndarray:
-        """Shared math on float RGB of any scale (0..255 on the 8-bit path, 0..1 on the float path)."""
-        amount = self.vibrance / 100.0 * self.opacity
-        hue, saturation = hue_and_saturation(rgb)
-        weight = 1.0 - saturation
-        if amount > 0.0:
-            weight = weight * (1.0 - SKIN_PROTECTION * hue_band_weight(hue, SKIN_HUE, SKIN_HUE_HALF_WIDTH))
-        luma = rec601_luma(rgb)[..., None]
-        return luma + (rgb - luma) * (1.0 + amount * weight)[..., None]
-
-    def apply(self, img: QImage) -> QImage:
-        if self._is_noop() or img.width() <= 0 or img.height() <= 0:
-            return img
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-        arr[:, :, 2::-1] = np.clip(self._vibrant(rgb) + 0.5, 0, 255).astype(np.uint8)
-        return img
-
-    def apply_float(self, arr):
-        if self._is_noop():
-            return
-        arr[:, :, :3] = self._vibrant(arr[:, :, :3])
 
     def __repr__(self) -> str:
         return f"<VibranceLayer '{self.name}' vibrance={self.vibrance:.0f}>"

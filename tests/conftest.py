@@ -17,6 +17,11 @@ QCoreApplication.setApplicationName("SLIP-tests")
 QSettings.setDefaultFormat(QSettings.Format.IniFormat)
 QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp(prefix="slip-settings-"))
 
+# Hardware OpenGL as the app would pick it, or Mesa with SLIP_SOFTWARE_GL=1 (make test-software).
+from slip import gl_backend  # noqa: E402
+
+gl_backend.select()
+
 
 _stray_windows: list[str] = []
 _guard = None

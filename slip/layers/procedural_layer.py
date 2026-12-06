@@ -1,11 +1,10 @@
 """
 SLIP Procedural Layer: a layer computed per pixel from layer-local coordinates.
 
-A subclass gives its color twice with the same formula: `generate` in NumPy for
-the CPU and `vec4 generate(vec2 local, vec2 frame_size)` in its GENERATOR_SHADER
-(after its GENERATOR_LIBRARY, if any) for the GPU. Both evaluate the layer at
-each canvas pixel through the layer's transform, so rotation and scale stay
-sharp and CPU and GPU agree. FilledShapeLayer builds shapes on top of this.
+A subclass gives its color as `vec4 generate(vec2 local, vec2 frame_size)` in
+its GENERATOR_SHADER (after its GENERATOR_LIBRARY, if any). The GPU evaluates it
+at each canvas pixel through the layer's transform, so rotation and scale stay
+sharp. FilledShapeLayer builds shapes on top of this.
 
 GPU: slip/core/gpu_engine.py (_GENERATOR_HEAD / _GENERATOR_MAIN) binds every
 `u_<name>` uniform the shaders declare from the Prop `name`.
@@ -13,13 +12,9 @@ GPU: slip/core/gpu_engine.py (_GENERATOR_HEAD / _GENERATOR_MAIN) binds every
 
 import math
 
-import numpy as np
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from slip.layers.blend import paint_blended
-from slip.layers.image_math import bgra_view
 from slip.layers.properties import Prop
 from slip.layers.transform_layer import TransformLayer
 from slip.ui.field_editors import Vector2Edit
@@ -30,16 +25,6 @@ from slip.ui.inspector_widgets import (
 
 
 UNBOUNDED = "Unbounded"  # frame_wrap() of a layer generated everywhere (no clip, no tiling)
-
-
-def wrap_coordinates(local_x, local_y, frame_w: float, frame_h: float, mode: str):
-    """Layer-local points folded into the frame for Repeat / Mirror (mirrors wrap_local in frame_wrap.glsl)."""
-    if mode == "Repeat":
-        return np.mod(local_x, frame_w), np.mod(local_y, frame_h)
-    if mode == "Mirror":
-        return (frame_w - np.abs(np.mod(local_x, 2.0 * frame_w) - frame_w),
-                frame_h - np.abs(np.mod(local_y, 2.0 * frame_h) - frame_h))
-    return local_x, local_y
 
 
 class ProceduralLayer(TransformLayer):
@@ -55,13 +40,6 @@ class ProceduralLayer(TransformLayer):
 
     def __init__(self, name: str = "Procedural"):
         super().__init__(name=name)
-        self._image_cache_key = None
-        self._image_cache = QImage()
-
-    def generate(self, local_x: np.ndarray, local_y: np.ndarray, frame_w: float, frame_h: float,
-                 pixels_per_unit: float) -> np.ndarray:
-        """Premultiplied RGBA (0..1, last axis) at layer-local points."""
-        raise NotImplementedError(f"{type(self).__name__} must define generate")
 
     # ------------------------------------------------------------------
     # Layout
@@ -84,53 +62,6 @@ class ProceduralLayer(TransformLayer):
         """Canvas pixels per layer pixel (shapes antialias over one canvas pixel)."""
         transform = self.local_to_parent(parent_w, parent_h)
         return math.sqrt(abs(transform.m11() * transform.m22() - transform.m12() * transform.m21())) or 1.0
-
-    def local_coordinates(self, parent_w: int, parent_h: int) -> tuple[np.ndarray, np.ndarray]:
-        """Layer-local position of every parent pixel center, each shaped (parent_h, parent_w)."""
-        to_local = self.local_to_parent(parent_w, parent_h).inverted()[0]
-        xs = np.arange(parent_w, dtype=np.float64)[None, :] + 0.5
-        ys = np.arange(parent_h, dtype=np.float64)[:, None] + 0.5
-        return (
-            to_local.m11() * xs + to_local.m21() * ys + to_local.m31(),
-            to_local.m12() * xs + to_local.m22() * ys + to_local.m32(),
-        )
-
-    # ------------------------------------------------------------------
-    # CPU rendering (the oracle for the GPU generator pass)
-    # ------------------------------------------------------------------
-
-    def layer_image(self, parent_w: int, parent_h: int) -> QImage:
-        """The layer over the whole parent, premultiplied, before opacity and blending (cached)."""
-        transform = self.local_to_parent(parent_w, parent_h)
-        key = (
-            parent_w, parent_h, self.frame_size(parent_w, parent_h),
-            tuple(getattr(transform, name)() for name in ("m11", "m12", "m21", "m22", "m31", "m32")),
-            tuple(_hashable(getattr(self, spec.name)) for spec in self.property_specs()),
-        )
-        if key != self._image_cache_key:
-            image = QImage(parent_w, parent_h, QImage.Format_ARGB32_Premultiplied)
-            image.fill(Qt.transparent)
-            frame_w, frame_h = self.frame_size(parent_w, parent_h)
-            if frame_w > 0 and frame_h > 0:
-                rgba = self.wrapped_rgba(parent_w, parent_h, frame_w, frame_h)
-                bgra_view(image)[:] = np.clip(rgba[..., (2, 1, 0, 3)] * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-            self._image_cache_key, self._image_cache = key, image
-        return self._image_cache
-
-    def wrapped_rgba(self, parent_w: int, parent_h: int, frame_w: float, frame_h: float) -> np.ndarray:
-        """generate() at every parent pixel with the frame wrap applied (mirrors _GENERATOR_MAIN)."""
-        local_x, local_y = self.local_coordinates(parent_w, parent_h)
-        mode = self.frame_wrap()
-        rgba = self.generate(*wrap_coordinates(local_x, local_y, frame_w, frame_h, mode), frame_w, frame_h,
-                             self.pixels_per_unit(parent_w, parent_h))
-        if mode == "Clip":
-            inside = (local_x >= 0.0) & (local_x < frame_w) & (local_y >= 0.0) & (local_y < frame_h)
-            rgba = rgba * inside[..., None]
-        return rgba
-
-    def render(self, target: QImage, render_child_fn=None):
-        image = self.layer_image(target.width(), target.height())
-        paint_blended(target, self.blend_mode, self.opacity, lambda painter: painter.drawImage(0, 0, image))
 
     def frame_image(self, parent_w: float, parent_h: float) -> None:
         """Generated per canvas pixel, not drawn from a frame image."""
@@ -244,10 +175,3 @@ class ProceduralLayer(TransformLayer):
         return changed
 
 
-def premultiplied_rgba(color: QColor) -> np.ndarray:
-    alpha = color.alphaF()
-    return np.array([color.redF() * alpha, color.greenF() * alpha, color.blueF() * alpha, alpha])
-
-
-def _hashable(value):
-    return value.rgba() if isinstance(value, QColor) else value if not isinstance(value, list) else tuple(value)

@@ -11,7 +11,6 @@ Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert
 ## 2. Pivot, anchors and canvas interaction (follow-ups)
 - [ ] Context hints for the remaining interactions (`show_hints` in `slip/ui/context_hints.py`): number-field scrubbing (Shift fine, Ctrl coarse), crop and horizon overlay handles, Layer Hierarchy drag, the color picker's eyedropper.
 - [ ] Snapping inside a transformed group: the gizmo turns snapping off there, and snap targets of children ignore their group's transform (`snapping.py` uses `parent_rect`). Map targets through `LayerTree.parent_to_document`.
-- [ ] Rotated-quad edge parity: Qt and the GPU disagree on one or two outer edge pixels of a rotated image (pre-existing; the tests allow two pixels).
 
 ## 3. Procedural layers (follow-ups)
 - [ ] Shape modes not built yet: hypocycloid, ring/arc, squircle, cross.
@@ -40,12 +39,13 @@ Float / Int / Bool / Color variables and `$name` field bindings done (history 26
 
 ## 7. Custom layer workflow
 - [ ] Custom layers in the documentation viewer: their fields (`PROPERTIES`) and actions should appear in the Layer Reference like built-in layers (project and library scripts, read statically without running untrusted code).
-- [ ] Custom layers in the Add Layer menu / quick-add palette (today they are added through YAML or the chat).
+- [ ] Existing project and library scripts in the Add Layer menu / quick-add palette (the palette makes new ones from the templates; existing ones are added through YAML or the chat).
+- [ ] Tell the chat assistant about GLSL layers (`available_scripts_text` lists `.py` scripts only; the system prompt shows the Python API).
 - [ ] Code viewer tab beside the Canvas for custom layer scripts (for now: Open in VS Code).
 - [ ] Layer packages from a git repo (system-wide or per project), and a way to make a git repo from a group of scripts.
 
 ## 8. More layers
-- [ ] Upscale filters: Bicubic, Lanczos, Mitchell-Netravali in `upscale.frag` with CPU oracles and parity tests; integer-factor or explicit `w`/`h` target.
+- [ ] Upscale filters: Bicubic, Lanczos, Mitchell-Netravali in `upscale.frag` with goldens; integer-factor or explicit `w`/`h` target.
 - [ ] Text layer follow-ups (layer, Text Style variables and box wrapping done, history 27-28): tracking and leading, shadow blur, editing the text on the canvas, sharp text when rotated or scaled (today the image is resampled like any raster).
 - [ ] Spot retouch brush (non-AI): circular brush filling a spot from the neighborhood mean (uses the canvas tool system from 4).
 - [ ] Layer parenting for vector/shape layers; `ArrayModifierLayer` (linear and grid) and `MirrorModifierLayer`.
@@ -67,7 +67,7 @@ Float / Int / Bool / Color variables and `$name` field bindings done (history 26
 
 ## 11. Release
 Done (uncommitted): spec bundles the shaders and `examples/screenshot/` instead of `images/`, hidden imports pruned, version in title bar and Help > About, README rewritten, API-key help box in the chat setup, key-leak test, model IDs checked.
-- [ ] Build (`make build`) and smoke test `builds/slip.exe`: status bar says "GPU renderer active" (not CPU fallback), Start with an Example opens, the chat panel opens, Export writes a file.
+- [ ] Build (`make build`) and smoke test `builds/slip.exe`: the status bar names the GPU, and with Preferences > Renderer > Force software rendering it names Mesa "(software)" after a restart; Start with an Example opens, the chat panel opens, Export writes a file.
 - [ ] Decide the release version (`slip/__init__.py` is `0.1.0`).
 - [ ] Add a release section to `history.md`, tag, attach `slip.exe` to a GitHub release.
 - [ ] Opening the example from the exe works in PyInstaller's temp folder; Save there is lost on exit (the README says to use Save As).

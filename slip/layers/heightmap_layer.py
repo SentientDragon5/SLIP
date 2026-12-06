@@ -2,10 +2,7 @@
 SLIP Heightmap Layer: Converts input imagery to grayscale heightmap.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
 from slip.layers.properties import Prop
 
 
@@ -39,43 +36,6 @@ class HeightmapLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls(name="Heightmap")
-
-    def apply(self, img: QImage) -> QImage:
-        """Convert input buffer to grayscale heightmap."""
-        if not self.visible or self.opacity <= 0.0:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-
-        lum = rec601_luma(rgb)
-        if self.invert:
-            lum = 255.0 - lum
-        lum = np.clip(lum * self.strength, 0.0, 255.0)
-
-        op = float(self.opacity)
-        if op < 1.0:
-            arr[:, :, 2::-1] = np.clip(
-                blend_opacity(rgb, lum[..., None], op) + 0.5, 0, 255
-            ).astype(np.uint8)
-        else:
-            # Truncation (not rounding) mirrors the GPU shader's exact path.
-            arr[:, :, 2::-1] = lum[..., None].astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): Rec.601 luma, optional invert, strength, opacity blend."""
-        rgb = arr[:, :, :3]
-        lum = rec601_luma(rgb)
-        if self.invert:
-            lum = 1.0 - lum
-        lum = np.clip(lum * self.strength, 0.0, 1.0)
-        arr[:, :, :3] = blend_opacity(rgb, lum[..., None], float(self.opacity))
 
     def __repr__(self) -> str:
         return f"<HeightmapLayer '{self.name}' strength={self.strength:.2f} invert={self.invert}>"

@@ -10,18 +10,14 @@ from PySide6.QtWidgets import (
 )
 from slip.ui.icons import get_icon
 from slip.ui.theme import (
-    COLOR_BG_INPUT, COLOR_BG_HOVER, COLOR_BORDER, COLOR_BORDER_LIGHT,
-    COLOR_HIGHLIGHT, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
+    COLOR_BORDER, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY,
     COLOR_WARNING, COLOR_WARNING_BG, BUTTON_STYLE,
     INSPECTOR_HEADER_STYLE, ICON_BUTTON_STYLE
 )
 
 from slip.ui.field_editors import (
-    ChoiceBox, FontBox, ReferenceField, set_editor_value,
-    Slider, FloatSliderSpinBox,
-    DraggableDoubleSpinBox, DraggableSpinBox,
-    Vector2Edit, LinkedValuesEdit, ColorPickerBox, ColorBox, Color, ColorPickerDialog,
-    LineEdit
+    ChoiceBox, FontBox, ReferenceField, set_editor_value, Slider, DraggableDoubleSpinBox,
+    Vector2Edit, LinkedValuesEdit, ColorPickerBox, Color
 )
 
 
@@ -351,7 +347,8 @@ def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: 
                               suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
                               tooltip: str = "", binding=None, override: FieldOverride | None = None) -> QWidget:
     """Create a synchronized slider + draggable spinbox inspector row with reset button."""
-    widget = FloatSliderSpinBox(min_val, max_val, step, default_val, decimals, suffix)
+    widget = Slider(min_val=min_val, max_val=max_val, default_val=default_val, step=step,
+                    decimals=decimals, suffix=suffix, corner_mode="all", height=24)
     widget._property_default = default_val
     widget.setValue(get_val())
 

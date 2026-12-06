@@ -67,8 +67,15 @@ class GuidesLayer(BaseLayer):
     def create_layer(cls, parent=None) -> "GuidesLayer":
         return cls()
 
-    def apply(self, target: QImage):
-        """Draw guidelines directly onto target composite image."""
+    def parent_image(self, width: int, height: int) -> QImage:
+        """The guides over a transparent image of the parent's size, their opacity included."""
+        image = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        self._draw_guides(image)
+        return image
+
+    def _draw_guides(self, target: QImage):
+        """Draw the guidelines onto `target`, their opacity included."""
         w = target.width()
         h = target.height()
         if w <= 0 or h <= 0:

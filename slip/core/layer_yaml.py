@@ -13,7 +13,7 @@ from slip.layers.group_layer import GroupLayer
 from slip.core.preferences import PROJECT, from_nested, prefs_in, to_nested
 
 PREFERENCES_BLOCK = "preferences"
-from slip.core.output_texture import OutputTexture, GRAYSCALE_LAYER_TYPES
+from slip.core.output_texture import OutputTexture
 from slip.core.variables import (
     VARIABLE_KINDS, binding_problem, field_references, name_problem, reference_name, resolve_references,
     value_problem,
@@ -116,167 +116,11 @@ class LayerYamlMixin:
             return "{}\n"
         return yaml.dump(d, Dumper=IndentedYamlDumper, sort_keys=False, default_flow_style=False, indent=2)
 
-    def _is_legacy_format(self, data: dict) -> bool:
-        """Return True if data uses the legacy top-level 'document'/'layers'/'outputs' schema."""
-        legacy_keys = {"document", "layers", "outputs", "variable_groups", "has_active_output", "active_output"}
-        if any(k in data for k in legacy_keys):
-            return True
-        if "textures" in data and "Textures" not in data:
-            tex_val = data["textures"]
-            if isinstance(tex_val, list) and all(
-                isinstance(x, str) or (isinstance(x, dict) and "type" not in x and "path" in x)
-                for x in tex_val
-            ):
-                return True
-        return False
-
     def from_dict(self, data: dict):
-        """Reconstruct document directly from hierarchical group dictionary (or legacy dict) in-place."""
+        """Reconstruct the document in-place from its YAML root (variable groups)."""
         if not isinstance(data, dict):
-            return
-
-        if not self._is_legacy_format(data):
-            self._from_hierarchical_dict(data)
-            return
-
-        self._is_updating = True
-        try:
-            # Legacy format support (.slip / .yaml files saved with 'document:' / 'layers:' / 'outputs:')
-            self.variable_groups = [{"name": "Textures", "expanded": True}]
-            if "variable_groups" in data and isinstance(data["variable_groups"], list):
-                seen = {"Textures"}
-                for g in data["variable_groups"]:
-                    if isinstance(g, dict) and g.get("name"):
-                        gname = str(g["name"])
-                        if gname == "Textures":
-                            self.variable_groups[0]["expanded"] = bool(g.get("expanded", True))
-                        elif gname not in seen:
-                            seen.add(gname)
-                            self.variable_groups.append({"name": gname, "expanded": bool(g.get("expanded", True))})
-
-            self.fake_user_textures = set()
-            self.texture_variable_groups = {}
-            if "textures" in data and isinstance(data["textures"], list):
-                for item in data["textures"]:
-                    if isinstance(item, dict):
-                        p = item.get("path")
-                        if p:
-                            norm = os.path.abspath(p)
-                            if item.get("fake_user", True):
-                                self.fake_user_textures.add(norm)
-                            grp = item.get("group", "Textures")
-                            self.ensure_variable_group(grp)
-                            self.texture_variable_groups[norm] = grp
-                    elif isinstance(item, str):
-                        norm = os.path.abspath(item)
-                        self.fake_user_textures.add(norm)
-                        self.texture_variable_groups[norm] = "Textures"
-
-            if data.get("has_active_output") is False and not data.get("outputs") and not data.get("layers"):
-                self.output_textures = []
-                self._active_output = None
-                self.selected_layers = []
-                self.primary_layer = None
-            elif "outputs" in data and isinstance(data["outputs"], list) and len(data["outputs"]) > 0:
-                existing_by_name = {o.name: o for o in self.output_textures}
-                new_outputs = []
-                for i, od in enumerate(data["outputs"]):
-                    if not isinstance(od, dict):
-                        continue
-                    oname = str(od.get("name", f"Output Texture {i + 1}"))
-                    ow = int(od.get("width", 512))
-                    oh = int(od.get("height", 512))
-                    obg = od.get("background", None)
-                    oexp = od.get("export_path", None)
-                    ogrp = str(od.get("group", "Textures"))
-                    self.ensure_variable_group(ogrp)
-
-                    matched_out = existing_by_name.get(oname)
-                    old_layers = matched_out.layers if matched_out else []
-                    reconciled_layers, _, _ = self._reconcile_layer_list(od.get("layers", []), old_layers)
-
-                    if matched_out is None:
-                        matched_out = OutputTexture(
-                            name=oname,
-                            width=ow,
-                            height=oh,
-                            bg_color=QColor(obg) if obg else None,
-                            export_path=os.path.abspath(oexp) if oexp else None,
-                            layers=reconciled_layers,
-                            group=ogrp,
-                            is_canvas_established=True,
-                        )
-                    else:
-                        matched_out.width = ow
-                        matched_out.height = oh
-                        matched_out.bg_color = QColor(obg) if obg else None
-                        matched_out.export_path = os.path.abspath(oexp) if oexp else None
-                        matched_out.layers = reconciled_layers
-                        matched_out.group = ogrp
-                        matched_out.is_canvas_established = True
-                    matched_out.apply_export_flags(od)
-
-                    self._auto_register_layer_textures(reconciled_layers)
-                    new_outputs.append(matched_out)
-
-                self.output_textures = new_outputs
-                active_name = data.get("active_output")
-                self._active_output = next(
-                    (o for o in self.output_textures if o.name == active_name),
-                    self.output_textures[0] if self.output_textures else None,
-                )
-                self.selected_layers = [self.root_layers[0]] if self.root_layers else []
-                self.primary_layer = self.selected_layers[0] if self.selected_layers else None
-            else:
-                doc_info = data.get("document", {})
-                oname = str(doc_info.get("name", "Output Texture"))
-                w = int(doc_info.get("width", self.width if self.width > 0 else 512))
-                h = int(doc_info.get("height", self.height if self.height > 0 else 512))
-                bg = doc_info.get("background", None)
-                new_export = doc_info.get("export_path", None)
-
-                target_out = self._active_output or (self.output_textures[0] if self.output_textures else None)
-                old_layers = target_out.layers if target_out else []
-                layers_data = data.get("layers", [])
-                reconciled, _, _ = self._reconcile_layer_list(layers_data, old_layers)
-
-                if target_out is None:
-                    target_out = OutputTexture(
-                        name=oname,
-                        width=w,
-                        height=h,
-                        bg_color=QColor(bg) if bg else None,
-                        export_path=os.path.abspath(new_export) if new_export else None,
-                        layers=reconciled,
-                        group="Textures",
-                        is_canvas_established=True,
-                    )
-                else:
-                    target_out.name = oname
-                    target_out.width = w
-                    target_out.height = h
-                    target_out.bg_color = QColor(bg) if bg else None
-                    target_out.export_path = os.path.abspath(new_export) if new_export else None
-                    target_out.layers = reconciled
-                    target_out.is_canvas_established = True
-                target_out.apply_export_flags(doc_info)
-
-                self._auto_register_layer_textures(reconciled)
-                self.output_textures = [target_out]
-                self._active_output = target_out
-                self.selected_layers = [self.root_layers[0]] if self.root_layers else []
-                self.primary_layer = self.selected_layers[0] if self.selected_layers else None
-        finally:
-            self._is_updating = False
-
-        if self._active_output is not None:
-            self.document_resized.emit(self.width, self.height)
-            self.document_bg_changed.emit(self.bg_color)
-            self.export_path_changed.emit(self.export_path)
-        self.active_output_changed.emit(self._active_output)
-        self.variables_changed.emit()
-        self.topology_changed.emit()
-        self.selection_changed.emit(self.selected_layers)
+            raise ValueError(f"The project root must be a mapping of variable groups, got {type(data).__name__}")
+        self._from_hierarchical_dict(data)
 
     def _from_hierarchical_dict(self, data: dict) -> tuple[bool, bool]:
         """Reconcile hierarchical variable-group dictionary in-place. Returns (topology_changed, property_changed)."""
@@ -543,114 +387,20 @@ class LayerYamlMixin:
 
     def _reconcile_yaml_dict(self, data: dict) -> tuple[bool, list[dict]]:
         """Reconcile an already-validated YAML root into the document in-place."""
-        if not self._is_legacy_format(data):
-            try:
-                topo_changed, prop_changed = self._from_hierarchical_dict(data)
-                if not topo_changed and prop_changed:
-                    self.node_modified.emit(None)
-                return True, []
-            except Exception as e:
-                return False, [{
-                    "type": "validation",
-                    "line": None,
-                    "column": None,
-                    "problem": f"Reconciliation error: {e}",
-                    "context": "Applying hierarchical group changes",
-                    "snippet": None,
-                    "message": str(e),
-                }]
-
-        # 3. Legacy format fallback ('document:' / 'layers:')
-        layers_data = []
-        if "layers" in data:
-            raw_layers = data["layers"]
-            if isinstance(raw_layers, list):
-                layers_data = raw_layers
-            elif isinstance(raw_layers, dict):
-                for k, v in raw_layers.items():
-                    if isinstance(v, dict):
-                        d = dict(v)
-                        if "name" not in d:
-                            d["name"] = str(k)
-                        if "type" not in d:
-                            d["type"] = str(k).split()[0].lower()
-                        layers_data.append(d)
-
-        self._is_updating = True
-        topology_altered = False
-        property_altered = False
         try:
-            self.ensure_active_output(is_canvas_established=True)
-
-            # 4. Reconcile document properties
-            doc_info = data.get("document", {})
-            if isinstance(doc_info, dict):
-                if "name" in doc_info and doc_info["name"]:
-                    new_name = str(doc_info["name"]).strip()
-                    if new_name and new_name != self._active_output.name:
-                        self._active_output.name = new_name
-                        topology_altered = True
-
-                new_w = doc_info.get("width", self.width)
-                new_h = doc_info.get("height", self.height)
-                new_bg = doc_info.get("background", None)
-                new_bg_color = QColor(new_bg) if new_bg else None
-
-                if new_w != self.width or new_h != self.height:
-                    self.width = int(new_w)
-                    self.height = int(new_h)
-                    self.document_resized.emit(self.width, self.height)
-
-                if new_bg_color != self.bg_color:
-                    self.bg_color = new_bg_color
-                    self.document_bg_changed.emit(self.bg_color)
-
-            # 5. In-place layer reconciliation
-            reconciled_layers, topo_changed, prop_changed = self._reconcile_layer_list(layers_data, self.root_layers)
-            self.root_layers = reconciled_layers
-            topology_altered = topology_altered or topo_changed
-            property_altered = prop_changed
-
-            # 6. Reconcile fake users from textures section
-            if "textures" in data and isinstance(data["textures"], list):
-                new_fake = set()
-                for item in data["textures"]:
-                    if isinstance(item, dict) and item.get("fake_user", False):
-                        p = item.get("path")
-                        if p:
-                            norm = os.path.abspath(p)
-                            new_fake.add(norm)
-                            grp = item.get("group", "Textures")
-                            self.ensure_variable_group(grp)
-                            self.texture_variable_groups[norm] = grp
-                    elif isinstance(item, str):
-                        norm = os.path.abspath(item)
-                        new_fake.add(norm)
-                        self.texture_variable_groups.setdefault(norm, "Textures")
-                if new_fake != self.fake_user_textures:
-                    self.fake_user_textures = new_fake
-                    topology_altered = True
-
-            self._auto_register_layer_textures(self.root_layers)
-        except Exception as e:
+            topo_changed, prop_changed = self._from_hierarchical_dict(data)
+        except Exception as e:  # boundary: report any reconcile failure as a YAML error
             return False, [{
                 "type": "validation",
                 "line": None,
                 "column": None,
                 "problem": f"Reconciliation error: {e}",
-                "context": "Applying layer changes",
+                "context": "Applying hierarchical group changes",
                 "snippet": None,
                 "message": str(e),
             }]
-        finally:
-            self._is_updating = False
-
-        self.variables_changed.emit()
-        if topology_altered:
-            self.topology_changed.emit()
-        elif property_altered:
+        if not topo_changed and prop_changed:
             self.node_modified.emit(None)
-
         return True, []
 
     def _validate_yaml_dict(self, data: dict, yaml_text: str, lines: list[str]) -> list[dict]:
@@ -674,7 +424,7 @@ class LayerYamlMixin:
         from slip.layers import discover_layer_types, layer_class_for_type
         from slip.layers.custom_layer import NOT_TRUSTED, SCRIPT_FIELD, layer_class_for_script, yaml_type
         layer_classes = discover_layer_types()
-        declared_variables = variables_from_groups(data) if not self._is_legacy_format(data) else {}
+        declared_variables = variables_from_groups(data)
         available_types = ", ".join(
             getattr(cls, "LAYER_TYPE", "").lower().replace(" ", "_") for cls in layer_classes
         )
@@ -788,195 +538,112 @@ class LayerYamlMixin:
                             "Group layers property is not a list.",
                         ))
 
-        if not self._is_legacy_format(data):
-            valid_var_types = {"output_texture", "output", "texture", "input_texture", "image", *VARIABLE_KINDS}
-            seen_variable_names = set()
-            for gname, gval in data.items():
-                if str(gname) == PREFERENCES_BLOCK:
-                    for problem in from_nested(gval, PROJECT)[1]:
-                        l, c = find_loc(PREFERENCES_BLOCK)
-                        errors.append(validation_error(
-                            l, c, f"Project {problem}.",
-                            "Project preferences: " + ", ".join(p.key for p in prefs_in(PROJECT)),
-                            "Invalid project preference",
-                        ))
-                    continue
-                if not isinstance(gval, (list, dict)):
-                    l, c = find_loc(str(gname))
+        valid_var_types = {"output_texture", "output", "texture", "input_texture", "image", *VARIABLE_KINDS}
+        seen_variable_names = set()
+        for gname, gval in data.items():
+            if str(gname) == PREFERENCES_BLOCK:
+                for problem in from_nested(gval, PROJECT)[1]:
+                    l, c = find_loc(PREFERENCES_BLOCK)
+                    errors.append(validation_error(
+                        l, c, f"Project {problem}.",
+                        "Project preferences: " + ", ".join(p.key for p in prefs_in(PROJECT)),
+                        "Invalid project preference",
+                    ))
+                continue
+            if not isinstance(gval, (list, dict)):
+                l, c = find_loc(str(gname))
+                errors.append({
+                    "type": "validation",
+                    "line": l,
+                    "column": c,
+                    "problem": f"Variable group '{gname}' must be a list of variables.",
+                    "context": "Variable group structure",
+                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                    "message": f"Invalid group '{gname}'.",
+                })
+                continue
+
+            items = gval if isinstance(gval, list) else gval.get("variables", gval.get("items", []))
+            if not isinstance(items, list):
+                continue
+            for v_idx, item in enumerate(items):
+                if not isinstance(item, dict):
                     errors.append({
                         "type": "validation",
-                        "line": l,
-                        "column": c,
-                        "problem": f"Variable group '{gname}' must be a list of variables.",
-                        "context": "Variable group structure",
-                        "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                        "message": f"Invalid group '{gname}'.",
+                        "line": None,
+                        "column": None,
+                        "problem": f"Variable #{v_idx + 1} in group '{gname}' must be a mapping.",
+                        "context": f"Group '{gname}'",
+                        "snippet": None,
+                        "message": "Variable item is not a dictionary.",
                     })
                     continue
 
-                items = gval if isinstance(gval, list) else gval.get("variables", gval.get("items", []))
-                if not isinstance(items, list):
+                if "type" in item:
+                    raw_vtype = str(item["type"])
+                    norm_vtype = raw_vtype.lower().replace(" ", "_")
+                    if norm_vtype not in valid_var_types:
+                        l, c = find_loc(raw_vtype)
+                        errors.append({
+                            "type": "validation",
+                            "line": l,
+                            "column": c,
+                            "problem": f"Unknown variable type '{raw_vtype}'.",
+                            "context": "Available variable types: output_texture, texture, " + ", ".join(VARIABLE_KINDS),
+                            "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
+                            "message": f"Unrecognized variable type: {raw_vtype}",
+                        })
+
+                variable_kind = str(item.get("type", "")).lower()
+                if variable_kind in VARIABLE_KINDS:
+                    variable_name = item.get("name")
+                    problem = name_problem(variable_name)
+                    if not problem and variable_name in seen_variable_names:
+                        problem = f"variable ${variable_name} is declared twice"
+                    if not problem and "value" in item:
+                        problem = value_problem(variable_kind, item["value"])
+                        problem = problem and f"${variable_name} value {problem}"
+                    seen_variable_names.add(variable_name)
+                    if problem:
+                        l, c = find_loc(str(variable_name))
+                        errors.append(validation_error(
+                            l, c, problem[0].upper() + problem[1:] + ".",
+                            f"{VARIABLE_KINDS[variable_kind]} variable", "Invalid variable",
+                        ))
                     continue
-                for v_idx, item in enumerate(items):
-                    if not isinstance(item, dict):
-                        errors.append({
-                            "type": "validation",
-                            "line": None,
-                            "column": None,
-                            "problem": f"Variable #{v_idx + 1} in group '{gname}' must be a mapping.",
-                            "context": f"Group '{gname}'",
-                            "snippet": None,
-                            "message": "Variable item is not a dictionary.",
-                        })
-                        continue
 
-                    if "type" in item:
-                        raw_vtype = str(item["type"])
-                        norm_vtype = raw_vtype.lower().replace(" ", "_")
-                        if norm_vtype not in valid_var_types:
-                            l, c = find_loc(raw_vtype)
+                for dim_key in ("width", "height"):
+                    if dim_key in item:
+                        try:
+                            val = int(item[dim_key])
+                            if val <= 0:
+                                raise ValueError()
+                        except (ValueError, TypeError):
+                            l, c = find_loc(str(item[dim_key]))
                             errors.append({
                                 "type": "validation",
                                 "line": l,
                                 "column": c,
-                                "problem": f"Unknown variable type '{raw_vtype}'.",
-                                "context": "Available variable types: output_texture, texture, " + ", ".join(VARIABLE_KINDS),
+                                "problem": f"Output Texture '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
+                                "context": "Output Texture dimensions",
                                 "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                                "message": f"Unrecognized variable type: {raw_vtype}",
+                                "message": f"Invalid {dim_key}.",
                             })
 
-                    variable_kind = str(item.get("type", "")).lower()
-                    if variable_kind in VARIABLE_KINDS:
-                        variable_name = item.get("name")
-                        problem = name_problem(variable_name)
-                        if not problem and variable_name in seen_variable_names:
-                            problem = f"variable ${variable_name} is declared twice"
-                        if not problem and "value" in item:
-                            problem = value_problem(variable_kind, item["value"])
-                            problem = problem and f"${variable_name} value {problem}"
-                        seen_variable_names.add(variable_name)
-                        if problem:
-                            l, c = find_loc(str(variable_name))
-                            errors.append(validation_error(
-                                l, c, problem[0].upper() + problem[1:] + ".",
-                                f"{VARIABLE_KINDS[variable_kind]} variable", "Invalid variable",
-                            ))
-                        continue
-
-                    for dim_key in ("width", "height"):
-                        if dim_key in item:
-                            try:
-                                val = int(item[dim_key])
-                                if val <= 0:
-                                    raise ValueError()
-                            except (ValueError, TypeError):
-                                l, c = find_loc(str(item[dim_key]))
-                                errors.append({
-                                    "type": "validation",
-                                    "line": l,
-                                    "column": c,
-                                    "problem": f"Output Texture '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
-                                    "context": "Output Texture dimensions",
-                                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                                    "message": f"Invalid {dim_key}.",
-                                })
-
-                    if "layers" in item:
-                        if not isinstance(item["layers"], (list, dict)):
-                            l, c = find_loc("layers")
-                            errors.append({
-                                "type": "validation",
-                                "line": l,
-                                "column": c,
-                                "problem": "'layers' in output_texture must be a list of layer configurations.",
-                                "context": "Output Texture layers",
-                                "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                                "message": "Invalid 'layers' format.",
-                            })
-                        else:
-                            validate_layers_list(layer_dicts_from_yaml(item["layers"]))
-            return errors
-
-        # Check legacy document section
-        if "document" in data:
-            doc = data["document"]
-            if not isinstance(doc, dict):
-                l, c = find_loc("document")
-                errors.append({
-                    "type": "validation",
-                    "line": l,
-                    "column": c,
-                    "problem": "'document' must be a mapping (e.g. width: 1920, height: 1080).",
-                    "context": "Document settings",
-                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                    "message": "Invalid 'document' format.",
-                })
-            else:
-                if "width" in doc:
-                    try:
-                        w = int(doc["width"])
-                        if w <= 0:
-                            raise ValueError()
-                    except (ValueError, TypeError):
-                        l, c = find_loc(str(doc["width"]))
+                if "layers" in item:
+                    if not isinstance(item["layers"], (list, dict)):
+                        l, c = find_loc("layers")
                         errors.append({
                             "type": "validation",
                             "line": l,
                             "column": c,
-                            "problem": f"Document 'width' must be a positive integer, got '{doc['width']}'.",
-                            "context": "Document dimensions",
+                            "problem": "'layers' in output_texture must be a list of layer configurations.",
+                            "context": "Output Texture layers",
                             "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                            "message": "Invalid document width.",
+                            "message": "Invalid 'layers' format.",
                         })
-                if "height" in doc:
-                    try:
-                        h = int(doc["height"])
-                        if h <= 0:
-                            raise ValueError()
-                    except (ValueError, TypeError):
-                        l, c = find_loc(str(doc["height"]))
-                        errors.append({
-                            "type": "validation",
-                            "line": l,
-                            "column": c,
-                            "problem": f"Document 'height' must be a positive integer, got '{doc['height']}'.",
-                            "context": "Document dimensions",
-                            "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                            "message": "Invalid document height.",
-                        })
-
-        # Check legacy textures section
-        if "textures" in data:
-            texs = data["textures"]
-            if not isinstance(texs, list):
-                l, c = find_loc("textures")
-                errors.append({
-                    "type": "validation",
-                    "line": l,
-                    "column": c,
-                    "problem": "'textures' must be a list of texture objects.",
-                    "context": "Texture library",
-                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                    "message": "Invalid 'textures' format.",
-                })
-
-        # Check legacy layers section
-        if "layers" in data:
-            layers = data["layers"]
-            if not isinstance(layers, (list, dict)):
-                l, c = find_loc("layers")
-                errors.append({
-                    "type": "validation",
-                    "line": l,
-                    "column": c,
-                    "problem": "'layers' must be a list or mapping of layer configurations.",
-                    "context": "Layer hierarchy",
-                    "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
-                    "message": "Invalid 'layers' format.",
-                })
-            elif isinstance(layers, list):
-                validate_layers_list(layers)
-
+                    else:
+                        validate_layers_list(layer_dicts_from_yaml(item["layers"]))
         return errors
 
     def _reconcile_layer_list(

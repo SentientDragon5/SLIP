@@ -2,10 +2,8 @@
 SLIP Vignette Layer: Artistic edge falloff darkening/lightening with radial falloff.
 """
 
-import numpy as np
-from PySide6.QtGui import QImage, QColor
+from PySide6.QtGui import QColor
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity
 from slip.layers.properties import Prop
 
 
@@ -51,92 +49,6 @@ class VignetteLayer(BaseLayer):
     @classmethod
     def create_layer(cls, parent_widget=None):
         return cls()
-
-    def apply(self, img: QImage) -> QImage:
-        """Apply radial vignette shading."""
-        if not self.visible or self.opacity <= 0.0 or abs(self.amount) < 1e-4:
-            return img
-
-        w, h = img.width(), img.height()
-        if w <= 0 or h <= 0:
-            return img
-
-        aspect = w / float(h) if h > 0 else 1.0
-        # Normalized coordinates from center [-1, 1]
-        y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-        # When roundness == 0: conform to canvas aspect ratio (elliptical)
-        # When roundness > 0: interpolate towards 1:1 circular aspect ratio
-        # When roundness < 0: interpolate towards flattened/wide rectangular stretch
-        x_aspect = (1.0 - self.roundness) * aspect + self.roundness * 1.0
-        x_coords = np.linspace(-x_aspect, x_aspect, w, dtype=np.float32)[None, :]
-
-        # Distance metric
-        dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
-
-        # Smooth falloff mask calculated with softness and feather
-        inner = self.radius * (1.0 - self.softness * 0.5)
-        outer = self.radius + self.softness * (0.2 + self.feather * 0.8)
-        if outer <= inner:
-            outer = inner + 0.01
-
-        mask = np.clip((dist - inner) / (outer - inner), 0.0, 1.0)
-        # Apply smoothstep for natural falloff
-        mask = mask * mask * (3.0 - 2.0 * mask)
-        # Feather power shaping
-        if abs(self.feather - 0.5) > 0.01:
-            power = np.exp((0.5 - self.feather) * 2.0)
-            mask = np.power(mask, power)
-
-        falloff = mask * abs(self.amount) * self.opacity
-
-        arr = bgra_view(img)
-        rgb = arr[:, :, 2::-1].astype(np.float32)
-        f = falloff[..., None]
-
-        if self.amount > 0:
-            # Darkening / tinting towards vignette color
-            tint = np.array(
-                [self.color.red(), self.color.green(), self.color.blue()], dtype=np.float32
-            )
-            arr[:, :, 2::-1] = np.clip(blend_opacity(rgb, tint, f) + 0.5, 0, 255).astype(np.uint8)
-        else:
-            # Lightening / tinting outwards
-            arr[:, :, 2::-1] = np.clip(blend_opacity(rgb, 255.0, f) + 0.5, 0, 255).astype(np.uint8)
-
-        return img
-
-    def apply_float(self, arr):
-        """Float mirror of apply(): radial smoothstep mask pulling toward the vignette color."""
-        h, w = arr.shape[0], arr.shape[1]
-        aspect = w / float(h) if h > 0 else 1.0
-        y_coords = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-        x_aspect = (1.0 - self.roundness) * aspect + self.roundness * 1.0
-        x_coords = np.linspace(-x_aspect, x_aspect, w, dtype=np.float32)[None, :]
-
-        dist = np.sqrt(x_coords ** 2 + y_coords ** 2)
-
-        inner = self.radius * (1.0 - self.softness * 0.5)
-        outer = self.radius + self.softness * (0.2 + self.feather * 0.8)
-        if outer <= inner:
-            outer = inner + 0.01
-
-        mask = np.clip((dist - inner) / (outer - inner), 0.0, 1.0)
-        mask = mask * mask * (3.0 - 2.0 * mask)
-        if abs(self.feather - 0.5) > 0.01:
-            power = np.exp((0.5 - self.feather) * 2.0)
-            mask = np.power(mask, power)
-
-        falloff = mask * abs(self.amount) * self.opacity
-        tr, tg, tb = self.color.red() / 255.0, self.color.green() / 255.0, self.color.blue() / 255.0
-
-        rgb = arr[:, :, :3]
-        f = falloff[..., None]
-        if self.amount > 0:
-            # Darkening / tinting towards vignette color
-            arr[:, :, :3] = blend_opacity(rgb, np.array([tr, tg, tb], dtype=np.float32), f)
-        else:
-            # Lightening / tinting outwards
-            arr[:, :, :3] = blend_opacity(rgb, 1.0, f)
 
     def __repr__(self) -> str:
         return f"<VignetteLayer '{self.name}' amount={self.amount:.2f} radius={self.radius:.2f}>"

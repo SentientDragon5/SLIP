@@ -1,6 +1,6 @@
 """SLIP Before/After comparison: split-screen and onion-skin canvas item."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, QRectF, QLineF, Signal
 from PySide6.QtGui import QImage, QPainter, QPen, QColor

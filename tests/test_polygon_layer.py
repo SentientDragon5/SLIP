@@ -1,10 +1,10 @@
-"""Polygon layer: distance, validation, YAML and the gizmo's vertex editing (GPU parity in test_gpu_parity.py)."""
+"""Polygon layer: coverage, validation, YAML and the gizmo's vertex editing (goldens in test_gpu_render.py)."""
 
-import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtWidgets import QGraphicsSceneMouseEvent
 
+from helpers import rendered
 from slip.core.layer_tree import LayerTree
 from slip.layers import create_layer_from_dict
 from slip.layers.polygon_layer import MAX_POINTS, PolygonLayer
@@ -16,22 +16,20 @@ def polygon(**settings) -> PolygonLayer:
     return create_layer_from_dict({"name": "P", "type": "polygon", "size": [40, 40], **settings})
 
 
-def distance_at(layer, x, y, frame=40.0):
-    return float(layer.shape_distance(np.array([x]), np.array([y]), frame, frame)[0])
+def alpha(layer):
+    return rendered(layer, 40, 40)[..., 3]
 
 
-def test_square_distance_is_negative_inside_and_exact():
-    square = polygon(points=SQUARE)
-    assert distance_at(square, 20, 20) == pytest.approx(-20.0)
-    assert distance_at(square, 10, 20) == pytest.approx(-10.0)
-    assert distance_at(square, 45, 20) == pytest.approx(5.0)
-    assert distance_at(square, 43, 44) == pytest.approx(5.0)  # nearest is the corner
+def test_a_unit_square_fills_its_frame():
+    assert (alpha(polygon(points=SQUARE)) == 1.0).all()
+    inset = alpha(polygon(points=[[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]))
+    assert inset[20, 20] == 1.0 and inset[20, 10] == 1.0 and inset[20, 9] == 0.0  # edge on the pixel boundary
 
 
 def test_crossing_edges_use_even_odd():
-    bow_tie = polygon(points=[[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
-    assert distance_at(bow_tie, 30, 20) < 0  # inside the right wing
-    assert distance_at(bow_tie, 20, 5) > 0  # above the crossing
+    bow_tie = alpha(polygon(points=[[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]))
+    assert bow_tie[20, 30] == 1.0  # inside the right wing
+    assert bow_tie[5, 20] == 0.0  # above the crossing
 
 
 @pytest.mark.parametrize("points, message", [

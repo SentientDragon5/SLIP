@@ -9,10 +9,9 @@ import time
 import numpy as np
 import pytest
 
-from helpers import BLUE, GREEN, RED, image_array, make_solid_image
+from helpers import BLUE, GREEN, image_array, make_solid_image, RED, render
 from slip.core.render_spec import RenderSpec
 from slip.core.render_thread import RenderThread
-from slip.core.renderer import SlipRenderer
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.import_layer import ImportLayer
 
@@ -70,7 +69,7 @@ def test_submit_renders_spec_and_matches_direct_render(qapp):
         assert wait_for(lambda: len(recorder.done) >= 1, qapp)
         assert recorder.done[0][0] == 1
 
-        expected = image_array(SlipRenderer.render(spec))
+        expected = image_array(render(spec))
         np.testing.assert_array_equal(recorder.done[0][1], expected)
     finally:
         thread.stop()
@@ -115,7 +114,7 @@ def test_request_during_render_is_eventually_rendered(qapp):
     fast_spec = RenderSpec.from_layers(
         [make_import_layer(RED), make_import_layer(BLUE)], 32, 32
     )
-    expected_fast = image_array(SlipRenderer.render(fast_spec))
+    expected_fast = image_array(render(fast_spec))
 
     thread = RenderThread()
     recorder = RenderRecorder(thread)
@@ -138,16 +137,18 @@ def test_request_during_render_is_eventually_rendered(qapp):
 
 
 def test_render_failure_does_not_kill_thread(qapp, monkeypatch):
-    real_render = SlipRenderer.render.__func__
+    from slip.core.gpu_engine import GpuRenderer
+
+    real_render = GpuRenderer.render
     call_count = [0]
 
-    def flaky_render(cls, spec, **kwargs):
+    def flaky_render(self, spec, *args, **kwargs):
         call_count[0] += 1
         if call_count[0] == 1:
             raise RuntimeError("injected failure")
-        return real_render(cls, spec, **kwargs)
+        return real_render(self, spec, *args, **kwargs)
 
-    monkeypatch.setattr(SlipRenderer, "render", classmethod(flaky_render))
+    monkeypatch.setattr(GpuRenderer, "render", flaky_render)
 
     good_spec = RenderSpec.from_layers([make_import_layer(RED)], 32, 32)
 
