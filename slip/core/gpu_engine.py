@@ -514,6 +514,17 @@ class GpuRenderer:
         program["u_opacity"].value = float(view.opacity)
         return {"u_saturation", "u_opacity"}
 
+    def _bind_vibrance(self, program, view, size) -> set[str] | None:
+        from slip.layers import vibrance_layer
+
+        if abs(view.vibrance) < 1e-4:
+            return None
+        program["u_amount"].value = float(view.vibrance) / 100.0 * float(view.opacity)
+        program["u_skin_hue"].value = vibrance_layer.SKIN_HUE
+        program["u_skin_half_width"].value = vibrance_layer.SKIN_HUE_HALF_WIDTH
+        program["u_skin_protection"].value = vibrance_layer.SKIN_PROTECTION
+        return {"u_amount", "u_skin_hue", "u_skin_half_width", "u_skin_protection"}
+
     def _bind_colorize(self, program, view, size) -> set[str] | None:
         if view.strength <= 0.0:
             return None
@@ -773,6 +784,7 @@ _UNIFORM_BINDERS = {
     "Brightness Contrast": GpuRenderer._bind_brightness_contrast,
     "BlackPoint": GpuRenderer._bind_black_point,
     "Saturation": GpuRenderer._bind_saturation,
+    "Vibrance": GpuRenderer._bind_vibrance,
     "Colorize": GpuRenderer._bind_colorize,
     "Tint": GpuRenderer._bind_tint,
     "Color Grading": GpuRenderer._bind_color_grading,

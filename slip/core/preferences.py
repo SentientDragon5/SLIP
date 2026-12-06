@@ -150,7 +150,7 @@ class EditorPreferences(QObject):
     def __init__(self, path: Path):
         super().__init__()
         self.path = Path(path)
-        self._values: dict = {}  # only values that differ from their default
+        self._values: dict = {}  # overridden preferences: edited by the user, or away from their default
         self._unregistered: dict = {}  # keys of modules not loaded yet: kept as written
         if self.path.exists():
             data = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
@@ -181,18 +181,36 @@ class EditorPreferences(QObject):
         return self._values.get(key, pref.default)
 
     def set(self, key: str, value):
+        """Set a preference. An overridden one stays overridden even at its default value
+        (only reset ends that); setting the default on one that is not changes nothing."""
         value = validated(key, value)
-        if value == self.get(key):
+        if key in self._values:
+            if self._values[key] == value:
+                return
+        elif value == PREFERENCES_BY_KEY[key].default:
             return
-        if value == PREFERENCES_BY_KEY[key].default:
-            self._values.pop(key, None)
-        else:
-            self._values[key] = value
+        self._values[key] = value
         self._save()
         self.changed.emit(key)
 
+    def is_overridden(self, key: str) -> bool:
+        return key in self._values
+
+    def mark_override(self, key: str):
+        """The user edited `key`: it is saved, whatever its value, until reset."""
+        if key not in self._values:
+            self._values[key] = self.get(key)
+            self._save()
+            self.changed.emit(key)
+
+    def clear_override(self, key: str):
+        if key in self._values:
+            del self._values[key]
+            self._save()
+            self.changed.emit(key)
+
     def reset(self, key: str):
-        self.set(key, PREFERENCES_BY_KEY[key].default)
+        self.clear_override(key)
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)

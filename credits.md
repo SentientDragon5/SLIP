@@ -43,3 +43,6 @@ SLIP (Scriptable Layered Image Processor) is built with open-source technologies
 ### **Affinity Text Styles (Inspiration)**
 - **Usage**: Inspiration only (no code copied): text styles as reusable named sets of character attributes (font, size, color, outline, shadow) whose values a text layer inherits and may override per field. The text layer icon follows Lucide's `type` icon.
 
+### **Adobe Lightroom Vibrance (Inspiration)**
+- **Usage**: Inspiration only (no code copied): a -100 to +100 saturation control weighted toward muted colors that spares already-vivid colors and skin tones (`slip/layers/vibrance_layer.py`). The weighting and skin-protection math are SLIP's own.
+

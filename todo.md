@@ -46,7 +46,7 @@ Float / Int / Bool / Color variables and `$name` field bindings done (history 26
 
 ## 8. More layers
 - [ ] Upscale filters: Bicubic, Lanczos, Mitchell-Netravali in `upscale.frag` with CPU oracles and parity tests; integer-factor or explicit `w`/`h` target.
-- [ ] Text layer follow-ups (layer and Text Style variables done, history 27): tracking and leading, shadow blur, text wrapped in a fixed-width box, editing the text on the canvas, sharp text when rotated or scaled (today the image is resampled like any raster).
+- [ ] Text layer follow-ups (layer, Text Style variables and box wrapping done, history 27-28): tracking and leading, shadow blur, editing the text on the canvas, sharp text when rotated or scaled (today the image is resampled like any raster).
 - [ ] Spot retouch brush (non-AI): circular brush filling a spot from the neighborhood mean (uses the canvas tool system from 4).
 - [ ] Layer parenting for vector/shape layers; `ArrayModifierLayer` (linear and grid) and `MirrorModifierLayer`.
 

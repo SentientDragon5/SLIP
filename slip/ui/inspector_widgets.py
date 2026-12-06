@@ -305,21 +305,63 @@ def wrapping_checkbox(text: str) -> tuple[QCheckBox, QWidget]:
     return checkbox, box
 
 
+class FieldOverride:
+    """One field's override state, kept by its owner (a layer, preferences, a text style), which
+    provides is_overridden(key), mark_override(key) and clear_override(key). Any user edit marks
+    the field, even one that leaves it at its default value; its reset arrow clears it."""
+
+    def __init__(self, owner, key: str):
+        self.owner, self.key = owner, key
+
+    def is_overridden(self) -> bool:
+        return self.owner.is_overridden(self.key)
+
+    def mark(self):
+        self.owner.mark_override(self.key)
+
+    def clear(self):
+        self.owner.clear_override(self.key)
+
+
+def track_override(reset: ResetButton, user_edited, override: FieldOverride | None, differs_from_default):
+    """Show `reset` while the field is overridden and return the function that re-checks it.
+    With `override`, a user edit (the editor's `user_edited` signal) marks the field; a row that
+    is no stored field (override None) shows the arrow while `differs_from_default()`."""
+    def show(*_args):
+        reset.setVisible(override.is_overridden() if override is not None else differs_from_default())
+
+    if override is not None:
+        def on_user_edit(*_args):
+            override.mark()
+            show()
+        user_edited.connect(on_user_edit)
+    show()
+    return show
+
+
+def reset_field(apply_default, override: FieldOverride | None, show):
+    """Reset arrow click: restore the default value, then the field is no longer an override."""
+    apply_default()
+    if override is not None:
+        override.clear()
+    show()
+
+
 def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
                               suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
-                              tooltip: str = "", binding=None) -> QWidget:
+                              tooltip: str = "", binding=None, override: FieldOverride | None = None) -> QWidget:
     """Create a synchronized slider + draggable spinbox inspector row with reset button."""
     widget = FloatSliderSpinBox(min_val, max_val, step, default_val, decimals, suffix)
     widget._property_default = default_val
-    current = get_val()
-    widget.setValue(current)
+    widget.setValue(get_val())
 
-    reset = make_reset_btn(lambda: (widget.setValue(default_val), set_val(default_val)), f"Reset {label}")
-    reset.setVisible(abs(current - default_val) > 1e-3)
+    reset = make_reset_btn(lambda: reset_field(
+        lambda: (widget.setValue(default_val), set_val(default_val)), override, show), f"Reset {label}")
+    show = track_override(reset, widget.userEdited, override, lambda: abs(get_val() - default_val) > 1e-3)
 
     def on_change(v):
-        reset.setVisible(abs(v - default_val) > 1e-3)
         set_val(v)
+        show()
 
     widget.valueChanged.connect(on_change)
     make_bindable(widget, binding)
@@ -328,11 +370,12 @@ def inspector_slider_spin_row(label: str, min_val: float, max_val: float, step: 
 
 def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, default_val: float,
                        suffix: str, get_val: callable, set_val: callable, decimals: int = 2,
-                       with_slider: bool = False, tooltip: str = "", binding=None) -> QWidget:
+                       with_slider: bool = False, tooltip: str = "", binding=None,
+                       override: FieldOverride | None = None) -> QWidget:
     """Create a numeric spin row (optionally with synchronized slider), reset button, and automatic sync."""
     if with_slider:
         return inspector_slider_spin_row(
-            label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals, tooltip, binding
+            label, min_val, max_val, step, default_val, suffix, get_val, set_val, decimals, tooltip, binding, override
         )
 
     spin = DraggableDoubleSpinBox()
@@ -340,18 +383,18 @@ def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, 
     spin.setRange(min_val, max_val)
     spin.setSingleStep(step)
     spin.setDecimals(decimals)
-    current = get_val()
-    spin.setValue(current)
+    spin.setValue(get_val())
     spin.setFixedHeight(24)
     if suffix:
         spin.setSuffix(suffix)
 
-    reset = make_reset_btn(lambda: (spin.setValue(default_val), set_val(default_val)), f"Reset {label}")
-    reset.setVisible(abs(current - default_val) > 1e-3)
+    reset = make_reset_btn(lambda: reset_field(
+        lambda: (spin.setValue(default_val), set_val(default_val)), override, show), f"Reset {label}")
+    show = track_override(reset, spin.userEdited, override, lambda: abs(get_val() - default_val) > 1e-3)
 
     def on_change(v):
-        reset.setVisible(abs(v - default_val) > 1e-3)
         set_val(v)
+        show()
 
     spin.valueChanged.connect(on_change)
     make_bindable(spin, binding)
@@ -360,22 +403,17 @@ def inspector_spin_row(label: str, min_val: float, max_val: float, step: float, 
 
 def inspector_color_row(label: str, get_color: callable, set_color: callable,
                         default_color: QColor, parent_dialog: QWidget = None, tooltip: str = "",
-                        binding=None) -> QWidget:
+                        binding=None, override: FieldOverride | None = None) -> QWidget:
     """Create a color picker row with colored button, hex display, and reset button."""
-    cur_col = get_color()
-    picker_box = ColorPickerBox(cur_col, default_color=default_color)
+    picker_box = ColorPickerBox(get_color(), default_color=default_color)
 
-    reset = make_reset_btn(lambda: on_reset(), f"Reset {label}")
-    reset.setVisible(not picker_box.is_default())
-
-    def on_reset():
-        picker_box.reset_to_default()
-        reset.setVisible(False)
-        set_color(default_color)
+    reset = make_reset_btn(lambda: reset_field(
+        lambda: (picker_box.reset_to_default(), set_color(default_color)), override, show), f"Reset {label}")
+    show = track_override(reset, picker_box.userEdited, override, lambda: not picker_box.is_default())
 
     def on_color_changed(new_c):
-        reset.setVisible(not picker_box.is_default())
         set_color(new_c.to_qcolor() if isinstance(default_color, QColor) else new_c)
+        show()
 
     picker_box.colorChanged.connect(on_color_changed)
     make_bindable(picker_box, binding)
@@ -383,17 +421,18 @@ def inspector_color_row(label: str, get_color: callable, set_color: callable,
 
 
 def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: callable, default_val: bool = False,
-                           tooltip: str = "", binding=None) -> QWidget:
+                           tooltip: str = "", binding=None, override: FieldOverride | None = None) -> QWidget:
     """Create a checkbox inspector row (the text wraps in narrow panels)."""
     cb, cb_box = wrapping_checkbox(text)
     cb.setChecked(bool(get_val()))
 
-    reset = make_reset_btn(lambda: (cb.setChecked(default_val), set_val(default_val)), f"Reset {label}")
-    reset.setVisible(get_val() != default_val)
+    reset = make_reset_btn(lambda: reset_field(
+        lambda: (cb.setChecked(default_val), set_val(default_val)), override, show), f"Reset {label}")
+    show = track_override(reset, cb.clicked, override, lambda: get_val() != default_val)
 
     def on_toggle(checked):
-        reset.setVisible(checked != default_val)
         set_val(checked)
+        show()
 
     cb.toggled.connect(on_toggle)
     make_bindable(cb, binding)
@@ -401,19 +440,21 @@ def inspector_checkbox_row(label: str, text: str, get_val: callable, set_val: ca
 
 
 def inspector_choice_row(label: str, choices, get_val: callable, set_val: callable, default_val: str,
-                         tooltip: str = "", binding=None) -> QWidget:
-    """Create a dropdown row (each choice listed with its index) with a reset button shown only off-default."""
+                         tooltip: str = "", binding=None, override: FieldOverride | None = None) -> QWidget:
+    """Create a dropdown row (each choice listed with its index) with a reset button shown while overridden."""
     combo = ChoiceBox(choices)
     combo.setFixedHeight(24)
     combo.setCurrentText(str(get_val()))
-    reset = make_reset_btn(lambda: combo.setCurrentText(str(default_val)), f"Reset {label}")
-    reset.setVisible(combo.currentText() != str(default_val))
-
     choice_by_text = {str(choice): choice for choice in choices}  # e.g. "16" -> 16
 
+    reset = make_reset_btn(lambda: reset_field(
+        lambda: (combo.setCurrentText(str(default_val)), set_val(choice_by_text[str(default_val)])), override, show),
+        f"Reset {label}")
+    show = track_override(reset, combo.userEdited, override, lambda: combo.currentText() != str(default_val))
+
     def on_change(text):
-        reset.setVisible(text != str(default_val))
         set_val(choice_by_text[text])
+        show()
 
     combo.currentTextChanged.connect(on_change)
     make_bindable(combo, binding)
@@ -421,8 +462,8 @@ def inspector_choice_row(label: str, choices, get_val: callable, set_val: callab
 
 
 def inspector_font_row(label: str, get_val: callable, set_val: callable, default_val: str,
-                       tooltip: str = "") -> QWidget:
-    """A font family dropdown filtered by typing (FontBox) with a reset button shown only off-default.
+                       tooltip: str = "", override: FieldOverride | None = None) -> QWidget:
+    """A font family dropdown filtered by typing (FontBox) with a reset button shown while overridden.
     It shows the family text is actually drawn with: a family the system lacks (Helvetica on
     Windows) shows the one Qt substitutes."""
     from PySide6.QtGui import QFont, QFontInfo
@@ -433,13 +474,14 @@ def inspector_font_row(label: str, get_val: callable, set_val: callable, default
     combo = FontBox()
     combo.setFixedHeight(24)
     combo.setCurrentFont(drawn_font(get_val()))
-    reset = make_reset_btn(lambda: (combo.setCurrentFont(drawn_font(default_val)), set_val(default_val)),
-                           f"Reset {label}")
-    reset.setVisible(get_val() != default_val)
+    reset = make_reset_btn(lambda: reset_field(
+        lambda: (combo.setCurrentFont(drawn_font(default_val)), set_val(default_val)), override, show),
+        f"Reset {label}")
+    show = track_override(reset, combo.userEdited, override, lambda: get_val() != default_val)
 
     def on_change(family: str):
-        reset.setVisible(family != drawn_font(default_val).family())
         set_val(family)
+        show()
 
     combo.familyChosen.connect(on_change)
     return inspector_row(label, combo, reset, tooltip)
@@ -496,6 +538,8 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
 
     Each edit sets the attribute and emits `layer.changed`. A spec's `section`
     starts a new header. Kinds without an inspector editor raise immediately.
+    `layer` is a layer, or any owner with the same override methods (preferences, a
+    text style): every row's reset arrow shows while its field is overridden.
     """
     from slip.layers.base_layer import BaseLayer  # local: slip.layers imports this module
 
@@ -523,11 +567,12 @@ def inspector_property_rows(layer, specs, parent: QWidget = None) -> QWidget:
 
         binding = (layer, spec.name) if is_layer and type(layer).field_target(spec.name) else None
         default = layer.field_default(spec.name) if is_layer else spec.default
-        layout.addWidget(_property_row(layer, spec, getter, setter, widget, binding, default))
+        override = FieldOverride(layer, spec.name)
+        layout.addWidget(_property_row(layer, spec, getter, setter, widget, binding, default, override))
     return widget
 
 
-def _property_row(layer, spec, getter, setter, parent: QWidget, binding, default) -> QWidget:
+def _property_row(layer, spec, getter, setter, parent: QWidget, binding, default, override) -> QWidget:
     """The editor row for one Prop; `binding` (layer, field path) lets it hold a `$variable`;
     `default` (YAML form) is what its reset arrow returns to."""
     label, tip = spec.display_label, spec.description
@@ -540,18 +585,19 @@ def _property_row(layer, spec, getter, setter, parent: QWidget, binding, default
             spec.step, default, spec.suffix, getter,
             lambda v, s=setter, c=convert: s(v, convert=c),
             0 if spec.kind == "int" else spec.decimals,
-            with_slider=spec.slider, tooltip=tip, binding=binding,
+            with_slider=spec.slider, tooltip=tip, binding=binding, override=override,
         )
     if spec.kind == "bool":
         return inspector_checkbox_row(
-            label, spec.check_text, getter, lambda v, s=setter: s(bool(v)), bool(default), tip, binding
+            label, spec.check_text, getter, lambda v, s=setter: s(bool(v)), bool(default), tip, binding, override
         )
     if spec.kind == "color":
-        return inspector_color_row(label, getter, setter, Color.from_any(default).to_qcolor(), parent, tip, binding)
+        return inspector_color_row(label, getter, setter, Color.from_any(default).to_qcolor(), parent, tip, binding,
+                                   override)
     if spec.kind == "choice":
-        return inspector_choice_row(label, spec.choices, getter, setter, default, tip, binding)
+        return inspector_choice_row(label, spec.choices, getter, setter, default, tip, binding, override)
     if spec.kind == "font":
-        return inspector_font_row(label, getter, setter, default, tip)
+        return inspector_font_row(label, getter, setter, default, tip, override)
     if spec.kind == "vector2":
         return vector2_row(
             layer, spec.name, label, spec.step,
@@ -564,7 +610,8 @@ def _property_row(layer, spec, getter, setter, parent: QWidget, binding, default
 def linked_values_row(layer, specs) -> QWidget:
     """One row for a group of number Props (e.g. the four corner bevels) in a two-column
     grid, labeled by their initials, with a link button that keeps them equal.
-    Starts linked when the values are equal. The row has sync() to re-read the layer."""
+    Starts linked when the values are equal. The row has sync() to re-read the layer.
+    Its reset arrow shows while any of them is overridden and resets them all."""
     first = specs[0]
     edit = LinkedValuesEdit(
         ["".join(word[0] for word in spec.display_label.split()) for spec in specs],
@@ -575,13 +622,26 @@ def linked_values_row(layer, specs) -> QWidget:
         spin.setToolTip(f"{spec.display_label}: {spec.description}")
         make_bindable(spin, (layer, spec.name))
     defaults = [spec.default for spec in specs]
-    reset = make_reset_btn(lambda: apply(defaults, sync_fields=True), f"Reset {first.group}")
 
     def current():
         return [getattr(layer, spec.name) for spec in specs]
 
     def show_reset():
-        reset.setVisible(any(abs(value - default) > 1e-6 for value, default in zip(current(), defaults)))
+        reset.setVisible(any(layer.is_overridden(spec.name) for spec in specs))
+
+    def reset_all():
+        apply(defaults, sync_fields=True)
+        for spec in specs:
+            layer.clear_override(spec.name)
+        show_reset()
+
+    def on_user_edit(index: int):
+        # Linked, an edit sets every value, so every one is the user's.
+        for spec in (specs if edit.is_locked else (specs[index],)):
+            layer.mark_override(spec.name)
+        show_reset()
+
+    reset = make_reset_btn(reset_all, f"Reset {first.group}")
 
     def apply(values, sync_fields=False):
         for spec, value in zip(specs, values):
@@ -596,6 +656,7 @@ def linked_values_row(layer, specs) -> QWidget:
         show_reset()
 
     edit.valueChanged.connect(apply)
+    edit.userEdited.connect(on_user_edit)
     row = inspector_row(first.group, edit, reset, f"{first.group}: link to keep every value equal.")
     row.sync = sync
     sync()
@@ -617,21 +678,20 @@ def vector2_row(layer, attribute: str, label: str, step: float, minimum: float, 
     spec = spec or layer.field_spec(attribute)
     default = [float(value) for value in (default if default is not None else spec.default)]
     edit = Vector2Edit(single_step=step, min_val=minimum, max_val=maximum)
-    reset = make_reset_btn(lambda: apply(*default), f"Reset {label}")
-
-    def show_reset():
-        reset.setVisible(any(abs(a - b) > 1e-6 for a, b in zip(getattr(layer, attribute), default)))
+    override = FieldOverride(layer, attribute)
+    reset = make_reset_btn(lambda: reset_field(lambda: apply(*default), override, show), f"Reset {label}")
+    show = track_override(reset, edit.userEdited, override, None)
 
     def apply(x, y):
         setattr(layer, attribute, [float(x), float(y)])
-        show_reset()
+        show()
         layer.changed.emit()
 
     def sync():
         edit.blockSignals(True)
         edit.set_values(*getattr(layer, attribute))
         edit.blockSignals(False)
-        show_reset()
+        show()
 
     edit.valueChanged.connect(apply)
     if isinstance(layer, BaseLayer):  # a text style's fields are edited outside any layer

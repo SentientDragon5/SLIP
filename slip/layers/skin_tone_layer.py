@@ -10,28 +10,8 @@ import numpy as np
 from PySide6.QtGui import QImage
 
 from slip.layers.base_layer import BaseLayer
-from slip.layers.image_math import bgra_view, blend_opacity, rec601_luma
+from slip.layers.image_math import bgra_view, blend_opacity, hue_and_saturation, hue_band_weight, rec601_luma
 from slip.layers.properties import Prop
-
-
-def _hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Hue in degrees [0,360) and saturation [0,1] of a float RGB array."""
-    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    mx = np.maximum(np.maximum(r, g), b)
-    mn = np.minimum(np.minimum(r, g), b)
-    delta = mx - mn
-    safe = np.maximum(delta, 1e-6)
-
-    hue = np.zeros_like(mx)
-    is_r = (mx == r) & (delta > 0)
-    is_g = (mx == g) & (delta > 0)
-    is_b = (mx == b) & (delta > 0)
-    hue[is_r] = np.mod((g - b)[is_r] / safe[is_r], 6.0)
-    hue[is_g] = ((b - r) / safe)[is_g] + 2.0
-    hue[is_b] = ((r - g) / safe)[is_b] + 4.0
-    hue *= 60.0
-    saturation = delta / np.maximum(mx, 1e-6)
-    return hue, saturation
 
 
 class SkinToneLayer(BaseLayer):
@@ -89,10 +69,8 @@ class SkinToneLayer(BaseLayer):
 
     def _select_and_adjust(self, rgb: np.ndarray) -> np.ndarray:
         """Shared adjustment math on float RGB (0..255 u8 path or 0..1 float path)."""
-        hue, sat = _hsv(rgb)
-        distance = np.abs(np.mod(hue - self.hue_center + 180.0, 360.0) - 180.0)
-        band = np.clip(1.0 - distance / self.hue_range, 0.0, 1.0)
-        smooth = band * band * (3.0 - 2.0 * band)
+        hue, sat = hue_and_saturation(rgb)
+        smooth = hue_band_weight(hue, self.hue_center, self.hue_range)
         gate_width = max(0.05, 0.4 - self.min_saturation)
         sat_gate = np.clip((sat - self.min_saturation) / gate_width, 0.0, 1.0)
         weight = smooth * sat_gate * self.strength

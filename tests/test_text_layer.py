@@ -129,6 +129,49 @@ def test_outline_and_shadow_draw_past_the_text_block(tree):
     assert heading.frame_size(160, 90)[0] > block_w and heading.frame_size(160, 90)[1] == block_h
 
 
+def test_a_box_width_wraps_lines_at_spaces_and_is_the_frame(tree):
+    caption = layers_by_name(tree)["Caption"]
+    caption.text = "one two three four five six"
+    fitted_w, line_h = caption.frame_size(160, 90)
+    caption.resize_frame(int(fitted_w / 2), 0)
+    wrapped_w, wrapped_h = caption.frame_size(160, 90)
+    assert wrapped_w == int(fitted_w / 2) and wrapped_h > line_h  # wrapped onto more lines
+    caption.resize_frame(120, 80)
+    assert caption.frame_size(160, 90) == (120.0, 80.0)
+    assert caption.to_dict()["box"] == [120, 80]
+    reloaded = LayerTree(160, 90)
+    assert reloaded.apply_yaml(tree.to_yaml()) == (True, [])
+    assert layers_by_name(reloaded)["Caption"].frame_size(160, 90) == (120.0, 80.0)
+    caption.resize_frame(0, 0)
+    assert caption.frame_size(160, 90) == (fitted_w, line_h) and "box" not in caption.to_dict()
+
+
+def test_the_font_box_filters_without_choosing_and_reports_picks(qapp):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog, QVBoxLayout
+    from slip.ui.field_editors import FontBox
+
+    dialog = QDialog()
+    box = FontBox(dialog)
+    QVBoxLayout(dialog).addWidget(box)
+    box.model().setStringList(["Arial", "Courier New", "Verdana"])  # the offscreen platform has no fonts
+    dialog.show()
+    try:
+        chosen = []
+        box.familyChosen.connect(chosen.append)
+        box.showPopup()  # the arrow
+        completer = box.completer()
+        assert completer.popup().isVisible() and box.lineEdit().hasSelectedText()
+        assert completer.completionCount() == 3
+        QTest.keyClicks(box.lineEdit(), "ER")
+        assert completer.completionCount() == 2 and chosen == []  # contains, any case; typing picks nothing
+        box.setCurrentIndex(2)
+        assert chosen == ["Verdana"]
+    finally:
+        box.completer().popup().hide()
+        dialog.close()
+
+
 def test_text_matches_on_the_gpu(tree):
     from test_gpu_parity import GpuRenderer_render, _gpu_available
     from slip.core.render_spec import RenderSpec

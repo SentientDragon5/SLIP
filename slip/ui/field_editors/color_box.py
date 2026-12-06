@@ -18,6 +18,7 @@ class ColorPickerBox(QPushButton):
     """Inline color picker swatch box that opens ColorPickerDialog on click."""
 
     colorChanged = Signal(object)  # Emits Color object
+    userEdited = Signal()  # the user changed the color in the picker
 
     def __init__(self, initial_color=None, default_color=None, parent: QWidget = None):
         super().__init__(parent)
@@ -99,6 +100,7 @@ class ColorPickerBox(QPushButton):
             self._color = new_c
             self._update_appearance()
             self.colorChanged.emit(self._color)
+            self.userEdited.emit()
 
         dlg.colorChanged.connect(on_dialog_color_changed)
         dlg.exec()

@@ -1,4 +1,5 @@
-"""Preferences: declared once, saved only when they differ, in editor and project scopes."""
+"""Preferences: declared once, saved only when overridden (edited, or away from the default),
+in editor and project scopes."""
 
 import pytest
 import yaml
@@ -21,7 +22,7 @@ def test_every_preference_declares_a_valid_default_and_description():
         assert pref.validate(pref.default) is None, pref.key
 
 
-def test_editor_file_holds_only_values_that_differ(tmp_path):
+def test_editor_file_holds_only_overridden_values(tmp_path):
     path = tmp_path / "preferences.yaml"
     prefs = EditorPreferences(path)
     prefs.set("chat.max_changes", 8)
@@ -74,8 +75,23 @@ def test_project_preferences_save_in_the_project_and_drive_the_default_format():
     restored = LayerTree(8, 8)
     restored.from_dict(data)
     assert restored.project_preference("textures.bit_depth") == 16
-    tree.set_project_preference("textures.bit_depth", 8)
+    tree.set_project_preference("textures.bit_depth", 8)  # set back to the default: still an override
+    assert tree.to_dict()["preferences"] == {"textures": {"bit_depth": 8}}
+    tree.clear_project_preference("textures.bit_depth")
     assert "preferences" not in tree.to_dict()
+
+
+def test_an_edited_editor_preference_stays_saved_at_its_default(tmp_path):
+    path = tmp_path / "preferences.yaml"
+    prefs = EditorPreferences(path)
+    prefs.mark_override("renderer.use_gpu")  # the user edits it without changing the value
+    assert prefs.is_overridden("renderer.use_gpu")
+    assert yaml.safe_load(path.read_text()) == {"renderer": {"use_gpu": True}}
+    prefs.set("chat.max_changes", 8)
+    prefs.set("chat.max_changes", 16)  # back to the default: still overridden
+    assert EditorPreferences(path).is_overridden("chat.max_changes")
+    prefs.reset("chat.max_changes")
+    assert not prefs.is_overridden("chat.max_changes")
 
 
 def test_invalid_project_preferences_are_reported_by_validation():

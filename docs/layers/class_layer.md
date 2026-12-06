@@ -1,6 +1,6 @@
 # Layer
 
-**Inherited By:** [Transform Layer](class_transform_layer.md), [Upscale](class_upscale.md), [Exposure](class_exposure.md), [Saturation](class_saturation.md), [Colorize](class_colorize.md), [Remove Background](class_remove_background.md), [Color Grading](class_color_grading.md), [Skin Tone](class_skin_tone.md), [Tint](class_tint.md), [Brightness Contrast](class_brightness_contrast.md), [Invert](class_invert.md), [Vignette](class_vignette.md), [Guides](class_guides.md), [Black Point](class_black_point.md), [Normal Map](class_normal_map.md), [Outline](class_outline.md), [Dither](class_dither.md), [Heightmap](class_heightmap.md)
+**Inherited By:** [Transform Layer](class_transform_layer.md), [Upscale](class_upscale.md), [Exposure](class_exposure.md), [Saturation](class_saturation.md), [Vibrance](class_vibrance.md), [Colorize](class_colorize.md), [Remove Background](class_remove_background.md), [Color Grading](class_color_grading.md), [Skin Tone](class_skin_tone.md), [Tint](class_tint.md), [Brightness Contrast](class_brightness_contrast.md), [Invert](class_invert.md), [Vignette](class_vignette.md), [Guides](class_guides.md), [Black Point](class_black_point.md), [Normal Map](class_normal_map.md), [Outline](class_outline.md), [Dither](class_dither.md), [Heightmap](class_heightmap.md)
 
 Base class for all SLIP layer types (raster, adjustment, vector, etc.).
 

@@ -1,5 +1,5 @@
 """
-SLIP Saturation Layer: Adjustment layer for saturation and vibrance.
+SLIP Saturation Layer: Adjustment layer for saturation (vibrance is VibranceLayer).
 """
 
 import numpy as np

@@ -12,8 +12,10 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from slip.layers.base_layer import BaseLayer
 from slip.layers.blend import paint_blended
-from slip.ui.field_editors import ChoiceBox, Vector2Edit
-from slip.ui.inspector_widgets import inspector_header, inspector_row, make_bindable, make_reset_btn
+from slip.ui.field_editors import Vector2Edit
+from slip.ui.inspector_widgets import (
+    FieldOverride, inspector_choice_row, inspector_header, inspector_row, make_bindable, make_reset_btn,
+)
 from slip.layers.properties import Prop
 
 FILTER_OPTIONS = ("Smooth", "Nearest")
@@ -56,32 +58,49 @@ class UpscaleLayer(BaseLayer):
 
         scale_edit = Vector2Edit(single_step=0.25, has_link=True, min_val=0.01, max_val=100.0)
         scale_edit.set_values(self.scale_x, self.scale_y)
-        scale_reset = make_reset_btn(lambda: (scale_edit.set_values(1, 1), on_scale(1, 1)), "Reset Scale")
-        scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+        scale_overrides = (FieldOverride(self, "scale_x"), FieldOverride(self, "scale_y"))
+
+        def show_scale_reset():
+            scale_reset.setVisible(any(override.is_overridden() for override in scale_overrides))
+
+        def reset_scale():
+            scale_edit.set_values(1, 1)
+            on_scale(1, 1)
+            for override in scale_overrides:
+                override.clear()
+            show_scale_reset()
+
+        def on_scale_typed(axis: int):
+            # Linked, typing one factor sets both.
+            for override in (scale_overrides if scale_edit.is_locked else (scale_overrides[axis],)):
+                override.mark()
+            show_scale_reset()
+
+        scale_reset = make_reset_btn(reset_scale, "Reset Scale")
 
         def on_scale(sx, sy):
             self.scale_x = sx
             self.scale_y = sy
-            scale_reset.setVisible(abs(sx - 1) > 1e-3 or abs(sy - 1) > 1e-3)
             self.changed.emit()
+            show_scale_reset()
 
         scale_edit.valueChanged.connect(on_scale)
+        scale_edit.userEdited.connect(on_scale_typed)
         make_bindable(scale_edit.spin_x, (self, "scale_x"))
         make_bindable(scale_edit.spin_y, (self, "scale_y"))
         layout.addWidget(inspector_row("Scale", scale_edit, scale_reset))
+        show_scale_reset()
 
-        filter_combo = ChoiceBox(FILTER_OPTIONS)
-        filter_combo.setFixedHeight(24)
-        filter_combo.setCurrentText(self.filter)
-        filter_combo.currentTextChanged.connect(self._on_filter_changed)
-        make_bindable(filter_combo, (self, "filter"))
-        layout.addWidget(inspector_row("Filter", filter_combo))
+        def set_filter(text):
+            self.filter = str(text)
+            self.changed.emit()
+
+        layout.addWidget(inspector_choice_row(
+            "Filter", FILTER_OPTIONS, lambda: self.filter, set_filter, self.field_default("filter"),
+            self.field_spec("filter").description, (self, "filter"), FieldOverride(self, "filter"),
+        ))
 
         return widget
-
-    def _on_filter_changed(self, text: str):
-        self.filter = str(text)
-        self.changed.emit()
 
     def render(self, target: QImage, render_child_fn=None):
         """Resample the accumulated composite below this layer by the scale factor."""

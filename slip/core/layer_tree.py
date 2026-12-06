@@ -49,7 +49,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
         self.output_textures: list[OutputTexture] = []
         self._active_output: OutputTexture | None = None
-        # Project preferences that differ from their default ('textures.bit_depth': 16).
+        # Overridden project preferences ('textures.bit_depth': 16), even those at their default.
         # Saved as the `preferences:` block; the default output format comes from here.
         self.project_preferences: dict = {}
 
@@ -85,16 +85,20 @@ class LayerTree(LayerYamlMixin, QObject):
 
     def set_project_preferences(self, values: dict):
         """Replace the project preferences (validated) and rebase outputs onto the default format."""
-        checked = {key: validated(key, value) for key, value in values.items()}
-        self.project_preferences = {
-            key: value for key, value in checked.items() if value != PREFERENCES_BY_KEY[key].default
-        }
+        self.project_preferences = {key: validated(key, value) for key, value in values.items()}
         fmt = self.default_texture_format
         for out in self.output_textures:
             out.set_default_format(fmt)
 
     def set_project_preference(self, key: str, value):
+        """Override a project preference (kept even at its default value until cleared)."""
         self.set_project_preferences({**self.project_preferences, key: value})
+
+    def is_project_preference_overridden(self, key: str) -> bool:
+        return key in self.project_preferences
+
+    def clear_project_preference(self, key: str):
+        self.set_project_preferences({name: value for name, value in self.project_preferences.items() if name != key})
 
     @property
     def default_texture_format(self) -> TextureFormat:
@@ -106,12 +110,13 @@ class LayerTree(LayerYamlMixin, QObject):
         )
 
     def set_default_texture_format(self, fmt: TextureFormat):
-        """Set the project default output format and rebase every output onto it."""
+        """Set the project default output format and rebase every output onto it
+        (only the fields that change become overrides)."""
+        requested = {"textures.channels": fmt.channels, "textures.bit_depth": fmt.bit_depth,
+                     "textures.color_space": fmt.color_space}
         self.set_project_preferences({
             **self.project_preferences,
-            "textures.channels": fmt.channels,
-            "textures.bit_depth": fmt.bit_depth,
-            "textures.color_space": fmt.color_space,
+            **{key: value for key, value in requested.items() if value != self.project_preference(key)},
         })
 
     # -------------------------------------------------------------------------

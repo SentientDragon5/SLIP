@@ -61,23 +61,16 @@ class OutputTexture:
         return self._default_format
 
     def set_default_format(self, fmt: TextureFormat):
-        """Adopt a new document default, dropping overrides that now match it."""
+        """Adopt a new document default; overrides stay overrides, even those that now match it."""
         self._default_format = fmt
-        self.format_overrides = {
-            k: v for k, v in self.format_overrides.items()
-            if v != getattr(fmt, k)
-        }
 
     def set_format_override(self, field: str, value):
-        """Override one format field; setting it back to the default clears it."""
+        """Override one format field, kept even at the default value until reset."""
         if field not in FORMAT_FIELDS:
             raise ValueError(f"Unknown format field {field!r}")
         # Validate through TextureFormat before storing.
         replace(self._default_format, **{**self.format_overrides, field: value})
-        if value == getattr(self._default_format, field):
-            self.format_overrides.pop(field, None)
-        else:
-            self.format_overrides[field] = value
+        self.format_overrides[field] = value
 
     def reset_format_override(self, field: str):
         self.format_overrides.pop(field, None)

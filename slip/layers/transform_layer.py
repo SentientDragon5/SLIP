@@ -12,8 +12,8 @@ from slip.layers.blend import paint_blended
 from slip.ui.canvas_tools import CanvasTool
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
-    inspector_header, inspector_property_rows, inspector_row, make_bindable, make_vector_bindable,
-    make_reset_btn
+    FieldOverride, inspector_header, inspector_property_rows, inspector_row, make_bindable, make_vector_bindable,
+    make_reset_btn, reset_field, track_override
 )
 from slip.layers.properties import Prop
 from slip.ui.theme import COLOR_TEXT_SECONDARY
@@ -150,14 +150,16 @@ class TransformLayer(BaseLayer):
         # Position
         pos_edit = Vector2Edit(suffix=" px", single_step=1.0)
         pos_edit.set_values(self.x, self.y)
-        pos_reset = make_reset_btn(lambda: (pos_edit.set_values(0, 0), on_pos(0, 0)), "Reset Position")
-        pos_reset.setVisible(abs(self.x) > 1e-3 or abs(self.y) > 1e-3)
+        pos_override = FieldOverride(self, "position")
+        pos_reset = make_reset_btn(lambda: reset_field(
+            lambda: (pos_edit.set_values(0, 0), on_pos(0, 0)), pos_override, show_pos), "Reset Position")
+        show_pos = track_override(pos_reset, pos_edit.userEdited, pos_override, None)
 
         def on_pos(x, y):
             if getattr(widget, "_internal_updating", False):
                 return
-            pos_reset.setVisible(abs(x) > 1e-3 or abs(y) > 1e-3)
             self.set_position(x, y)
+            show_pos()
 
         pos_edit.valueChanged.connect(on_pos)
         make_vector_bindable(pos_edit, self, "position")
@@ -170,14 +172,16 @@ class TransformLayer(BaseLayer):
         rot_spin.setDecimals(1)
         rot_spin.setValue(self.rotation)
         rot_spin.setSuffix(" deg")
-        rot_reset = make_reset_btn(lambda: (rot_spin.setValue(0.0), on_rot(0.0)), "Reset Rotation")
-        rot_reset.setVisible(abs(self.rotation) > 1e-3)
+        rot_override = FieldOverride(self, "rotation")
+        rot_reset = make_reset_btn(lambda: reset_field(
+            lambda: (rot_spin.setValue(0.0), on_rot(0.0)), rot_override, show_rot), "Reset Rotation")
+        show_rot = track_override(rot_reset, rot_spin.userEdited, rot_override, None)
 
         def on_rot(deg):
             if getattr(widget, "_internal_updating", False):
                 return
-            rot_reset.setVisible(abs(deg) > 1e-3)
             self.set_rotation(deg)
+            show_rot()
 
         rot_spin.valueChanged.connect(on_rot)
         make_bindable(rot_spin, (self, "rotation"))
@@ -186,14 +190,16 @@ class TransformLayer(BaseLayer):
         # Scale
         scale_edit = Vector2Edit(single_step=0.1, has_link=True, min_val=0.01, max_val=1000.0)
         scale_edit.set_values(self.scale_x, self.scale_y)
-        scale_reset = make_reset_btn(lambda: (scale_edit.set_values(1, 1), on_scale(1, 1)), "Reset Scale")
-        scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+        scale_override = FieldOverride(self, "scale")
+        scale_reset = make_reset_btn(lambda: reset_field(
+            lambda: (scale_edit.set_values(1, 1), on_scale(1, 1)), scale_override, show_scale), "Reset Scale")
+        show_scale = track_override(scale_reset, scale_edit.userEdited, scale_override, None)
 
         def on_scale(sx, sy):
             if getattr(widget, "_internal_updating", False):
                 return
-            scale_reset.setVisible(abs(sx - 1) > 1e-3 or abs(sy - 1) > 1e-3)
             self.set_scale(sx, sy)
+            show_scale()
 
         scale_edit.valueChanged.connect(on_scale)
         make_vector_bindable(scale_edit, self, "scale")
@@ -221,19 +227,19 @@ class TransformLayer(BaseLayer):
             if native_w > 0 and native_h > 0:
                 size_edit = Vector2Edit(suffix=" px", single_step=1.0, has_link=True, min_val=1.0, max_val=16384.0)
                 size_edit.set_values(self.width, self.height)
-                size_reset = make_reset_btn(
+                size_override = FieldOverride(self, "size")
+                size_reset = make_reset_btn(lambda: reset_field(
                     lambda: (size_edit.set_values(native_w, native_h), on_size(native_w, native_h)),
-                    "Reset Size",
-                )
-                size_reset.setVisible(self.width != native_w or self.height != native_h)
+                    size_override, show_size_reset), "Reset Size")
+                show_size_reset = track_override(size_reset, size_edit.userEdited, size_override, None)
 
                 def on_size(w_val, h_val):
                     if getattr(widget, "_internal_updating", False):
                         return
                     new_w, new_h = max(1, int(round(w_val))), max(1, int(round(h_val)))
-                    size_reset.setVisible(new_w != native_w or new_h != native_h)
                     self.width, self.height = new_w, new_h
                     self.changed.emit()
+                    show_size_reset()
                     if new_w > native_w or new_h > native_h:
                         self._offer_upscale_layer(widget, native_w, native_h, new_w, new_h, size_edit)
 
@@ -251,11 +257,10 @@ class TransformLayer(BaseLayer):
             widget._internal_updating = True
             try:
                 pos_edit.set_values(self.x, self.y)
-                pos_reset.setVisible(abs(self.x) > 1e-3 or abs(self.y) > 1e-3)
                 rot_spin.setValue(self.rotation)
-                rot_reset.setVisible(abs(self.rotation) > 1e-3)
                 scale_edit.set_values(self.scale_x, self.scale_y)
-                scale_reset.setVisible(abs(self.scale_x - 1) > 1e-3 or abs(self.scale_y - 1) > 1e-3)
+                for show in (show_pos, show_rot, show_scale):
+                    show()
                 for row in layout_rows:
                     row.sync()
             finally:

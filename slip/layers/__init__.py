@@ -15,6 +15,7 @@ from slip.layers.draw import DrawLayer
 from slip.layers.text_layer import TextLayer
 from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.saturation_layer import SaturationLayer
+from slip.layers.vibrance_layer import VibranceLayer
 from slip.layers.colorize_layer import ColorizeLayer
 from slip.layers.remove_background_layer import RemoveBackgroundLayer
 from slip.layers.color_grading_layer import ColorGradingLayer
@@ -49,6 +50,7 @@ BUILTIN_LAYER_CLASSES = [
     OutputTextureLayer,
     ExposureLayer,
     SaturationLayer,
+    VibranceLayer,
     ColorizeLayer,
     RemoveBackgroundLayer,
     ColorGradingLayer,

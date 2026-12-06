@@ -14,8 +14,9 @@ and a text layer references it with `style: $title` (a mapping written in place
 works too). The style's fields are the layer's defaults: the inspector shows
 them, its reset arrows return to them, and changing the style restyles every
 layer using it. A field set on the layer itself is an override, saved on the
-layer and kept when the style changes; setting it back to the style's value
-removes the override.
+layer and kept when the style changes. A field the user edits in the inspector
+stays an override even at the style's value (BaseLayer.overridden_fields), until
+its reset arrow returns it to the style.
 
 The text is drawn on the CPU into an image from its glyph outlines (so the
 outline and shadow follow the shapes) and the GPU draws that image like any
@@ -182,13 +183,20 @@ class TextLayer(TransformLayer):
 
     @style.setter
     def style(self, value: dict):
+        # Fields the user edited keep their value, even one that equaled the old style's.
+        kept = {**self.style_overrides,
+                **{name: getattr(self, name) for name in self.overridden_fields if name in _STYLE_SPECS}}
         self._style = normalized_style(value)
-        self.style_overrides = {name: item for name, item in self.style_overrides.items()
+        self.style_overrides = {name: item for name, item in kept.items()
                                 if not _same(_STYLE_SPECS[name], item, self.style_value(name))}
 
     def style_value(self, name: str):
         """The style's value of a field (the field's default when the style leaves it out)."""
         return style_field_value(self._style, name)
+
+    def written_keys(self, d: dict):
+        """Style fields filled in from the style are not overrides."""
+        return d.keys() - self._filled_from_style
 
     def field_default(self, name: str):
         if name in _STYLE_SPECS:
@@ -322,13 +330,28 @@ class TextLayer(TransformLayer):
         layout.addWidget(text_edit)
 
         box_edit = Vector2Edit(suffix=" px", single_step=1.0, min_val=0.0, max_val=16384.0, x_label="W", y_label="H")
-        box_reset = make_reset_btn(lambda: set_box(0, 0), "Reset Box to fit the text")
+        def reset_box():
+            set_box(0, 0)
+            self.clear_override("box")
+            sync_box()
+
+        box_reset = make_reset_btn(reset_box, "Reset Box to fit the text")
 
         def sync_box():
             box_edit.blockSignals(True)
             box_edit.set_values(*self.frame_size(0, 0))
             box_edit.blockSignals(False)
-            box_reset.setVisible(self.width != 0 or self.height != 0)
+            box_reset.setVisible(self.is_overridden("box"))
+
+        def pin_axis(axis: int):
+            """Typing an axis pins it, even to the size that fits the text."""
+            if axis == 0:
+                self.width = int(round(box_edit.spin_x.value()))
+            else:
+                self.height = int(round(box_edit.spin_y.value()))
+            self.mark_override("box")
+            sync_box()
+            self.changed.emit()
 
         def set_box(width, height):
             fitted_w, fitted_h = self.frame_size(0, 0)
@@ -341,6 +364,7 @@ class TextLayer(TransformLayer):
             self.changed.emit()
 
         box_edit.valueChanged.connect(set_box)
+        box_edit.userEdited.connect(pin_axis)
         make_vector_bindable(box_edit, self, "box")
         layout.addWidget(inspector_row("Box", box_edit, box_reset, self.field_spec("box").description))
         sync_box()
@@ -438,7 +462,11 @@ class TextLayer(TransformLayer):
         style = normalized_style(style)
         # A style field the dict leaves out takes the style's value (not an override).
         fields = {spec.name: style.get(spec.name, spec.default) for spec in TEXT_STYLE_PROPERTIES}
-        changed = super().update_from_dict({**fields, **d})
+        self._filled_from_style = frozenset(fields) - frozenset(d)
+        try:
+            changed = super().update_from_dict({**fields, **d})
+        finally:
+            del self._filled_from_style
         width, height = d.get("box", [0, 0])
         if (int(width), int(height)) != (self.width, self.height):
             self.width, self.height = int(width), int(height)

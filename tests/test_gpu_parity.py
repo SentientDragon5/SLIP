@@ -220,6 +220,16 @@ def test_saturation_gpu_matches_cpu(gpu_render):
 
 
 @requires_gpu
+@pytest.mark.parametrize("vibrance, opacity", [(100, 1.0), (-100, 1.0), (60, 0.4), (0, 1.0)])
+def test_vibrance_gpu_matches_cpu(gpu_render, vibrance, opacity):
+    from slip.layers.vibrance_layer import VibranceLayer
+
+    layer = VibranceLayer(vibrance=vibrance)
+    layer.opacity = opacity
+    assert_gpu_cpu_parity([layer, gradient_raster()], (48, 40), gpu_render, msg=f"{vibrance} {opacity}")
+
+
+@requires_gpu
 def test_colorize_gpu_matches_cpu(gpu_render):
     from slip.layers.colorize_layer import ColorizeLayer
 

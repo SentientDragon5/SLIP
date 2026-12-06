@@ -146,6 +146,7 @@ class Inspector(QWidget):
         self.op_spin = self.op_control
         self.op_reset = make_reset_btn(self._reset_op, "Reset Opacity")
         self.op_control.valueChanged.connect(self._on_op)
+        self.op_control.userEdited.connect(lambda: self._mark_appearance("opacity"))
         al.addWidget(inspector_row("Opacity", self.op_control, self.op_reset))
         self.op_binding = FieldBinding(self.op_control, None, "opacity", to_editor=lambda opacity: opacity * 100.0)
 
@@ -153,6 +154,7 @@ class Inspector(QWidget):
         self.vis_check.setFixedHeight(24)
         self.vis_reset = make_reset_btn(self._reset_vis, "Reset Visibility")
         self.vis_check.toggled.connect(self._on_visibility)
+        self.vis_check.clicked.connect(lambda: self._mark_appearance("visible"))
         al.addWidget(inspector_row("Visibility", self.vis_check, self.vis_reset))
         self.vis_binding = FieldBinding(self.vis_check, None, "visible")
 
@@ -160,6 +162,7 @@ class Inspector(QWidget):
         self.blend_combo.setFixedHeight(24)
         self.blend_reset = make_reset_btn(self._reset_blend, "Reset Blend Mode")
         self.blend_combo.currentTextChanged.connect(self._on_blend_mode)
+        self.blend_combo.userEdited.connect(lambda: self._mark_appearance("blend_mode"))
         al.addWidget(inspector_row("Blend Mode", self.blend_combo, self.blend_reset))
         self.blend_binding = FieldBinding(self.blend_combo, None, "blend_mode")
         self.appearance_bindings = (self.op_binding, self.vis_binding, self.blend_binding)
@@ -214,7 +217,9 @@ class Inspector(QWidget):
         )
         self.out_size_edit.set_values(512.0, 512.0)
         self.out_size_edit.valueChanged.connect(self._on_out_size_changed)
-        ol.addWidget(inspector_row("Size", self.out_size_edit))
+        self.out_size_edit.userEdited.connect(self._on_out_size_typed)
+        self.out_size_reset = make_reset_btn(self._reset_out_size, "Reset Size to follow the layers")
+        ol.addWidget(inspector_row("Size", self.out_size_edit, self.out_size_reset))
 
         ol.addWidget(inspector_header("Background"))
 
@@ -237,7 +242,7 @@ class Inspector(QWidget):
         self.out_channels_combo = QComboBox()
         self.out_channels_combo.setFixedHeight(24)
         self.out_channels_combo.addItems(CHANNELS_OPTIONS)
-        self.out_channels_combo.currentTextChanged.connect(self._on_out_channels_changed)
+        self.out_channels_combo.textActivated.connect(self._on_out_channels_changed)
         self.out_channels_reset = make_reset_btn(
             lambda: self._reset_format_field("channels"), "Reset Channels"
         )
@@ -246,7 +251,7 @@ class Inspector(QWidget):
         self.out_bitdepth_combo = QComboBox()
         self.out_bitdepth_combo.setFixedHeight(24)
         self.out_bitdepth_combo.addItems(BIT_DEPTH_LABELS)
-        self.out_bitdepth_combo.currentTextChanged.connect(self._on_out_bitdepth_changed)
+        self.out_bitdepth_combo.textActivated.connect(self._on_out_bitdepth_changed)
         self.out_bitdepth_reset = make_reset_btn(
             lambda: self._reset_format_field("bit_depth"), "Reset Bit Depth"
         )
@@ -255,7 +260,7 @@ class Inspector(QWidget):
         self.out_colorspace_combo = QComboBox()
         self.out_colorspace_combo.setFixedHeight(24)
         self.out_colorspace_combo.addItems(COLOR_SPACE_OPTIONS)
-        self.out_colorspace_combo.currentTextChanged.connect(self._on_out_colorspace_changed)
+        self.out_colorspace_combo.textActivated.connect(self._on_out_colorspace_changed)
         self.out_colorspace_reset = make_reset_btn(
             lambda: self._reset_format_field("color_space"), "Reset Color Space"
         )
@@ -390,11 +395,10 @@ class Inspector(QWidget):
         if self._current_layer:
             self._updating = True
             try:
-                op_pct = self._current_layer.opacity * 100.0
-                self.op_control.setValue(op_pct)
-                self.op_reset.setVisible(abs(op_pct - 100.0) > 0.01)
+                self.op_control.setValue(self._current_layer.opacity * 100.0)
                 self.vis_check.setChecked(self._current_layer.visible)
                 self.blend_combo.setCurrentText(self._current_layer.blend_mode)
+                self._sync_appearance_resets()
                 self.name_edit.setText(self._current_layer.name)
             finally:
                 self._updating = False
@@ -481,15 +485,10 @@ class Inspector(QWidget):
             else:
                 self.custom_container.hide()
 
-            op_pct = self._current_layer.opacity * 100.0
-            self.op_control.setValue(op_pct)
-            self.op_reset.setVisible(abs(op_pct - 100.0) > 0.01)
-
+            self.op_control.setValue(self._current_layer.opacity * 100.0)
             self.vis_check.setChecked(self._current_layer.visible)
-            self.vis_reset.setVisible(not self._current_layer.visible)
-
             self.blend_combo.setCurrentText(self._current_layer.blend_mode)
-            self.blend_reset.setVisible(self._current_layer.blend_mode != "Normal")
+            self._sync_appearance_resets()
 
             self.scroll_area.show()
         finally:
@@ -557,10 +556,12 @@ class Inspector(QWidget):
                 self.out_size_edit.setToolTip(
                     f"Overridden by Crop layer ({crop_layer.name})"
                 )
+                self.out_size_reset.setVisible(False)
             else:
                 self.out_size_edit.set_values(float(output_tex.width), float(output_tex.height))
                 self.out_size_edit.setEnabled(True)
                 self.out_size_edit.setToolTip("")
+                self.out_size_reset.setVisible(output_tex.dims_manual)
 
             is_trans = (output_tex.bg_color is None)
             self.out_trans_check.setChecked(is_trans)
@@ -621,11 +622,42 @@ class Inspector(QWidget):
         self._current_output_tex.height = h
         # Manual edits pin the dimensions against live canvas auto-sizing.
         self._current_output_tex.dims_manual = True
+        self.out_size_reset.setVisible(True)
         self.out_dim_lbl.setText(f"{w} × {h} px")
         win = self.window()
         if hasattr(win, "layer_tree") and win.layer_tree.active_output is self._current_output_tex:
             win.layer_tree.document_resized.emit(w, h)
             win.layer_tree.variables_changed.emit()
+
+    def _on_out_size_typed(self, _axis: int):
+        """Typing a size, even the one it already has, pins the canvas against auto-sizing."""
+        out = self._current_output_tex
+        if self._updating or not out:
+            return
+        out.dims_manual = True
+        self.out_size_reset.setVisible(True)
+        win = self.window()
+        if hasattr(win, "commit_undo"):
+            win.commit_undo(f"Set Canvas Size ({out.name})")
+
+    def _reset_out_size(self):
+        """Unpin the canvas size: it follows the layers again."""
+        out = self._current_output_tex
+        if self._updating or not out:
+            return
+        out.dims_manual = False
+        self.out_size_reset.setVisible(False)
+        win = self.window()
+        layer_tree = getattr(win, "layer_tree", None)
+        if layer_tree is not None and layer_tree.active_output is out:
+            layer_tree.update_live_canvas_dimensions()
+            self._updating = True
+            try:
+                self.out_size_edit.set_values(float(out.width), float(out.height))
+            finally:
+                self._updating = False
+        if hasattr(win, "commit_undo"):
+            win.commit_undo(f"Reset Canvas Size ({out.name})")
 
     def _on_out_channels_changed(self, text: str):
         """Channel constraint: R requires a grayscale stack; offer to add one (Y/N)."""
@@ -908,6 +940,11 @@ class Inspector(QWidget):
                             val_copy = copy.deepcopy(val) if (hasattr(val, "copy") or isinstance(val, (list, dict, set))) else val
                             setattr(l, p, val_copy)
                             changed = True
+                # Fields the user edited on the primary are edited on every selected layer.
+                edited = frozenset(key for key in self._current_layer.overridden_fields if l.override_key(key) == key)
+                if not edited <= l.overridden_fields:
+                    l.overridden_fields = l.overridden_fields | edited
+                    changed = True
                 if changed:
                     l.changed.emit()
                     self.layerModified.emit(l)
@@ -929,50 +966,67 @@ class Inspector(QWidget):
             else:
                 self._current_output_tex.name = text.strip()
 
+    def _sync_appearance_resets(self):
+        """Each appearance reset arrow shows while the active layer overrides that field."""
+        layer = self._current_layer
+        for key, reset in (("opacity", self.op_reset), ("visible", self.vis_reset), ("blend_mode", self.blend_reset)):
+            reset.setVisible(layer is not None and layer.is_overridden(key))
+
+    def _mark_appearance(self, key: str):
+        """The user edited an appearance field: an override on every selected layer, even at its default."""
+        if self._updating:
+            return
+        for l in self._selected_layers:
+            l.mark_override(key)
+        self._sync_appearance_resets()
+
+    def _clear_appearance(self, key: str):
+        for l in self._selected_layers:
+            l.clear_override(key)
+            self.layerModified.emit(l)
+        self._sync_appearance_resets()
+
     def _on_op(self, val: float):
-        self.op_reset.setVisible(abs(val - 100.0) > 0.01)
         if not self._updating and self._selected_layers:
             new_op = val / 100.0
             for l in self._selected_layers:
                 l.set_opacity(new_op)
                 self.layerModified.emit(l)
+        self._sync_appearance_resets()
 
     def _reset_op(self):
         self.op_control.setValue(100.0)
-        if self._selected_layers:
-            for l in self._selected_layers:
-                l.set_opacity(1.0)
-                self.layerModified.emit(l)
+        for l in self._selected_layers:
+            l.set_opacity(1.0)
+        self._clear_appearance("opacity")
 
     def _on_visibility(self, visible: bool):
-        self.vis_reset.setVisible(not visible)
         if not self._updating and self._selected_layers:
             for l in self._selected_layers:
                 l.set_visible(visible)
                 self.layerModified.emit(l)
+        self._sync_appearance_resets()
 
     def _reset_vis(self):
         self.vis_check.setChecked(True)
-        if self._selected_layers:
-            for l in self._selected_layers:
-                l.set_visible(True)
-                self.layerModified.emit(l)
+        for l in self._selected_layers:
+            l.set_visible(True)
+        self._clear_appearance("visible")
 
     def _on_blend_mode(self, mode: str):
-        self.blend_reset.setVisible(mode != "Normal")
         if not self._updating and self._selected_layers:
             for l in self._selected_layers:
                 l.blend_mode = mode
                 l.changed.emit()
                 self.layerModified.emit(l)
+        self._sync_appearance_resets()
 
     def _reset_blend(self):
         self.blend_combo.setCurrentText("Normal")
-        if self._selected_layers:
-            for l in self._selected_layers:
-                l.blend_mode = "Normal"
-                l.changed.emit()
-                self.layerModified.emit(l)
+        for l in self._selected_layers:
+            l.blend_mode = "Normal"
+            l.changed.emit()
+        self._clear_appearance("blend_mode")
 
     def _on_create_image_layer(self):
         if not self._current_image_info:

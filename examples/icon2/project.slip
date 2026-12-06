@@ -1,0 +1,24 @@
+Outputs:
+  - name: Output Texture
+    type: output_texture
+    layers:
+      - name: Text
+        type: text
+        text: SLIP
+        position: [0.0, -164.0]
+        box: [414, 184]
+        font: Comic Sans MS
+        size: 120
+        align: Center
+      - name: Draw
+        type: draw
+        position: [49.0, 25.7]
+        size: [512, 512]
+        path: textures/Draw_3964dc63.png
+        origin: [47, 143]
+        id: 3964dc63ce9c45a2950ee245f0a3ce89
+Textures:
+  - name: Draw_3964dc63.png
+    type: texture
+    path: textures/Draw_3964dc63.png
+    fake_user: false

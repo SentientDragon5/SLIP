@@ -28,10 +28,12 @@ class FontBox(QFontComboBox):
     """QFontComboBox whose list is the completer's: it filters as the user types."""
 
     familyChosen = Signal(str)
+    userEdited = Signal()  # the user picked a family, even the current one
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setInsertPolicy(QComboBox.NoInsert)
+        self.activated.connect(lambda _index: self.userEdited.emit())
         self.currentIndexChanged.connect(lambda index: self.familyChosen.emit(self.itemText(index)))
         completer = QCompleter(self.model(), self)
         completer.setCaseSensitivity(Qt.CaseInsensitive)

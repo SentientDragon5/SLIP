@@ -75,12 +75,17 @@ class RectLayer(FilledShapeLayer):
     def to_dict(self) -> dict:
         d = super().to_dict()
         bevels = {getattr(self, f"bevel_{corner}") for corner in CORNERS}
-        if len(bevels) == 1 and bevels != {0.0}:
+        all_edited = all(f"bevel_{corner}" in self.overridden_fields for corner in CORNERS)
+        if len(bevels) == 1 and (bevels != {0.0} or all_edited):
             for corner in CORNERS:
-                d.pop(f"bevel_{corner}")
+                d.pop(f"bevel_{corner}", None)
             bevel = bevels.pop()
             d["bevel"] = int(bevel) if float(bevel).is_integer() else bevel
         return d
+
+    def field_written(self, key: str, data: dict) -> bool:
+        """The `bevel` shorthand writes every corner."""
+        return key in data or (key.startswith("bevel_") and "bevel" in data)
 
     def update_from_dict(self, d: dict) -> bool:
         if "bevel" in d:  # shorthand: a corner's own key still wins

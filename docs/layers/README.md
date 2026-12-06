@@ -39,4 +39,5 @@ defaults. The same pages open inside SLIP with F1.
     - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Texture.
     - [Text](class_text.md) (`text`): Text in a style; fields set on the layer override the style's.
   - [Upscale](class_upscale.md) (`upscale`): Full-frame resample layer: scales the composite below it by scale_x/scale_y.
+  - [Vibrance](class_vibrance.md) (`vibrance`): Adjustment layer: saturation weighted toward muted colors, sparing skin when boosting.
   - [Vignette](class_vignette.md) (`vignette`): Filter layer applying optical vignette shading towards image corners.

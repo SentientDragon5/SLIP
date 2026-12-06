@@ -1,7 +1,7 @@
 """
 Preferences window (Edit > Preferences): Editor and Project tabs, categories on
 the left, rows built from the declared `Pref`s with the inspector's row builders,
-so every value away from its default shows the reset arrow.
+so every overridden value (edited, or away from its default) shows the reset arrow.
 """
 
 from PySide6.QtWidgets import (
@@ -15,7 +15,7 @@ from slip.ui.theme import COLOR_TEXT_MUTED
 
 
 class _PreferenceTarget:
-    """Lets inspector_property_rows read and write one category of preferences."""
+    """Lets inspector_property_rows read, write and override one category of preferences."""
 
     class _NoSignal:
         def emit(self):
@@ -23,25 +23,66 @@ class _PreferenceTarget:
 
     changed = _NoSignal()  # each set already saves and notifies
 
-    def __init__(self, category: str, get, set_):
+    def __init__(self, category: str, store):
         object.__setattr__(self, "_category", category)
-        object.__setattr__(self, "_get", get)
-        object.__setattr__(self, "_set", set_)
+        object.__setattr__(self, "_store", store)
+
+    def _key(self, name: str) -> str:
+        return f"{self._category}.{name}"
 
     def __getattr__(self, name):
-        return self._get(f"{self._category}.{name}")
+        return self._store.get(self._key(name))
 
     def __setattr__(self, name, value):
-        self._set(f"{self._category}.{name}", value)
+        self._store.set(self._key(name), value)
+
+    def is_overridden(self, name: str) -> bool:
+        return self._store.is_overridden(self._key(name))
+
+    def mark_override(self, name: str):
+        self._store.mark_override(self._key(name))
+
+    def clear_override(self, name: str):
+        self._store.clear_override(self._key(name))
 
 
-def preference_rows(prefs, get, set_, parent: QWidget = None) -> QWidget:
-    """Inspector rows for `prefs` (one category) read with `get(key)` and written with `set_(key, value)`."""
+class _ProjectPreferences:
+    """The project's preferences as a preference store; each change is one undo step."""
+
+    def __init__(self, layer_tree, commit_project_change):
+        self._layer_tree, self._commit = layer_tree, commit_project_change
+
+    def get(self, key: str):
+        return self._layer_tree.project_preference(key)
+
+    def set(self, key: str, value):
+        if value == self.get(key):
+            return
+        self._layer_tree.set_project_preference(key, value)
+        self._commit(f"Set {key}")
+
+    def is_overridden(self, key: str) -> bool:
+        return self._layer_tree.is_project_preference_overridden(key)
+
+    def mark_override(self, key: str):
+        if not self.is_overridden(key):
+            self._layer_tree.set_project_preference(key, self.get(key))
+            self._commit(f"Set {key}")
+
+    def clear_override(self, key: str):
+        if self.is_overridden(key):
+            self._layer_tree.clear_project_preference(key)
+            self._commit(f"Reset {key}")
+
+
+def preference_rows(prefs, store, parent: QWidget = None) -> QWidget:
+    """Inspector rows for `prefs` (one category) of `store`, which provides get(key), set(key, value),
+    is_overridden(key), mark_override(key) and clear_override(key) (EditorPreferences does)."""
     shown = [pref for pref in prefs if pref.shown]
     if len({pref.category for pref in shown}) > 1:
         raise ValueError("preference_rows takes the preferences of one category")
     category = shown[0].category if shown else ""
-    return inspector_property_rows(_PreferenceTarget(category, get, set_), shown, parent)
+    return inspector_property_rows(_PreferenceTarget(category, store), shown, parent)
 
 
 def _categories(scope: str) -> list[str]:
@@ -59,25 +100,20 @@ class PreferencesWindow(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Preferences")
         self.resize(560, 380)
-        self._layer_tree = layer_tree
-        self._commit_project_change = commit_project_change
+        self._project = _ProjectPreferences(layer_tree, commit_project_change)
 
         tabs = QTabWidget(self)
-        editor = preferences.editor()
-        tabs.addTab(self._scope_page(EDITOR, editor.get, editor.set,
+        tabs.addTab(self._scope_page(EDITOR, preferences.editor(),
                                      "Saved for this installation in preferences.yaml."), "Editor")
-        tabs.addTab(self._scope_page(PROJECT, layer_tree.project_preference, self._set_project,
+        tabs.addTab(self._scope_page(PROJECT, self._project,
                                      "Saved in this project's YAML (preferences: block). Undo reverts changes."), "Project")
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
 
     def _set_project(self, key: str, value):
-        if value == self._layer_tree.project_preference(key):
-            return
-        self._layer_tree.set_project_preference(key, value)
-        self._commit_project_change(f"Set {key}")
+        self._project.set(key, value)
 
-    def _scope_page(self, scope: str, get, set_, note: str) -> QWidget:
+    def _scope_page(self, scope: str, store, note: str) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         note_label = QLabel(note)
@@ -91,7 +127,7 @@ class PreferencesWindow(QDialog):
         pages = QStackedWidget()
         for category in _categories(scope):
             category_list.addItem(CATEGORY_LABELS.get(category, category.title()))
-            rows = preference_rows(prefs_in(scope, category), get, set_)
+            rows = preference_rows(prefs_in(scope, category), store)
             holder = QWidget()
             holder_layout = QVBoxLayout(holder)
             holder_layout.setContentsMargins(4, 0, 4, 0)

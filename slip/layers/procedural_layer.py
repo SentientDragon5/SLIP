@@ -149,7 +149,13 @@ class ProceduralLayer(TransformLayer):
 
         # Size: 0 follows the parent frame; the fields show the resolved size.
         size_edit = Vector2Edit(suffix=" px", single_step=1.0, min_val=0.0, max_val=16384.0, x_label="W", y_label="H")
-        size_reset = make_reset_btn(lambda: set_size(0, 0), "Reset Size to the canvas")
+        def reset_size():
+            self.width = self.height = 0
+            self.clear_override("size")
+            sync_size()
+            self.changed.emit()
+
+        size_reset = make_reset_btn(reset_size, "Reset Size to the canvas")
 
         def document_size():
             tree = getattr(widget.window(), "layer_tree", None)
@@ -159,17 +165,28 @@ class ProceduralLayer(TransformLayer):
             size_edit.blockSignals(True)
             size_edit.set_values(*self.frame_size(*document_size()))
             size_edit.blockSignals(False)
-            size_reset.setVisible(self.width != 0 or self.height != 0)
+            size_reset.setVisible(self.is_overridden("size"))
 
         def set_size(width, height):
             doc_w, doc_h = document_size()
-            # Typing the canvas size back keeps following the canvas.
-            self.width = 0 if int(round(width)) == doc_w else int(round(width))
-            self.height = 0 if int(round(height)) == doc_h else int(round(height))
+            # The axis not edited still shows the canvas size: it keeps following the canvas.
+            self.width = 0 if int(round(width)) == doc_w and self.width == 0 else int(round(width))
+            self.height = 0 if int(round(height)) == doc_h and self.height == 0 else int(round(height))
+            sync_size()
+            self.changed.emit()
+
+        def pin_axis(axis: int):
+            """Typing an axis pins it, even to the canvas size."""
+            if axis == 0:
+                self.width = int(round(size_edit.spin_x.value()))
+            else:
+                self.height = int(round(size_edit.spin_y.value()))
+            self.mark_override("size")
             sync_size()
             self.changed.emit()
 
         size_edit.valueChanged.connect(set_size)
+        size_edit.userEdited.connect(pin_axis)
         make_vector_bindable(size_edit, self, "size")
         size_spec = next(spec for spec in self.yaml_field_specs() if spec.name == "size")
         size_row = inspector_row("Size", size_edit, size_reset, size_spec.description)

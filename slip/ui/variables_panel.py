@@ -607,6 +607,19 @@ class _StyleTarget:
     def __setattr__(self, name, value):
         self._row._set_value(with_style_field(self._row.variable.value, name, value))
 
+    # A style overrides the fields it writes (the rest take the field's default).
+    def is_overridden(self, name: str) -> bool:
+        return name in self._row.variable.value
+
+    def mark_override(self, name: str):
+        if name not in self._row.variable.value:
+            setattr(self, name, getattr(self, name))
+
+    def clear_override(self, name: str):
+        style = self._row.variable.value
+        if name in style:
+            self._row._set_value({key: value for key, value in style.items() if key != name})
+
 
 class ValueVariableRow(QFrame):
     """One Float / Int / Bool / Color / Text Style variable: its type, editable name and value

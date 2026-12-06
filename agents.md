@@ -30,7 +30,7 @@ Don't build the application unless directly told to.
 
 ### **Inspector & Properties (Godot-Inspired)**
 - **Vector2 Controls**: X (red) and Y (green) axes with a toggleable aspect-ratio link button (linked chain vs broken chain). Scale fields should be locked by default.
-- **Contextual Reset Buttons**: Show revert/reset icons (`↺`) next to modified property labels ONLY when their values differ from their default.
+- **Contextual Reset Buttons**: Show revert/reset icons (`↺`) next to a property ONLY while it is overridden: the user edited it (typing its default value counts) or its value differs from the default. Only the reset arrow ends an override.
 - **Numeric Fields & Scrubbing (Blender-Style)**:
   - Keep numbers directly editable.
   - Do NOT display bulky up/down stepper arrows.
@@ -38,7 +38,8 @@ Don't build the application unless directly told to.
 
 ### **Where to check for field styling (before adding a control)**
 - Reuse `slip/ui/field_editors/`: `Vector2Edit` for ANY paired W/H or X/Y (red X, green Y, aspect link), `Slider` for normalized floats, `DraggableDoubleSpinBox` for single numbers. Never hand-roll two spinboxes for dimensions.
-- Wrap rows with `inspector_row()` / `make_reset_btn()` from `slip/ui/inspector_widgets.py`. Every editable field needs a defined default and a reset arrow shown ONLY when it differs from that default (generated defaults count, e.g. Crop's document-frame size).
+- Wrap rows with `inspector_row()` / `make_reset_btn()` from `slip/ui/inspector_widgets.py`. Every editable field needs a defined default and a reset arrow shown ONLY while it is overridden (generated defaults count, e.g. Crop's document-frame size).
+- Overrides: any user edit of a field (typing and committing, a finished scrub or drag, picking a choice even the current one, a checkbox click, a color pick) marks it; the editors report it with `userEdited`, and rows wire it with `FieldOverride(owner, key)` + `track_override()` / `reset_field()`. A layer keeps edited YAML keys in `overridden_fields` and writes them even at their default; preferences and text styles store an edited value the same way. Programmatic value changes never mark a field.
 - The mouse wheel never changes a field's value: `slip/ui/wheel_guard.py` (installed on the app) keeps wheel events from spin boxes, combo boxes, sliders and widgets with the `slip_value_editor` property and marks them ignored, so Qt propagates them to the panel's scroll area. Never override `wheelEvent` per widget.
 - Every field accepts a `$variable` reference: wrap a custom editor with `make_bindable(editor, (layer, path))` (or `make_vector_bindable` for a `Vector2Edit`); generated rows already do. Enum dropdowns are `ChoiceBox` (shows each choice's Int index). A pair field needs its key in the class's `PAIR_FIELDS`.
 - Before writing a new field, copy the pattern from an existing layer inspector (`crop_layer.py`, `guides_layer.py`) or `inspector.py`.
@@ -62,6 +63,7 @@ Don't build the application unless directly told to.
 ### **Modular Layer Hierarchy**
 - **`BaseLayer`**: Pure base class for all layers. Contains ONLY universal layer properties (`name`, `visible`, `opacity`, `blend_mode`, `is_valid`, `apply()`, `create_layer()`, `from_file()`). Contains **NO spatial transform properties**.
 - **`TransformLayer(BaseLayer)`**: Abstract base class for layers with dimensions and 2D transforms (`width`, `height`, `x`, `y`, `scale_x`, `scale_y`, `rotation`).
+- **Handles resize, not scale**: the gizmo calls `resize_frame(width, height)`. A layer whose frame is not its own `width`/`height` (groups, output textures) sets `FRAME_RESIZABLE = False` and is scaled instead. Images drawn 1:1 go through `placed_image_rect` so CPU and GPU land them on the same whole pixels.
 - **Adjustment Layers (e.g. `ExposureLayer`)**: Inherit directly from `BaseLayer` (no spatial transform). Implement vectorized, high-performance in-place image processing in `apply(img: QImage) -> QImage`.
 
 ### **Decoupled Discovery & CLI**

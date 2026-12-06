@@ -33,6 +33,7 @@ class Slider(QWidget):
     """Standard stacked or standalone numeric slider with colored fill bar and scrub interaction."""
 
     valueChanged = Signal(float)
+    userEdited = Signal()  # dragged or typed by the user, even to the same value
 
     def __init__(
         self,
@@ -72,6 +73,7 @@ class Slider(QWidget):
         self._is_dragging = False
         self._drag_start_x = 0.0
         self._drag_start_val = 0.0
+        self._dragged = False  # moved since the press: an edit, reported on release
 
         self.setFixedHeight(actual_height)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -248,6 +250,7 @@ class Slider(QWidget):
             pos = event.position()
             self._drag_start_x = pos.x()
             self._drag_start_val = self._val
+            self._dragged = False
             self.update()
             event.accept()
 
@@ -265,11 +268,15 @@ class Slider(QWidget):
                 new_val = round(new_val / step_unit) * step_unit
 
             self.setValue(new_val)
+            self._dragged = True
             event.accept()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._is_dragging = False
+            if self._dragged:
+                self._dragged = False
+                self.userEdited.emit()
             self.update()
             event.accept()
 
@@ -299,6 +306,8 @@ class Slider(QWidget):
         try:
             v = float(txt)
             self.setValue(v)
+            if self.line_edit.isModified():  # typed, not only opened and closed
+                self.userEdited.emit()
         except ValueError:
             pass
         self.line_edit.hide()

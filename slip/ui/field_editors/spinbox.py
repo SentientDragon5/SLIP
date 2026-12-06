@@ -2,7 +2,7 @@
 SLIP Draggable Spinboxes: Blender-style number scrubbing with locked mouse cursor and modifiers.
 """
 
-from PySide6.QtCore import Qt, QPoint, QEvent
+from PySide6.QtCore import Qt, QPoint, QEvent, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QDoubleSpinBox, QSpinBox
 
@@ -10,7 +10,11 @@ from slip.ui.field_editors.scrub import PIXELS_PER_STEP, COARSE_FACTOR, fine_fac
 
 
 class ScrubMixin:
-    """Mixin providing Blender-style click-and-drag horizontal number scrubbing."""
+    """Mixin providing Blender-style click-and-drag horizontal number scrubbing.
+
+    `userEdited` (declared on each spin box class) fires once the user commits typed text
+    (Enter or leaving the field), ends a scrub, or steps the number, even when the value ends
+    up unchanged: any such edit is an override."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -20,6 +24,21 @@ class ScrubMixin:
         self.setCursor(Qt.SizeHorCursor)
         self.lineEdit().setCursor(Qt.SizeHorCursor)
         self.lineEdit().installEventFilter(self)
+        self._typed = False  # text typed since the last commit
+        self.lineEdit().textEdited.connect(self._on_typed)
+        self.editingFinished.connect(self._commit_typed)
+
+    def _on_typed(self, _text: str):
+        self._typed = True
+
+    def _commit_typed(self):
+        if self._typed:
+            self._typed = False
+            self.userEdited.emit()
+
+    def stepBy(self, steps: int):
+        super().stepBy(steps)
+        self.userEdited.emit()
 
     def eventFilter(self, obj, event):
         if obj == self.lineEdit():
@@ -53,6 +72,7 @@ class ScrubMixin:
                 if self._dragging:
                     self._dragging = False
                     self.setCursor(Qt.SizeHorCursor)
+                    self.userEdited.emit()
                     return True
                 self.lineEdit().setCursor(Qt.IBeamCursor)
                 self.lineEdit().selectAll()
@@ -66,9 +86,13 @@ class ScrubMixin:
 class DraggableDoubleSpinBox(ScrubMixin, QDoubleSpinBox):
     """QDoubleSpinBox supporting Blender-style click-and-drag scrubbing."""
 
+    userEdited = Signal()
+
 
 class DraggableSpinBox(ScrubMixin, QSpinBox):
     """QSpinBox supporting Blender-style click-and-drag scrubbing."""
+
+    userEdited = Signal()
 
 
 # Field editor aliases

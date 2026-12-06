@@ -59,6 +59,9 @@ def layer_dict(layer: "BaseLayer") -> dict:
     """The layer's YAML dict, with `$variable` for every field bound to a project variable
     (a pair component writes `[$variable, 3]`)."""
     data = layer.to_dict()
+    for key in sorted(layer.overridden_fields):  # edited fields keep their value even at the default
+        if not layer.field_written(key, data):
+            data[key] = layer.field_yaml_value(key)
     for path, variable_name in layer.bindings.items():
         key, _, component = path.partition(".")
         if not component:
@@ -95,6 +98,9 @@ class BaseLayer(QObject):
         self.opacity = 1.0
         self.blend_mode = "Normal"
         self.bindings: dict[str, str] = {}  # property -> project variable name (see slip.core.variables)
+        # YAML keys the user edited: overrides even at their default value, until reset.
+        # Replaced, never mutated: render snapshots share it.
+        self.overridden_fields: frozenset[str] = frozenset()
 
     @property
     def is_valid(self) -> bool:
@@ -172,6 +178,57 @@ class BaseLayer(QObject):
     def set_visible(self, vis: bool):
         self.visible = bool(vis)
         self.changed.emit()
+
+    # ------------------------------------------------------------------
+    # Overrides. A field is overridden once the user edits it (typing its default value
+    # included) or while its value differs from its default; its reset arrow shows exactly
+    # then, and YAML writes exactly those fields. Keys are YAML keys: a pair such as
+    # 'position' is one key.
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def override_key(cls, key: str) -> str | None:
+        """The YAML key an edit of `key` overrides (an attribute saved in a pair names the
+        pair), or None when `key` is no editable field (name, type, children, paths)."""
+        for pair_key, attributes in cls.PAIR_FIELDS.items():
+            if key in attributes:
+                return pair_key
+        if key in cls.PAIR_FIELDS or key in ("visible", "opacity", "blend_mode") or key in cls._get_all_properties():
+            return key
+        return None
+
+    def is_overridden(self, key: str) -> bool:
+        return key in self.overridden_fields or self.field_written(key, self.to_dict())
+
+    def field_written(self, key: str, data: dict) -> bool:
+        """Whether the YAML dict `data` holds field `key` (a subclass may write it in a shorthand)."""
+        return key in data
+
+    def mark_override(self, key: str):
+        """The user edited `key`: it stays an override, whatever its value, until reset."""
+        override = self.override_key(key)
+        if override is None:
+            raise ValueError(f"{type(self).__name__} has no field {key!r} to override")
+        if override not in self.overridden_fields:
+            self.overridden_fields = self.overridden_fields | {override}
+            self.changed.emit()
+
+    def clear_override(self, key: str):
+        """Reset arrow: `key` is no longer an override (the caller restores its default value)."""
+        override = self.override_key(key)
+        if override in self.overridden_fields:
+            self.overridden_fields = self.overridden_fields - {override}
+            self.changed.emit()
+
+    def written_keys(self, d: dict):
+        """The keys of `d` the YAML itself wrote (a subclass may fill others in before update_from_dict)."""
+        return d.keys()
+
+    def field_yaml_value(self, key: str):
+        """The current value of a field as YAML writes it."""
+        if key in self.PAIR_FIELDS:
+            return [self._serialize_prop_value(getattr(self, attribute)) for attribute in self.PAIR_FIELDS[key]]
+        return self._serialize_prop_value(getattr(self, key))
 
     @classmethod
     def _collect_specs(cls, attribute: str) -> tuple[Prop, ...]:
@@ -264,6 +321,7 @@ class BaseLayer(QObject):
         new_l.opacity = self.opacity
         new_l.blend_mode = self.blend_mode
         new_l.bindings = dict(self.bindings)
+        new_l.overridden_fields = self.overridden_fields
         for prop in self._get_all_properties():
             val = getattr(self, prop, None)
             if hasattr(val, "copy") and callable(val.copy):
@@ -390,6 +448,12 @@ class BaseLayer(QObject):
         bindings = dict(d.get(BINDINGS_KEY, {}))
         if bindings != self.bindings:
             self.bindings = bindings
+            changed = True
+
+        # Every field the YAML writes is an override: YAML holds overrides only.
+        overridden = frozenset(filter(None, (self.override_key(key) for key in self.written_keys(d))))
+        if overridden != self.overridden_fields:
+            self.overridden_fields = overridden
             changed = True
 
         if changed:

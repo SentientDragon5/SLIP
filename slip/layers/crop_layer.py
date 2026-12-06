@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
 from slip.layers.transform_layer import TransformLayer
 from slip.core.auto_crop import recommend_crop
 from slip.ui.inspector_widgets import (
-    inspector_action_buttons, inspector_header, inspector_row, make_bindable, make_reset_btn
+    FieldOverride, inspector_action_buttons, inspector_header, inspector_row, make_bindable, make_reset_btn,
+    reset_field, track_override
 )
 from slip.ui.field_editors import ChoiceBox, Vector2Edit
 from slip.ui.theme import COLOR_HIGHLIGHT
@@ -176,7 +177,7 @@ class CropLayer(TransformLayer):
             self.set_aspect_preset(text)
             # Preset drives the size link state: Freeform unlocks, ratios lock
             size_edit.set_locked(text != "Freeform")
-            aspect_reset.setVisible(text != "Freeform")
+            show_aspect()
 
         aspect_combo.currentTextChanged.connect(on_aspect_changed)
 
@@ -185,8 +186,10 @@ class CropLayer(TransformLayer):
             self.set_aspect_preset("Freeform")
             size_edit.set_locked(False)
 
-        aspect_reset = make_reset_btn(reset_aspect, "Reset Aspect Ratio to Freeform")
-        aspect_reset.setVisible(self.aspect_preset != "Freeform")
+        aspect_override = FieldOverride(self, "aspect_preset")
+        aspect_reset = make_reset_btn(lambda: reset_field(reset_aspect, aspect_override, show_aspect),
+                                      "Reset Aspect Ratio to Freeform")
+        show_aspect = track_override(aspect_reset, aspect_combo.userEdited, aspect_override, None)
         make_bindable(aspect_combo, (self, "aspect_preset"))
         layout.addWidget(inspector_row("Aspect Ratio", aspect_combo, aspect_reset))
 
@@ -209,10 +212,14 @@ class CropLayer(TransformLayer):
 
         # Reset Size reverts the crop frame to the active document frame (the
         # same bounds CropLayer.create_layer adopts on creation).
+        # The crop always saves its size; typing a size (even the document's) is an override too.
         def reset_size():
             layer_tree = widget.window().layer_tree
             size_edit.set_values(float(layer_tree.width), float(layer_tree.height))
             self.set_size(float(layer_tree.width), float(layer_tree.height))
+            self.clear_override("width")
+            self.clear_override("height")
+            update_reset_visibility()
 
         size_reset = make_reset_btn(reset_size, "Reset Size")
 
@@ -221,10 +228,16 @@ class CropLayer(TransformLayer):
             layer_tree = getattr(win, "layer_tree", None)
             if layer_tree is not None:
                 size_reset.setVisible(
-                    self.width != layer_tree.width or self.height != layer_tree.height
+                    {"width", "height"} & self.overridden_fields != set()
+                    or self.width != layer_tree.width or self.height != layer_tree.height
                 )
 
+        def on_size_typed(axis: int):
+            self.mark_override("width" if axis == 0 else "height")
+            update_reset_visibility()
+
         size_edit.valueChanged.connect(lambda *_: update_reset_visibility())
+        size_edit.userEdited.connect(on_size_typed)
         layout.addWidget(inspector_row("Size", size_edit, size_reset))
 
         layout.addWidget(inspector_action_buttons(self, widget))
@@ -289,6 +302,10 @@ class CropLayer(TransformLayer):
         if abs(self.dim_opacity - 0.4) > 1e-3:
             d["dim_opacity"] = self.dim_opacity
         return d
+
+    def written_keys(self, d: dict):
+        """Width and height are always saved, so writing them says nothing about an edit."""
+        return d.keys() - {"width", "height"}
 
     def update_from_dict(self, d: dict) -> bool:
         changed = super().update_from_dict(d)

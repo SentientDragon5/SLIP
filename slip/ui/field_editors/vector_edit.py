@@ -58,6 +58,7 @@ def style_link_button(button: QPushButton, locked: bool, tooltip: str):
 class Vector2Edit(QWidget):
     """Godot-style Vector2 editor with X (red) stacked over Y (green), plus aspect lock."""
     valueChanged = Signal(float, float)
+    userEdited = Signal(int)  # axis the user typed or scrubbed in (0 x, 1 y), even to the same value
 
     def __init__(self, suffix="", single_step=1.0, has_link=False, min_val=-10000.0, max_val=10000.0, x_label="X", y_label="Y", parent=None):
         super().__init__(parent)
@@ -76,6 +77,8 @@ class Vector2Edit(QWidget):
 
         self._wrap_x, self.spin_x = labeled_spin_box(x_label, "#E06C75", suffix, single_step, min_val, max_val, self._on_x)
         self._wrap_y, self.spin_y = labeled_spin_box(y_label, "#98C379", suffix, single_step, min_val, max_val, self._on_y)
+        self.spin_x.userEdited.connect(lambda: self.userEdited.emit(0))
+        self.spin_y.userEdited.connect(lambda: self.userEdited.emit(1))
         boxes.addWidget(self._wrap_x)
         boxes.addWidget(self._wrap_y)
         layout.addLayout(boxes, 1)
@@ -134,6 +137,7 @@ class LinkedValuesEdit(QWidget):
     """Several related numbers in a grid (e.g. four corners) with a link button:
     while linked, editing one field sets all of them to that value."""
     valueChanged = Signal(list)
+    userEdited = Signal(int)  # index of the field the user typed or scrubbed in
 
     def __init__(self, labels, columns=2, suffix="", single_step=1.0, min_val=0.0, max_val=10000.0, parent=None):
         super().__init__(parent)
@@ -150,6 +154,7 @@ class LinkedValuesEdit(QWidget):
         for index, label in enumerate(labels):
             box, spin = labeled_spin_box(label, COLOR_TEXT_SECONDARY, suffix, single_step, min_val, max_val,
                                          lambda value, index=index: self._on_value(index, value))
+            spin.userEdited.connect(lambda index=index: self.userEdited.emit(index))
             grid.addWidget(box, index // columns, index % columns)
             self.spins.append(spin)
         layout.addLayout(grid, 1)

@@ -522,8 +522,7 @@ class ChatPanel(QWidget):
         self.key_reset_btn.setVisible(bool(self._key))
         layout.addWidget(inspector_row("API Key", self.settings_key_edit, self.key_reset_btn))
 
-        chat_prefs = preferences.editor()
-        layout.addWidget(preference_rows(prefs_in(EDITOR, "chat"), chat_prefs.get, chat_prefs.set))
+        layout.addWidget(preference_rows(prefs_in(EDITOR, "chat"), preferences.editor()))
 
         usage_title = QLabel("Usage")
         usage_title.setStyleSheet(f"color:{COLOR_TEXT_PRIMARY}; font-weight:600; padding-top:10px;")
