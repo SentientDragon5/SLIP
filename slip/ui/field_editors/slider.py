@@ -1,16 +1,4 @@
-"""
-SLIP Slider: Standard filled numeric slider bar widget.
-Features:
-- Solid background with proportional accent-fill bar
-- Optional label on the left (e.g. 'H', 'Opacity')
-- Formatted numeric value on the right (or centered if no label) with decimals and suffix
-- Horizontal scrubbing with SizeHorCursor
-- Shift+Drag for fine adjustment (0.1x speed)
-- Ctrl+Drag for step snapping
-- Double-click inline QLineEdit for direct numeric entry (Enter to commit, Escape to cancel)
-- Configurable corner rounding (all, top, bottom, none)
-- Dual-access .value property (usable as float or callable: val = w.value or val = w.value())
-"""
+"""Slider: a filled numeric bar with an optional label; drag to scrub, double-click to type."""
 
 from PySide6.QtCore import Qt, Signal, QRectF
 from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QFont, QKeyEvent
@@ -21,12 +9,6 @@ from slip.ui.theme import (
 )
 from slip.ui.field_editors.scrub import SLIDER_PIXELS_PER_RANGE, fine_factor
 from slip.ui.wheel_guard import VALUE_EDITOR_PROPERTY
-
-
-class _FloatCallable(float):
-    """Float subclass that can also be called as a method: float(w.value) or w.value()."""
-    def __call__(self):
-        return float(self)
 
 
 class Slider(QWidget):
@@ -101,13 +83,8 @@ class Slider(QWidget):
     # Value Accessors
     # -------------------------------------------------------------------------
 
-    @property
-    def value(self) -> _FloatCallable:
-        return _FloatCallable(self._val)
-
-    @value.setter
-    def value(self, v: float):
-        self.setValue(v)
+    def value(self) -> float:
+        return self._val
 
     def setValue(self, v: float):
         clamped = max(self._min, min(self._max, float(v))) if self._max > self._min else max(self._min, float(v))
@@ -134,16 +111,6 @@ class Slider(QWidget):
     def setSuffix(self, suffix: str):
         self._suffix = suffix
         self.update()
-
-    # Compatibility attributes with DraggableDoubleSpinBox
-    def decimals(self) -> int:
-        return self._decimals
-
-    def minimum(self) -> float:
-        return self._min
-
-    def maximum(self) -> float:
-        return self._max
 
     # -------------------------------------------------------------------------
     # Layout & Painting

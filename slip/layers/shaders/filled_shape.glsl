@@ -1,4 +1,4 @@
-// Filled shape generator: mirrors FilledShapeLayer (slip/layers/filled_shape_layer.py).
+// Filled shape generator for FilledShapeLayer (slip/layers/filled_shape_layer.py).
 // The layer's own shader, placed after this one, defines shape_distance.
 uniform vec4 u_color;               // straight RGBA
 uniform float u_border_width;

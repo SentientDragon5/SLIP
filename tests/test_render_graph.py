@@ -44,7 +44,8 @@ def test_a_generator_is_content_in_parent_space(qapp):
 
 
 def test_a_render_texture_places_the_graph_of_its_output(qapp):
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
     from slip.layers.output_texture_layer import OutputTextureLayer
 
     tree = LayerTree()

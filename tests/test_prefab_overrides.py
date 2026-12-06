@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from helpers import image_array, make_solid_image, RED, render
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.render_spec import RenderSpec
 from slip.layers.import_layer import ImportLayer
 from slip.layers.output_texture_layer import OutputTextureLayer

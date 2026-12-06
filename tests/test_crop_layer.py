@@ -2,7 +2,6 @@
 SLIP Crop Layer Tests: pixel-dimension editing, clamping, and aspect presets.
 """
 
-import pytest
 from slip.layers.crop_layer import CropLayer
 
 

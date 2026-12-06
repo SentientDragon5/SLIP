@@ -1,4 +1,4 @@
-// Noise generator: mirrors NoiseLayer (slip/layers/noise_layer.py) line for line.
+// Noise generator for NoiseLayer (slip/layers/noise_layer.py).
 uniform int u_noise_type;       // index in NOISE_TYPES: 0-3 gradients, 4 Value, 5 Perlin, 6 Simplex, 7 Voronoi, 8 Voronoi Edges
 uniform int u_seed;
 uniform float u_frequency;

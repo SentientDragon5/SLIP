@@ -1,10 +1,4 @@
-"""
-SLIP Vector Edit: Godot-style stacked numeric coordinate field editor.
-Features:
-- Stacked X (red accent) and Y (green accent) draggable spinboxes
-- Optional aspect ratio lock button linking X and Y proportionally
-- Signals: valueChanged(float, float)
-"""
+"""Vector edit: paired X (red) / Y (green) number fields with an optional aspect link."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QSizePolicy

@@ -1,4 +1,4 @@
-// Polygon generator: mirrors PolygonLayer.shape_distance (slip/layers/polygon_layer.py).
+// Polygon distance for PolygonLayer (slip/layers/polygon_layer.py); filled_shape.glsl turns it into color.
 const int MAX_POINTS = 64;
 uniform vec2 u_points[MAX_POINTS];  // fractions of the frame
 uniform int u_points_count;

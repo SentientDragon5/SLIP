@@ -1,4 +1,4 @@
-// Rect generator: mirrors RectLayer.shape_distance (slip/layers/rect_layer.py).
+// Rect distance for RectLayer (slip/layers/rect_layer.py); filled_shape.glsl turns it into color.
 const int MAX_BEVEL_SEGMENTS = 64;
 uniform float u_bevel_top_left;
 uniform float u_bevel_top_right;

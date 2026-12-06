@@ -3,7 +3,6 @@
 import json
 
 import pytest
-import yaml
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 

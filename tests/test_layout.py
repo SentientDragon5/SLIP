@@ -269,8 +269,6 @@ def test_rect_defaults_to_a_white_fill_of_the_whole_canvas():
 
 @pytest.mark.parametrize("segments, corner_alpha_max", [(1, 0), (16, 0)])
 def test_rect_bevel_cuts_the_corners(segments, corner_alpha_max):
-    from slip.layers.rect_layer import RectLayer
-
     rect = create_layer_from_dict({"name": "Card", "type": "rect", "size": [20, 10], "bevel": 4,
                                    "bevel_segments": segments, "color": "#FF0000"})
     pixels = image_array(render(RenderSpec.from_layers([rect], DOC_W, DOC_H), include_background=False))

@@ -3,12 +3,9 @@ SLIP Texture Format: declared pixel format of an Output Texture (render texture)
 
 An Output Texture declares the storage format of its rendered result the way a
 game-engine render texture does: channel layout (R/RG/RGB/RGBA), bit depth
-(8 / 16 / 32-bit float), and color space encoding (sRGB / Linear). The compositing
-working space is always 8-bit sRGB premultiplied (identical to the historical
-behavior); the declared format governs:
+(8 / 16 / 32-bit float), and color space encoding (sRGB / Linear). Compositing
+always runs in float sRGB premultiplied; the declared format governs:
 
-- precision of the adjustment chain (bit depths > 8 composite through a float32
-  stage so stacked adjustments do not quantize between passes),
 - the final buffer's channel layout and quantization at the output boundary,
 - the color-space encoding applied when the texture is stored (export) and when
   it is sampled by another Output Texture (render-texture sampling decodes back

@@ -1,4 +1,4 @@
-// Shape generator: mirrors ShapeLayer.shape_distance (slip/layers/shape_layer.py).
+// Shape distance for ShapeLayer (slip/layers/shape_layer.py); filled_shape.glsl turns it into color.
 uniform int u_shape;          // index in SHAPES: 0 Ellipse, 1 Polygon, 2 Star
 uniform int u_sides;
 uniform float u_inner_radius;

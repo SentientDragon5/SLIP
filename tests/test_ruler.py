@@ -1,7 +1,5 @@
 """Canvas rulers: readable tick steps, document-pixel origin, and visibility."""
 
-from PySide6.QtCore import Qt
-
 from slip.core.layer_tree import LayerTree
 from slip.ui.canvas import CanvasView
 from slip.ui.ruler import RULER_THICKNESS, major_step

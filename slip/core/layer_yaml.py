@@ -1,7 +1,6 @@
 """SLIP Layer YAML: serialization, validation and reconciliation of project documents.
 
-Holds the ~800 lines of declarative YAML work that used to live in layer_tree.py.
-Applied as a mixin so every method keeps its original `self` semantics.
+A mixin of LayerTree, so its methods work on the tree's own state.
 """
 
 import os
@@ -153,16 +152,7 @@ class LayerYamlMixin:
                     continue
                 gname = str(gname_raw).strip() or "Textures"
                 expanded = old_expanded.get(gname, True)
-                items_list = []
-                if isinstance(group_val, list):
-                    items_list = group_val
-                elif isinstance(group_val, dict):
-                    if "expanded" in group_val:
-                        expanded = bool(group_val["expanded"])
-                    if isinstance(group_val.get("variables"), list):
-                        items_list = group_val["variables"]
-                    elif isinstance(group_val.get("items"), list):
-                        items_list = group_val["items"]
+                items_list = group_val if isinstance(group_val, list) else []
 
                 if gname not in seen_groups:
                     seen_groups.add(gname)
@@ -176,12 +166,12 @@ class LayerYamlMixin:
                     if not itype:
                         if "layers" in item or "width" in item or "height" in item or "background" in item:
                             itype = "output_texture"
-                        elif "path" in item or "file_path" in item:
+                        elif "path" in item:
                             itype = "texture"
                         else:
                             itype = "output_texture"
 
-                    if itype in ("output_texture", "output"):
+                    if itype == "output_texture":
                         oname = str(item.get("name", f"Output Texture {len(new_outputs) + 1}")).strip() or "Output Texture"
                         ow = int(item.get("width", 512))
                         oh = int(item.get("height", 512))
@@ -248,8 +238,8 @@ class LayerYamlMixin:
                             explicit_active = matched_out
 
                         new_outputs.append(matched_out)
-                    elif itype in ("texture", "input_texture", "image"):
-                        p = item.get("path", item.get("file_path"))
+                    elif itype == "texture":
+                        p = item.get("path")
                         if p:
                             norm = os.path.abspath(str(p))
                             new_tex_groups[norm] = gname
@@ -538,7 +528,7 @@ class LayerYamlMixin:
                             "Group layers property is not a list.",
                         ))
 
-        valid_var_types = {"output_texture", "output", "texture", "input_texture", "image", *VARIABLE_KINDS}
+        valid_var_types = {"output_texture", "texture", *VARIABLE_KINDS}
         seen_variable_names = set()
         for gname, gval in data.items():
             if str(gname) == PREFERENCES_BLOCK:
@@ -550,7 +540,7 @@ class LayerYamlMixin:
                         "Invalid project preference",
                     ))
                 continue
-            if not isinstance(gval, (list, dict)):
+            if not isinstance(gval, list):
                 l, c = find_loc(str(gname))
                 errors.append({
                     "type": "validation",
@@ -563,10 +553,7 @@ class LayerYamlMixin:
                 })
                 continue
 
-            items = gval if isinstance(gval, list) else gval.get("variables", gval.get("items", []))
-            if not isinstance(items, list):
-                continue
-            for v_idx, item in enumerate(items):
+            for v_idx, item in enumerate(gval):
                 if not isinstance(item, dict):
                     errors.append({
                         "type": "validation",

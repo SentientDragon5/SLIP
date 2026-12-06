@@ -6,7 +6,8 @@ import yaml
 from PySide6.QtCore import QSettings
 
 from helpers import adjusted, image_array, make_solid_image, RED, render
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.core.render_spec import RenderSpec
 from slip.core.texture_format import TextureFormat

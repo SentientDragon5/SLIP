@@ -157,7 +157,8 @@ def test_upscale_layer_identity_is_noop():
 # ---------------------------------------------------------------------------
 
 def test_render_texture_layer_samples_nested_output():
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
 
     tree = LayerTree()
     target = OutputTexture(name="Target", width=16, height=16, layers=[_make_red_layer(16)])
@@ -180,7 +181,8 @@ def test_render_texture_layer_samples_nested_output():
 
 
 def test_render_texture_layer_cycle_renders_transparent():
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
 
     tree = LayerTree()
     rt_a = OutputTextureLayer(output_name="B", name="RT A")
@@ -212,7 +214,7 @@ def test_render_texture_missing_target_renders_transparent():
 # ---------------------------------------------------------------------------
 
 def test_effective_format_layers_win_over_manual():
-    from slip.core.layer_tree import OutputTexture
+    from slip.core.output_texture import OutputTexture
     from slip.layers.heightmap_layer import HeightmapLayer
 
     heightmap = HeightmapLayer()
@@ -224,14 +226,14 @@ def test_effective_format_layers_win_over_manual():
 
 
 def test_effective_format_without_grayscale_layers():
-    from slip.core.layer_tree import OutputTexture
+    from slip.core.output_texture import OutputTexture
 
     out = OutputTexture(name="Plain", width=16, height=16, layers=[_make_red_layer(16)])
     assert out.get_effective_format().channels == "RGBA"
 
 
 def test_desaturation_layer_counts_as_grayscale():
-    from slip.core.layer_tree import OutputTexture
+    from slip.core.output_texture import OutputTexture
 
     sat = SaturationLayer()
     sat.saturation = 0.0
@@ -241,7 +243,8 @@ def test_desaturation_layer_counts_as_grayscale():
 
 
 def test_rename_output_rewires_render_texture_references():
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
 
     tree = LayerTree()
     rt = OutputTextureLayer(output_name="Old", name="RT")
@@ -256,7 +259,8 @@ def test_rename_output_rewires_render_texture_references():
 
 
 def test_rename_output_rejects_duplicates():
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
 
     tree = LayerTree()
     a = OutputTexture(name="A", width=8, height=8)
@@ -273,7 +277,8 @@ def test_rename_output_rejects_duplicates():
 # ---------------------------------------------------------------------------
 
 def test_export_32f_forces_tiff(tmp_path):
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
     from slip.core.project_io import ProjectIO
 
     tree = LayerTree()
@@ -294,7 +299,8 @@ def test_export_32f_forces_tiff(tmp_path):
 
 
 def test_export_16bit_png_roundtrip(tmp_path):
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
     from slip.core.project_io import ProjectIO
 
     tree = LayerTree()

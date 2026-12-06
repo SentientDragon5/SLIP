@@ -7,7 +7,8 @@ import yaml
 
 from helpers import RED, make_solid_image
 from slip.core import preferences, project_folder
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.layers.import_layer import ImportLayer
 

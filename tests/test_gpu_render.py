@@ -1,7 +1,7 @@
 """
 SLIP GPU rendering tests: every layer type and engine feature against golden
 images (tests/golden/test_gpu_render/, written with SLIP_UPDATE_GOLDENS=1 and
-reviewed; when first written they matched the former CPU renderer).
+reviewed).
 """
 
 import numpy as np
@@ -23,10 +23,10 @@ def make_import_layer(bgra, size=12, **transform) -> ImportLayer:
     return layer
 
 
-# --- Golden parity ------------------------------------------------------
+# --- Goldens -------------------------------------------------------------
 
 def test_exposure_renders():
-    """LUT-texture exposure must be bit-exact against the CPU LUT path."""
+    """Exposure, offset, gamma and opacity combinations."""
     cases = [
         dict(exposure=1.3, offset=0.05, gamma=0.8, opacity=1.0),
         dict(exposure=-0.7, offset=-0.2, gamma=2.2, opacity=1.0),
@@ -63,7 +63,7 @@ def test_identity_quad_composite_exactly():
 
 def test_transformed_quad_composite_within_tolerance():
     """Transformed raster layers may differ by <= 2 counts/channel from Qt's
-    integer bilinear pipeline (documented tolerance, see history.md, Phase 2)."""
+    integer bilinear pipeline."""
     raster = make_import_layer(GREEN, size=16, x=3.0, scale_x=1.3, scale_y=0.7, rotation=15.0)
     raster.opacity = 0.8
 
@@ -84,7 +84,7 @@ def test_readback_preserves_orientation_and_alpha():
 
 
 def test_straight_alpha_source_premultiplies_correctly():
-    """A straight-alpha ARGB32 source must composite identically to the CPU path."""
+    """A straight-alpha ARGB32 source is premultiplied on upload."""
     img = make_gradient_image(24, 24)
     straight = img.convertToFormat(QImage.Format_ARGB32)  # straight alpha
     layer = ImportLayer(image=straight)
@@ -93,7 +93,7 @@ def test_straight_alpha_source_premultiplies_correctly():
     assert_matches_golden(GpuRenderer_render(RenderSpec.from_layers([layer], 24, 24)))
 
 
-# --- Phase 3: golden parity for every ported adjustment layer -------------
+# --- Adjustment layers ---------------------------------------------------
 
 @pytest.fixture(scope="module")
 def gpu_render():
@@ -122,7 +122,7 @@ def test_brightness_contrast(gpu_render):
         dict(brightness=-0.5, contrast=-0.6, opacity=0.7),
         dict(brightness=0.1, contrast=0.0, opacity=0.35),
         dict(brightness=1.0, contrast=0.99, opacity=1.0),
-        dict(brightness=0.0, contrast=0.0, opacity=1.0),  # CPU no-op path
+        dict(brightness=0.0, contrast=0.0, opacity=1.0),  # no-op
     ]
     for props in cases:
         layer = BrightnessContrastLayer(
@@ -139,7 +139,7 @@ def test_black_point(gpu_render):
         dict(black_point=0.2, lift=0.1, opacity=1.0),
         dict(black_point=-0.3, lift=-0.2, opacity=0.5),
         dict(black_point=0.49, lift=-0.49, opacity=0.9),
-        dict(black_point=0.0, lift=0.0, opacity=1.0),  # CPU no-op path
+        dict(black_point=0.0, lift=0.0, opacity=1.0),  # no-op
     ]
     for props in cases:
         layer = BlackPointLayer(
@@ -156,7 +156,7 @@ def test_saturation(gpu_render):
         dict(saturation=0.0, opacity=1.0),   # full grayscale
         dict(saturation=2.5, opacity=1.0),   # boost (clipping)
         dict(saturation=0.5, opacity=0.6),
-        dict(saturation=1.0, opacity=1.0),   # CPU no-op path
+        dict(saturation=1.0, opacity=1.0),   # no-op
     ]
     for props in cases:
         layer = SaturationLayer(saturation=props["saturation"])
@@ -180,7 +180,7 @@ def test_colorize(gpu_render):
         dict(color="#FF4040", strength=1.0, opacity=1.0),
         dict(color="#4040FF", strength=0.4, opacity=0.8),
         dict(color="#00FF80", strength=0.15, opacity=1.0),
-        dict(color="#4C8BF5", strength=0.0, opacity=1.0),  # CPU no-op path
+        dict(color="#4C8BF5", strength=0.0, opacity=1.0),  # no-op
     ]
     for props in cases:
         layer = ColorizeLayer(color=props["color"], strength=props["strength"])
@@ -322,7 +322,7 @@ def test_upscale(gpu_render):
         dict(scale_x=2.0, scale_y=2.0, filter="Smooth", opacity=1.0),
         dict(scale_x=0.5, scale_y=0.75, filter="Smooth", opacity=0.8),
         dict(scale_x=3.0, scale_y=1.5, filter="Nearest", opacity=1.0),
-        dict(scale_x=1.0, scale_y=1.0, filter="Smooth", opacity=1.0),  # CPU no-op
+        dict(scale_x=1.0, scale_y=1.0, filter="Smooth", opacity=1.0),  # no-op
     ]
     for props in cases:
         layer = UpscaleLayer(
@@ -333,7 +333,8 @@ def test_upscale(gpu_render):
 
 
 def test_render_texture(gpu_render):
-    from slip.core.layer_tree import LayerTree, OutputTexture
+    from slip.core.layer_tree import LayerTree
+    from slip.core.output_texture import OutputTexture
     from slip.layers.output_texture_layer import OutputTextureLayer
 
     tree = LayerTree()
@@ -348,14 +349,14 @@ def test_render_texture(gpu_render):
     assert_matches_golden(gpu_render(spec))
 
 
-# --- Phase 3: blend-mode parity (W3C formulas vs QPainter) ----------------
+# --- Blend modes (W3C formulas) ------------------------------------------
 
 BLEND_MODES = list(ALL_BLEND_MODES)
 
 
 @pytest.mark.parametrize("mode", BLEND_MODES)
 def test_blend_mode_with_partial_alpha(gpu_render, mode):
-    """Every blend mode matches the CPU (QPainter or NumPy), including partial alphas."""
+    """Every blend mode, including partial alphas."""
     src = make_import_layer(RED, size=20)
     src.blend_mode = mode
     src.opacity = 0.65
@@ -492,10 +493,10 @@ def test_dither(gpu_render, settings):
     assert_renders_golden([dither, gradient_raster(32, 24)], (32, 24), gpu_render, msg=str(settings))
 
 
-# --- Phase 3: full-stack parity -------------------------------------------
+# --- Full stack ----------------------------------------------------------
 
 def test_full_stack(gpu_render):
-    """A project using every ported layer type composites within 8-bit rounding."""
+    """A project using every layer type composites within 8-bit rounding."""
     from slip.layers.black_point_layer import BlackPointLayer
     from slip.layers.brightness_contrast_layer import BrightnessContrastLayer
     from slip.layers.color_grading_layer import ColorGradingLayer

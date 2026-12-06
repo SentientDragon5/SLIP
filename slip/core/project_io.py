@@ -12,7 +12,8 @@ import yaml
 from PySide6.QtGui import QImage
 from slip.layers import custom_layer
 from slip.core import preferences, project_folder
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.layer_yaml import IndentedYamlDumper
 from slip.core.gpu_engine import gui_thread_renderer
 from slip.core.render_spec import RenderSpec
@@ -47,14 +48,12 @@ def _absolutize_path(path: str, base_dir: str) -> str:
 
 
 def _walk_dict_paths(data, transform_fn):
-    """Recursively transform all 'path' fields in layers, textures, outputs, and child groups."""
+    """Recursively transform every `path` and `export_path` value."""
     if isinstance(data, dict):
         new_d = {}
         for k, v in data.items():
-            if k in ("path", "file_path", "export_path") and isinstance(v, str):
+            if k in ("path", "export_path") and isinstance(v, str):
                 new_d[k] = transform_fn(v)
-            elif k in ("layers", "textures", "outputs") and isinstance(v, list):
-                new_d[k] = [_walk_dict_paths(item, transform_fn) for item in v]
             elif isinstance(v, (dict, list)):
                 new_d[k] = _walk_dict_paths(v, transform_fn)
             else:

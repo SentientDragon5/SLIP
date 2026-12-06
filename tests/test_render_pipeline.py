@@ -1,5 +1,5 @@
 """
-SLIP Render Pipeline Tests: snapshot immutability, materialized-view parity,
+SLIP Render Pipeline Tests: snapshot immutability, materialized views,
 and spec-driven composite correctness.
 
 These tests run without a QApplication; QImage/QPainter/QObject do not require one.
@@ -8,11 +8,9 @@ These tests run without a QApplication; QImage/QPainter/QObject do not require o
 import threading
 
 import numpy as np
-import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor
 
-from helpers import BLUE, GREEN, image_array, make_gradient_image, make_solid_image, RED, render
+from helpers import BLUE, GREEN, image_array, make_solid_image, RED, render
 from slip.core.render_spec import LayerSnapshot, RenderSpec
 from slip.layers.crop_layer import CropLayer
 from slip.layers.exposure_layer import ExposureLayer

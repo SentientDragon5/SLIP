@@ -2,7 +2,6 @@
 
 import os
 
-import pytest
 from PySide6.QtGui import QImage
 
 from helpers import BLUE, RED, image_array, make_solid_image

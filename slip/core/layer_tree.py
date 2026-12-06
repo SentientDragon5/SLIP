@@ -1,7 +1,7 @@
 """
 SLIP LayerTree: UI-independent document model for layers, outputs and variables.
-YAML work lives in slip.core.layer_yaml (mixed back in); the OutputTexture model
-lives in slip.core.output_texture. Both are re-exported here for API stability.
+YAML work lives in slip.core.layer_yaml (mixed in); the OutputTexture model lives
+in slip.core.output_texture.
 """
 
 import os
@@ -45,7 +45,6 @@ class LayerTree(LayerYamlMixin, QObject):
         self._bg_color: QColor | None = bg_color
         self._export_path: str | None = None
         self._is_canvas_established: bool = False
-        self._fallback_layers: list[BaseLayer] = []
 
         self.output_textures: list[OutputTexture] = []
         self._active_output: OutputTexture | None = None
@@ -129,9 +128,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
     @property
     def root_layers(self) -> list[BaseLayer]:
-        if self._active_output is not None:
-            return self._active_output.layers
-        return self._fallback_layers
+        return self._active_output.layers if self._active_output is not None else []
 
     @root_layers.setter
     def root_layers(self, layers: list[BaseLayer]):
@@ -141,8 +138,6 @@ class LayerTree(LayerYamlMixin, QObject):
         if self._active_output is not None:
             self._active_output.layers = layers_list
             self._auto_register_layer_textures(layers_list)
-        else:
-            self._fallback_layers = layers_list
 
     @property
     def width(self) -> int:
@@ -235,12 +230,11 @@ class LayerTree(LayerYamlMixin, QObject):
                 height=h,
                 bg_color=self._bg_color,
                 export_path=self._export_path,
-                layers=list(self._fallback_layers),
+                layers=[],
                 group="Outputs",
                 is_canvas_established=is_canvas_established or self._is_canvas_established,
             )
             out.set_default_format(self.default_texture_format)
-            self._fallback_layers = []
             self.output_textures.append(out)
             self._active_output = out
 
@@ -586,16 +580,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
     def all_layers(self) -> list[BaseLayer]:
         """Return a flat list of all layers in the active output texture."""
-        if self._active_output is not None:
-            return self._active_output.all_layers()
-        results = []
-        def walk(layers):
-            for l in layers:
-                results.append(l)
-                if isinstance(l, GroupLayer) and hasattr(l, "layers"):
-                    walk(l.layers)
-        walk(self._fallback_layers)
-        return results
+        return self._active_output.all_layers() if self._active_output is not None else []
 
     def all_project_layers(self) -> list[BaseLayer]:
         """Return a flat list of all layers across all output textures in the project."""

@@ -1,12 +1,5 @@
-"""
-SLIP Status Bar: VS Code-Style Bottom Bar.
-Features:
-- Context hints at the far left: what the mouse and modifier keys do here
-- Blender-style Last Action indicator on the left (e.g. Undo: Add Exposure)
-- Background operation loading progress bar in the center (image loads, processing)
-- YAML Code Parse Status (YAML: Valid / YAML: N Errors) with click-to-navigate
-- Auto Code Sync toggle box (checked: live sync / unchecked: wait until Apply)
-"""
+"""Status bar: context hints, last action, background progress, YAML parse status and the
+auto-sync toggle."""
 
 import os
 from PySide6.QtCore import Qt, Signal, QTimer

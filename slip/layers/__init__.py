@@ -70,12 +70,7 @@ BUILTIN_LAYER_CLASSES = [
 
 
 def discover_layer_types() -> list[type[BaseLayer]]:
-    """All registered concrete layer classes (the authoritative registry).
-
-    Kept as a function for API stability with menu/CLI discovery callers;
-    the redundant filesystem re-scan was removed - every layer class is
-    already imported and listed in BUILTIN_LAYER_CLASSES.
-    """
+    """All registered concrete layer classes, for the menus, palette and CLI."""
     return list(BUILTIN_LAYER_CLASSES)
 
 

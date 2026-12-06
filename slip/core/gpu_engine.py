@@ -17,11 +17,11 @@ to the pool as soon as its last reader has run.
 Intermediate textures are RGBA32F: quantization happens once, when a result is
 read back (`render` for display, `render_final` in the output's declared format).
 Every pass writes valid premultiplied color (channels in [0, 1], color at most
-alpha), like the 8-bit premultiplied stages it replaced.
+alpha).
 
 Blend semantics: `place` nodes blend with the W3C compositing spec formulas on
 straight-alpha colors, calibrated to match QPainter exactly (including partial
-alphas and painter opacity; see history.md, Phase 3). Textures hold
+alphas and painter opacity). Textures hold
 premultiplied logical RGBA; uploaded QImage bytes (BGRA) are swizzled by the
 texture itself.
 """

@@ -7,7 +7,8 @@ import pytest
 from PySide6.QtGui import QImage, QPainter, QPen, QColor
 
 from helpers import image_array, make_solid_image, RED, render, render_final
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.render_spec import RenderSpec
 from slip.layers import discover_layer_types
 from slip.layers.horizon_layer import HorizonLayer, detect_horizon_angle, inscribed_size

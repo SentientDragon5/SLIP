@@ -1,12 +1,5 @@
-"""
-SLIP Text Editor: Professional Declarative YAML Code Editor.
-Features:
-- Line numbers gutter with active line accent
-- Active line background highlighting
-- Smart YAML auto-indentation (indent on ':', tab/shift-tab block indent/dedent, 2-space soft tabs)
-- Standard code editor features: syntax highlighting, auto-closing brackets/quotes, Ctrl+/ comment toggle, Ctrl+D duplicate
-- Real-time bi-directional synchronization with backend LayerTree model
-"""
+"""YAML text editor: line numbers, highlighting, YAML-aware indentation and editing shortcuts,
+synchronized both ways with the LayerTree."""
 
 import re
 import yaml

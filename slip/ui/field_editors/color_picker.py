@@ -1,14 +1,5 @@
-"""
-SLIP Blender-Style Color Picker: Compact, professional HSV Color Wheel dialog.
-Features:
-- Anti-aliased circular HSV color wheel disc with crosshair handle.
-- Value/Brightness slider supporting HDR values (> 1.0).
-- Alpha slider with transparency checkerboard background.
-- Screen eyedropper: live preview under the cursor, click to pick.
-- Hex code display with alpha (#RRGGBBAA).
-- Copy / Paste support (Hex or Color(r, g, b, a) for HDR).
-- Seamless YAML serialization and parsing compatibility.
-"""
+"""Color picker dialog: HSV wheel, value (HDR above 1.0) and alpha sliders, eyedropper,
+and hex / Color(r, g, b, a) copy and paste."""
 
 import math
 import re
@@ -155,7 +146,7 @@ class Color:
                 except ValueError:
                     pass
 
-            # Fallback to standard QColor
+            # Named colors and other forms QColor parses
             qc = QColor(s)
             if qc.isValid():
                 return Color(qc.redF(), qc.greenF(), qc.blueF(), qc.alphaF())
@@ -771,9 +762,9 @@ class ColorPickerDialog(QDialog):
     def _on_hsl_changed(self):
         if self._updating:
             return
-        self.hue = (self.sl_h.value * 360.0) % 360.0
-        self.sat_hsl = self.sl_s.value
-        self.lit = self.sl_l.value
+        self.hue = (self.sl_h.value() * 360.0) % 360.0
+        self.sat_hsl = self.sl_s.value()
+        self.lit = self.sl_l.value()
         r, g, b = hsl_to_rgb(self.hue, self.sat_hsl, self.lit)
         self.current_color = Color(r, g, b, self.alpha)
         _, self.sat_hsv, self.val = rgb_to_hsv(r, g, b)
@@ -783,9 +774,9 @@ class ColorPickerDialog(QDialog):
     def _on_rgb_changed(self):
         if self._updating:
             return
-        r = self.sl_r.value
-        g = self.sl_g.value
-        b = self.sl_b.value
+        r = self.sl_r.value()
+        g = self.sl_g.value()
+        b = self.sl_b.value()
         self.current_color = Color(r, g, b, self.alpha)
         self.hue, self.sat_hsv, self.val = rgb_to_hsv(r, g, b)
         _, self.sat_hsl, self.lit = rgb_to_hsl(r, g, b)

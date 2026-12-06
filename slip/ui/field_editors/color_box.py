@@ -1,12 +1,4 @@
-"""
-SLIP Color Picker Box: Standard inline color swatch & hex button field editor.
-Features:
-- Solid or alpha-aware color swatch button displaying the current Hex code
-- Dynamic high-contrast text foreground (white on dark, black on light)
-- Click to open anchored ColorPickerDialog
-- Real-time updates via colorChanged(Color) signal
-- Reset support with default color tracking
-"""
+"""Color box: an inline swatch showing the hex code; a click opens the ColorPickerDialog."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QPushButton, QWidget

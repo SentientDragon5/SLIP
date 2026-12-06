@@ -19,7 +19,7 @@ from slip.layers.blend import BLEND_MODES
 from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.reference import layer_description
-from slip.core.layer_tree import OutputTexture
+from slip.core.output_texture import OutputTexture
 from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.ui.inspector_widgets import FieldBinding, make_reset_btn, inspector_header, inspector_row
 from slip.ui.field_editors.choice_box import ChoiceBox

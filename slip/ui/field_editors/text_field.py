@@ -1,12 +1,4 @@
-"""
-SLIP Text Field: Standardized single-line text input field editor.
-Features:
-- Clean 24px input field matching SLIP dark theme and other field editors
-- Subtle border, focus ring, placeholder styling
-- Optional inline clear button
-- Property `.value` getter/setter for uniform API parity with other field editors
-- Emits `textChanged(str)` and `textCommitted(str)` (on Enter or FocusOut)
-"""
+"""Text field: single-line input that emits textCommitted(str) on Enter or focus out."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
@@ -80,7 +72,3 @@ class TextField(QLineEdit):
             return
         super().keyPressEvent(event)
 
-
-# Aliases
-LineEdit = TextField
-TextEdit = TextField

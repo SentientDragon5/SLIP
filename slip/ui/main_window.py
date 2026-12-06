@@ -13,7 +13,8 @@ from slip import __version__
 from slip.ui.tool_options import ToolOptionsBar
 from slip.layers import discover_layer_types, is_menu_creatable, custom_layer
 from slip.core.layer_actions import run_layer_action
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_TEXT_MUTED, BUTTON_STYLE, ICON_BUTTON_STYLE
 from slip.ui.icons import get_icon

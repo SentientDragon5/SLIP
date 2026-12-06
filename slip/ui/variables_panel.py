@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QApplication, QInputDialog, QCheckBox
 )
 from slip.layers.import_layer import ImportLayer
-from slip.core.layer_tree import LayerTree, OutputTexture
+from slip.core.layer_tree import LayerTree
+from slip.core.output_texture import OutputTexture
 from slip.core.image_loader import ImageLoader
 from slip.core.render_spec import RenderSpec
 from slip.core.render_thread import RenderThread

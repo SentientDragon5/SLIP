@@ -1,12 +1,4 @@
-"""
-SLIP Quick-Add Layer Command Palette: VS Code-Style Searchable Dialog (Ctrl+Shift+A).
-Features:
-- Large, prominent search input matching VS Code Ctrl+Shift+P aesthetic
-- Dynamic filtering across all discovered BaseLayer subclasses
-- Results hidden until user begins typing to keep UI clean
-- Keyboard-first interaction (Up/Down navigation, Enter to add first/selected match, Esc to cancel)
-- "Custom (Python)" and "Custom (GLSL)" start a new custom layer from its template
-"""
+"""Quick-add palette (Ctrl+Shift+A): search the layer types and custom layer templates, Enter adds."""
 
 from dataclasses import dataclass
 

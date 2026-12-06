@@ -1,5 +1,4 @@
-// What a layer shows outside its frame; mirrors WRAP_MODES and wrap_coordinates
-// (slip/layers/transform_layer.py, slip/layers/procedural_layer.py).
+// What a layer shows outside its frame: the WRAP_MODES of slip/layers/transform_layer.py.
 const int WRAP_CLIP = 0;       // nothing outside the frame
 const int WRAP_REPEAT = 1;     // the frame tiles
 const int WRAP_MIRROR = 2;     // the frame tiles, every other copy flipped (ping-pong)

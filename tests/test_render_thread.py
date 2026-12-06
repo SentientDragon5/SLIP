@@ -7,12 +7,10 @@ delivery is exercised exactly as in the app.
 import time
 
 import numpy as np
-import pytest
 
 from helpers import BLUE, GREEN, image_array, make_solid_image, RED, render
 from slip.core.render_spec import RenderSpec
 from slip.core.render_thread import RenderThread
-from slip.layers.exposure_layer import ExposureLayer
 from slip.layers.import_layer import ImportLayer
 
 

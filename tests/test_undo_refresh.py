@@ -5,7 +5,6 @@ previews after Ctrl+Z).
 """
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
 from helpers import BLUE, GREEN, make_solid_image
 from slip.layers.exposure_layer import ExposureLayer
