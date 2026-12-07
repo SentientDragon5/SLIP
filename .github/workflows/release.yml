@@ -26,7 +26,7 @@ jobs:
             app: builds/slip.exe
           - os: ubuntu-22.04  # the oldest supported runner: the binary needs this glibc or newer
             app: builds/slip
-          - os: macos-14      # Apple silicon
+          - os: macos-15
             app: builds/SLIP.app/Contents/MacOS/slip
     runs-on: ${{ matrix.os }}
     steps:
