@@ -70,8 +70,7 @@ Float / Int / Bool / Color variables and `$name` field bindings done (history 26
 Done (uncommitted): spec bundles the shaders and the app icon (`examples/icon/icon.ico`) and copies `examples/cliff` and `examples/icon` beside the exe, hidden imports pruned, version in title bar and Help > About, README rewritten, API-key help box in the chat setup, key-leak test, model IDs checked.
 - [ ] Build (`make build`) and smoke test `builds/slip.exe`: the status bar names the GPU, and with Preferences > Renderer > Force software rendering it names Mesa "(software)" after a restart; the window and exe show the icon, Cliff Example and Icon Example open from the welcome screen, the chat panel opens, Export writes a file, `slip.exe --export examples\icon\project.slip` rerenders the icon (examples/icon/README.md).
 - [ ] Decide the release version (`slip/__init__.py` is `0.1.0`).
-- [ ] Add a release section to `history.md`, tag, attach the `make release` zip to a GitHub release.
-- [ ] `make release`: zip `slip.exe`, `examples/`, `README.md` and `credits.md` as `SLIP-<version>-win64.zip` for the GitHub release (leave out exported files such as the 12 MB `examples/cliff/cliff.png`).
+- [ ] Add a release section to `history.md`, tag, attach the `make build` zip (`builds/SLIP-<version>-win64.zip`) to a GitHub release.
 
 ## 12. Graph and tri-modal sync
 - [ ] Node graph editor as an equal view of the compositing topology, synced both ways with Hierarchy and Code.

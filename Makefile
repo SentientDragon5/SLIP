@@ -12,7 +12,7 @@ help:
 	@echo   make run        Launch SLIP from source
 	@echo   make test       Run the tests on the default OpenGL renderer
 	@echo   make test-software  Run the tests on Mesa llvmpipe (software OpenGL)
-	@echo   make build      Build standalone executable using PyInstaller
+	@echo   make build      Build slip.exe, the examples beside it and the release zip
 	@echo   make clean      Remove temporary build files and pycache
 	@echo   make clean-all  Remove all build outputs including the builds directory
 	@echo.
