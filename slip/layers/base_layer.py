@@ -1,11 +1,10 @@
 import os
 from dataclasses import replace
-import time
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor
 
 from slip.layers.blend import BLEND_MODES
-from slip.layers.properties import Action, Prop
+from slip.layers.properties import Action, Preset, Prop
 
 
 # Properties every layer has, handled by BaseLayer itself.
@@ -20,26 +19,24 @@ COMMON_PROPERTIES = (
 )
 
 
-def get_unique_layer_name(candidate_name: str, existing_names: list[str], max_attempts: int = 10000) -> str:
-    """Generate a unique layer name with safe upper-bound escape condition.
-    1st: 'Exposure'
-    2nd: 'Exposure 1'
-    3rd: 'Exposure 2'
-    """
+def get_unique_layer_name(candidate_name: str, existing_names: list[str]) -> str:
+    """`candidate_name`, or the next free number after it when taken: 'Exposure' -> 'Exposure 1',
+    'Arm 1' -> 'Arm 2' (a trailing number counts up instead of gaining another), 'photo.png' -> 'photo 1.png'."""
     if candidate_name not in existing_names:
         return candidate_name
 
     base, ext = os.path.splitext(candidate_name)
     if not ext or len(ext) > 5:
-        base = candidate_name
-        ext = ""
-
-    for counter in range(1, max_attempts + 1):
-        new_name = f"{base} {counter}{ext}"
-        if new_name not in existing_names:
-            return new_name
-
-    return f"{base}_{int(time.time())}{ext}"
+        base, ext = candidate_name, ""
+    stem, _, number = base.rpartition(" ")
+    if stem and number.isdigit():
+        base, counter = stem, int(number) + 1
+    else:
+        counter = 1
+    taken = set(existing_names)
+    while f"{base} {counter}{ext}" in taken:
+        counter += 1
+    return f"{base} {counter}{ext}"
 
 
 BINDINGS_KEY = "$bindings"  # resolved layer dicts carry their variable bindings here (slip.core.variables)
@@ -150,6 +147,13 @@ class BaseLayer(QObject):
     # Operations computed from the image below (see slip.layers.properties.Action).
     # Unlike PROPERTIES, a subclass's ACTIONS replace its parent's.
     ACTIONS: tuple[Action, ...] = ()
+    # Named starting points offered by the quick-add palette (slip.layers.properties.Preset); not inherited.
+    PRESETS: tuple[Preset, ...] = ()
+
+    @classmethod
+    def from_preset(cls, preset: Preset) -> "BaseLayer":
+        """A new layer named after `preset`, with its values."""
+        return cls.from_dict({"name": preset.name, **preset.values})
 
     def set_opacity(self, op: float):
         self.opacity = max(0.0, min(1.0, float(op)))

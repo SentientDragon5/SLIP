@@ -1,7 +1,7 @@
 """
-SLIP Tool Options Bar: along the top of the canvas, the selected layer's canvas
-tools (from its CANVAS_TOOLS) and the active tool's settings. Empty when no
-layer is selected; nothing here names a concrete tool.
+SLIP Tool Options Bar: along the top of the canvas, the canvas tools, the selected
+layer's (its CANVAS_TOOLS) and the active tool's settings. Empty when no
+output is open; nothing here names a concrete tool.
 """
 
 from PySide6.QtCore import QSize, Qt

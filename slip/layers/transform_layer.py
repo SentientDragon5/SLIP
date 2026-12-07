@@ -8,7 +8,6 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QImage, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer
-from slip.ui.canvas_tools import CanvasTool
 from slip.ui.field_editors import DraggableDoubleSpinBox, Vector2Edit
 from slip.ui.inspector_widgets import (
     FieldOverride, inspector_header, inspector_property_rows, inspector_row, make_bindable, make_vector_bindable,
@@ -22,18 +21,9 @@ WRAP_MODES = ("Clip", "Repeat", "Mirror")  # outside the frame; the order is the
 
 
 
-class MoveTool(CanvasTool):
-    """Move, scale and rotate the selected layer with the transform gizmo (the canvas
-    handles the mouse)."""
-
-    NAME, LABEL, SHORTCUT = "move", "Move", "V"
-    ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>'
-    TAKES_INPUT = False
-
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
     PAIR_FIELDS = {"position": ("x", "y"), "scale": ("scale_x", "scale_y")}
-    CANVAS_TOOLS = (MoveTool,)
     PROPERTIES = (
         Prop("x", "float", 0.0, "Horizontal offset in pixels; written as position: [x, y].", suffix=" px"),
         Prop("y", "float", 0.0, "Vertical offset in pixels; written as position: [x, y].", suffix=" px"),
@@ -88,6 +78,27 @@ class TransformLayer(BaseLayer):
         """Set the frame to whole pixels (the canvas handles); what the content does with it is
         the layer's: an image resamples, a shape regenerates, text wraps at the width."""
         self.width, self.height = int(width), int(height)
+
+    def resize_box(self, initial_frame: tuple[float, float], initial_scale: tuple[float, float],
+                   factor_x: float, factor_y: float) -> tuple[float, float]:
+        """Make the box the initial one times the factors: through the frame (width / height,
+        so content stays sharp) when the layer owns it, else through scale. An axis stretched
+        between anchors has no frame size of its own, so there scale multiplies the span.
+        Returns the factors applied (frames are whole pixels)."""
+        init_sx, init_sy = initial_scale
+        if not self.FRAME_RESIZABLE:
+            self.set_scale(round(init_sx * factor_x, 3), round(init_sy * factor_y, 3))
+            return factor_x, factor_y
+        frame_w, frame_h = initial_frame
+        stretched_x = self.anchor_min[0] != self.anchor_max[0]
+        stretched_y = self.anchor_min[1] != self.anchor_max[1]
+        new_frame_w = frame_w if stretched_x else max(1, round(frame_w * factor_x))
+        new_frame_h = frame_h if stretched_y else max(1, round(frame_h * factor_y))
+        self.resize_frame(new_frame_w, new_frame_h)
+        self.set_scale(round(init_sx * factor_x, 3) if stretched_x else init_sx,
+                       round(init_sy * factor_y, 3) if stretched_y else init_sy)
+        return (factor_x if stretched_x or not frame_w else new_frame_w / frame_w,
+                factor_y if stretched_y or not frame_h else new_frame_h / frame_h)
 
     def content_rect(self, parent_w: float, parent_h: float) -> QRectF:
         """Area of the local frame that holds content (the gizmo box and snap edges)."""

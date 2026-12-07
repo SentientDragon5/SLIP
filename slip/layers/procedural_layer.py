@@ -72,7 +72,9 @@ class ProceduralLayer(TransformLayer):
         layout.addWidget(inspector_header(self.LAYER_TYPE))
 
         # Size: 0 follows the parent frame; the fields show the resolved size.
-        size_edit = Vector2Edit(suffix=" px", single_step=1.0, min_val=0.0, max_val=16384.0, x_label="W", y_label="H")
+        size_edit = Vector2Edit(suffix=" px", single_step=1.0, has_link=True, min_val=0.0, max_val=16384.0,
+                                x_label="W", y_label="H")
+        size_edit.set_locked(self.width > 0 and self.height > 0)  # an axis following the canvas (0) cannot keep a ratio
         def reset_size():
             self.width = self.height = 0
             self.clear_override("size")

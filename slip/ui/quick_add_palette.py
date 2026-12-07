@@ -1,4 +1,5 @@
-"""Quick-add palette (Ctrl+Shift+A): search the layer types and custom layer templates, Enter adds."""
+"""Quick-add palette (Ctrl+Shift+A): search the layer types, their presets (Circle, Star...) and custom
+layer templates, Enter adds."""
 
 from dataclasses import dataclass
 
@@ -82,6 +83,19 @@ def layer_entry(layer_cls) -> PaletteEntry:
         f"{layer_cls.__name__} {getattr(layer_cls, 'LAYER_TYPE', '')}".lower(),
         add,
     )
+
+
+def preset_entries(layer_cls) -> list[PaletteEntry]:
+    """One row per preset of the class: Enter adds the layer named and set up as the preset."""
+    category = layer_cls.MENU_LABEL.replace("&", "").strip()
+
+    def adder(preset):
+        return lambda main_window: main_window.add_layer(layer_cls.from_preset(preset))
+
+    return [PaletteEntry(preset.name, category, layer_cls,
+                         f"{preset.name} {layer_cls.__name__} {getattr(layer_cls, 'LAYER_TYPE', '')}".lower(),
+                         adder(preset))
+            for preset in layer_cls.PRESETS]
 
 
 # New custom layers from slip/templates/, Python first: Enter on "custom" picks it.
@@ -189,7 +203,9 @@ class QuickAddCommandPalette(QDialog):
             self.adjustSize()
             return
 
-        entries = [*CUSTOM_ENTRIES, *(layer_entry(cls) for cls in discover_layer_types() if is_menu_creatable(cls))]
+        layer_classes = [cls for cls in discover_layer_types() if is_menu_creatable(cls)]
+        entries = [*CUSTOM_ENTRIES, *(layer_entry(cls) for cls in layer_classes),
+                   *(entry for cls in layer_classes for entry in preset_entries(cls))]
         matches = [(score, entry) for entry in entries if (score := entry_score(query, entry)) > 0]
         matches.sort(key=lambda match: match[0], reverse=True)  # stable: ties keep the order above
 

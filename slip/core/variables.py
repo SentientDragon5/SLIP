@@ -116,6 +116,17 @@ def field_references(key: str, value) -> list[tuple[str, str]]:
     return [(key, name)] if name is not None else []
 
 
+def variable_for_field(spec: Prop, value) -> tuple[str, object]:
+    """(variable kind, value) for a new variable made from a field holding `value`: the kind that
+    field binds to first (a dropdown gives an Int: its choice's index)."""
+    if spec.kind not in _BINDS_TO:
+        raise ValueError(f"A {spec.kind} field cannot reference a variable")
+    kind = _BINDS_TO[spec.kind][0]
+    if spec.kind == "choice":
+        value = tuple(spec.choices).index(value)
+    return kind, normalized_value(kind, value)
+
+
 def field_value(spec: Prop, value):
     """A variable's value as the field `spec` stores it in YAML: numbers clamped to the field's
     range (one variable can drive fields with different ranges), an Int index picking a choice."""

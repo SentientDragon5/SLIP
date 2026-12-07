@@ -603,7 +603,7 @@ class TransformGizmoItem(QGraphicsItem):
                         new_h = snapped_h
 
             if w0 > 0 and h0 > 0:
-                factor_x, factor_y = self._resize(new_w / w0, new_h / h0)
+                factor_x, factor_y = self.layer.resize_box(self._initial_frame, self._initial_scale, new_w / w0, new_h / h0)
                 # The box grows around the pivot, so the fixed point would move from
                 # `fixed` to `fixed * factor`; shift the position to put it back.
                 shift_x = fixed.x() * (1.0 - factor_x)
@@ -620,27 +620,6 @@ class TransformGizmoItem(QGraphicsItem):
         if hasattr(self.canvas_view, "crop_overlay"):
             self.canvas_view.crop_overlay.update_overlay()
         event.accept()
-
-    def _resize(self, factor_x: float, factor_y: float) -> tuple[float, float]:
-        """Grow the layer's box by the factors: its frame (width / height, so content stays
-        sharp) when the layer owns it, else its scale. An axis stretched between anchors
-        has no frame size of its own, so there scale multiplies the span. Returns the
-        factors applied (frames are whole pixels)."""
-        layer = self.layer
-        init_sx, init_sy = self._initial_scale
-        if not layer.FRAME_RESIZABLE:
-            layer.set_scale(round(init_sx * factor_x, 3), round(init_sy * factor_y, 3))
-            return factor_x, factor_y
-        frame_w, frame_h = self._initial_frame
-        stretched_x = layer.anchor_min[0] != layer.anchor_max[0]
-        stretched_y = layer.anchor_min[1] != layer.anchor_max[1]
-        new_frame_w = frame_w if stretched_x else max(1, round(frame_w * factor_x))
-        new_frame_h = frame_h if stretched_y else max(1, round(frame_h * factor_y))
-        layer.resize_frame(new_frame_w, new_frame_h)
-        layer.set_scale(round(init_sx * factor_x, 3) if stretched_x else init_sx,
-                        round(init_sy * factor_y, 3) if stretched_y else init_sy)
-        return (factor_x if stretched_x else new_frame_w / frame_w,
-                factor_y if stretched_y else new_frame_h / frame_h)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self._active_mode != self.MODE_NONE:

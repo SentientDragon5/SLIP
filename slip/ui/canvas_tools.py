@@ -1,18 +1,24 @@
 """
-SLIP Canvas Tools: the tools a selected layer offers on the canvas.
+SLIP Canvas Tools: the tools on the canvas toolbar.
 
-A layer class lists its tools in `CANVAS_TOOLS` (merged along its bases, parents
-first, like PROPERTIES), and each tool lives in the module of the layer that
-offers it: TransformLayer offers Move, the draw module adds Brush, Eraser, Line
-and Fill. With no layer selected there are no tools. The tool options bar and
-the canvas only talk to `CanvasToolController`; nothing names a concrete tool.
+The canvas hands the controller its own tools (Select, Move, Rotate, Scale, Move
+Pivot in `transform_tools.py`), always offered, and the selected layer adds its
+`CANVAS_TOOLS` after them (merged along its bases, parents first, like PROPERTIES);
+each layer tool lives in its layer's module, e.g. the draw module's Brush, Eraser,
+Line and Fill. The tool options bar and the canvas only talk to
+`CanvasToolController`; nothing here names a concrete tool.
 
 Tools that share settings (the draw tools' brush size and colors) name the same
 `ToolSettings` class in `SETTINGS`; the controller keeps one instance of it,
 whose `options_widget` the tool options bar shows beside the tool buttons.
+
+A tool with MODAL set starts a transform that follows the mouse when its shortcut
+is pressed with something selected: click or Enter confirms, Esc or right-click
+cancels (Blender's G / R / S).
 """
 
 from PySide6.QtCore import QObject, QPointF, Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QWidget
 
 from slip.ui.context_hints import CANVAS_HINTS, show_hints
@@ -37,14 +43,17 @@ class ToolSettings(QObject):
 
 
 class CanvasTool:
-    """One canvas tool. Mouse methods run only for tools with TAKES_INPUT."""
+    """One canvas tool; the canvas sends it the left mouse button."""
 
     NAME = ""
     LABEL = ""
     SHORTCUT = ""        # a single key, active while the canvas has focus
     ICON_SVG = ""        # Lucide-style template with {color}
     HINTS: tuple = ()    # (keys, action) pairs shown while hovering the canvas
-    TAKES_INPUT = True   # False: the canvas handles the mouse (gizmo, selection), e.g. Move
+    NEEDS_LAYER = True   # works on the selected layer, which must be visible (paint tools)
+    SHOWS_GIZMO = False  # the transform gizmo stays up (and takes the presses on its handles)
+    CURSOR = Qt.CrossCursor
+    MODAL = False        # its shortcut also starts follow_mouse() (G / R / S)
     TOGGLES_BACK = False  # its shortcut pressed again returns to the previous tool (the eraser)
     SETTINGS: type[ToolSettings] | None = None
 
@@ -52,8 +61,17 @@ class CanvasTool:
         self.controller = controller
         self.settings = controller.settings_for(self.SETTINGS) if self.SETTINGS else None
 
+    def wants_press(self, scene_pos: QPointF, modifiers) -> bool:
+        """False leaves the press to the canvas items (the gizmo's handles)."""
+        return True
+
     def press(self, layer, scene_pos: QPointF, modifiers):
         pass
+
+    def follow_mouse(self, doc_point: QPointF):
+        """For MODAL tools: a change that follows the mouse from doc_point (with follow(doc_point,
+        modifiers), cancel() and label()), or None when there is nothing to change."""
+        return None
 
     def move(self, layer, scene_pos: QPointF, buttons, dragging: bool):
         pass
@@ -66,18 +84,22 @@ class CanvasTool:
 
 
 class CanvasToolController(QObject):
-    """The selected layer's tools, the active one, and the canvas input routed to it."""
+    """The canvas's tools and the selected layer's, the active one, and the canvas input routed to it."""
 
     changed = Signal()  # the offered tools or the active tool changed
 
-    def __init__(self, canvas):
+    def __init__(self, canvas, canvas_tools: tuple = ()):
         super().__init__(canvas)
         self.canvas = canvas
+        self.canvas_tool_classes = tuple(canvas_tools)
         self.tool: CanvasTool | None = None
         self.previous_tool_name = ""
+        self.selecting_on_canvas = False  # a canvas click picks a layer: keep the tool
+        self.modal = None  # the transform following the mouse after G / R / S
         self._tools_by_class: dict[type, CanvasTool] = {}
         self._settings_by_class: dict[type, ToolSettings] = {}
-        self._dragging_layer = None
+        self._dragging = False
+        self._layer_class = None
 
     def settings_for(self, settings_class: type[ToolSettings]) -> ToolSettings:
         if settings_class not in self._settings_by_class:
@@ -85,14 +107,17 @@ class CanvasToolController(QObject):
         return self._settings_by_class[settings_class]
 
     def layer(self):
-        return self.canvas.gizmo.layer
+        tree = self.canvas.layer_tree
+        return tree.primary_layer if tree is not None and tree.active_output is not None else None
 
     def tools(self) -> list[CanvasTool]:
-        """The selected layer's tools, in its classes' order."""
-        layer = self.layer()
-        if layer is None:
+        """The canvas's tools, then the selected layer's, in its classes' order."""
+        tree = self.canvas.layer_tree
+        if tree is None or tree.active_output is None:
             return []
-        return [self._tool(tool_class) for tool_class in type(layer).canvas_tools()]
+        layer = self.layer()
+        layer_tools = [tool for tool in type(layer).canvas_tools() if tool not in self.canvas_tool_classes] if layer else []
+        return [self._tool(tool_class) for tool_class in (*self.canvas_tool_classes, *layer_tools)]
 
     def _tool(self, tool_class: type[CanvasTool]) -> CanvasTool:
         if tool_class not in self._tools_by_class:
@@ -100,10 +125,10 @@ class CanvasToolController(QObject):
         return self._tools_by_class[tool_class]
 
     def set_tool(self, name: str):
-        """Activate one of the selected layer's tools by NAME."""
+        """Activate one of the offered tools by NAME."""
         tool = next((tool for tool in self.tools() if tool.NAME == name), None)
         if tool is None:
-            raise ValueError(f"The selected layer offers no tool {name!r}")
+            raise ValueError(f"No canvas tool {name!r} is offered")
         if tool is self.tool and tool.TOGGLES_BACK and self.previous_tool_name:
             return self.set_tool(self.previous_tool_name)
         if tool is not self.tool:
@@ -112,51 +137,67 @@ class CanvasToolController(QObject):
             self.refresh()
 
     def refresh(self):
-        """Selection or tool changed: keep the tool if the layer still offers it, else the layer's
-        own first tool; suspend the gizmo while a tool takes the mouse; show its hints."""
+        """Selection or tool changed. A newly selected layer with tools of its own starts on its first
+        (a draw layer on the brush) unless a canvas click picked it; a tool no longer offered falls
+        back to the first canvas tool. Shows the gizmo only for tools that keep it, and the hints."""
+        self.cancel_modal()
         tools = self.tools()
+        layer = self.layer()
+        layer_class = type(layer) if layer is not None else None
+        if layer_class is not self._layer_class:
+            self._layer_class = layer_class
+            own_first = _own_first_tool(layer_class) if layer_class else None
+            if own_first and not self.selecting_on_canvas and own_first not in self.canvas_tool_classes:
+                self.previous_tool_name, self.tool = "", self._tool(own_first)
         if self.tool not in tools:
             self.previous_tool_name = ""
-            first = _own_first_tool(type(self.layer())) if self.layer() is not None else None
-            self.tool = self._tool(first) if first else None
-        taking_input = self.taking_input()
-        self.canvas.gizmo.set_suspended(taking_input)
-        self.canvas.viewport().setCursor(Qt.CrossCursor if taking_input else Qt.ArrowCursor)
-        if not taking_input and self.tool is not None:
-            self.tool.leave()
+            self.tool = tools[0] if tools else None
+        self.canvas.gizmo.set_suspended(not (self.tool and self.tool.SHOWS_GIZMO))
+        self.canvas.viewport().setCursor(self.tool.CURSOR if self.taking_input() else Qt.ArrowCursor)
+        self.canvas.update_selection_overlays()
         if self.canvas.underMouse():
             self.show_hints()
         self.changed.emit()
 
     def taking_input(self) -> bool:
-        """True while the active tool handles the mouse on a visible layer."""
+        """True while the active tool can take the mouse (a layer tool needs its layer visible)."""
+        if self.tool is None:
+            return False
+        if not self.tool.NEEDS_LAYER:
+            return True
         layer = self.layer()
-        return self.tool is not None and self.tool.TAKES_INPUT and layer is not None and layer.visible
+        return layer is not None and layer.visible
 
     def show_hints(self):
-        show_hints(self.tool.HINTS if self.taking_input() else CANVAS_HINTS)
+        if self.modal is not None:
+            show_hints(_MODAL_HINTS)
+        else:
+            show_hints(self.tool.HINTS if self.taking_input() else CANVAS_HINTS)
 
     # Canvas input; each returns True when the tool used the event.
 
     def press(self, scene_pos: QPointF, modifiers) -> bool:
-        if not self.taking_input():
+        if not self.taking_input() or not self.tool.wants_press(scene_pos, modifiers):
             return False
-        self._dragging_layer = self.layer()
-        self.tool.press(self._dragging_layer, scene_pos, modifiers)
+        self._dragging = True
+        self.tool.press(self.layer(), scene_pos, modifiers)
         return True
 
     def move(self, scene_pos: QPointF, buttons) -> bool:
-        layer = self._dragging_layer or (self.layer() if self.taking_input() else None)
-        if layer is None:
+        if self.modal is not None:
+            self.modal.follow(self.canvas.scene_to_document(scene_pos), QGuiApplication.keyboardModifiers())
+            self.canvas.update_selection_overlays()
+            return True
+        if not self._dragging and not (self.taking_input() and self.tool.NEEDS_LAYER):
             return False
-        self.tool.move(layer, scene_pos, buttons, self._dragging_layer is not None)
+        self.tool.move(self.layer(), scene_pos, buttons, self._dragging)
         return True
 
     def release(self) -> bool:
-        if self._dragging_layer is None:
+        if not self._dragging:
             return False
-        layer, self._dragging_layer = self._dragging_layer, None
-        self.tool.release(layer)
+        self._dragging = False
+        self.tool.release(self.layer())
         return True
 
     def leave(self):
@@ -164,12 +205,68 @@ class CanvasToolController(QObject):
             self.tool.leave()
 
     def key(self, key: int) -> bool:
-        """Tool shortcuts and the active tool's settings keys (only while the canvas has focus)."""
+        """Tool shortcuts, the transform following the mouse, and the active tool's settings keys
+        (only while the canvas has focus)."""
+        if self.modal is not None and key in (Qt.Key_Return, Qt.Key_Enter):
+            self.confirm_modal()
+            return True
+        if self.modal is not None and key == Qt.Key_Escape:
+            self.cancel_modal()
+            return True
         for tool in self.tools():
             if tool.SHORTCUT and key == getattr(Qt, f"Key_{tool.SHORTCUT}"):
                 self.set_tool(tool.NAME)
+                if tool.MODAL:
+                    self.start_modal(self.canvas.cursor_scene_pos())
                 return True
         return bool(self.tool and self.tool.settings and self.tool.settings.key(key))
+
+    def button(self, button) -> bool:
+        """While a transform follows the mouse, a left click confirms it and a right click cancels it."""
+        if self.modal is None:
+            return False
+        if button == Qt.LeftButton:
+            self.confirm_modal()
+        else:
+            self.cancel_modal()
+        return True
+
+    # The transform following the mouse (G / R / S).
+
+    def start_modal(self, scene_pos: QPointF) -> bool:
+        """The active tool's change follows the mouse from scene_pos; False with nothing to change."""
+        self.cancel_modal()
+        self.modal = self.tool.follow_mouse(self.canvas.scene_to_document(scene_pos)) if self.tool else None
+        if self.modal is None:
+            return False
+        self.show_hints()
+        return True
+
+    def confirm_modal(self):
+        modal, self.modal = self.modal, None
+        if modal is not None:
+            self.finish_transform(modal.label())
+            self.show_hints()
+
+    def cancel_modal(self):
+        modal, self.modal = self.modal, None
+        if modal is not None:
+            modal.cancel()
+            self.canvas.update_selection_overlays()
+            self.show_hints()
+
+    def finish_transform(self, label: str):
+        """A transform of the selection is done: one undo step, the final render, the inspector."""
+        self.canvas.update_selection_overlays()
+        self.canvas.render_composite(immediate=True)
+        window = self.canvas.window()
+        if hasattr(window, "commit_undo"):
+            window.commit_undo(label)
+        if hasattr(window, "inspector"):
+            window.inspector.refresh()
+
+
+_MODAL_HINTS = (("LMB", "Confirm"), ("Enter", "Confirm"), ("Esc", "Cancel"), ("RMB", "Cancel"))
 
 
 def _own_first_tool(layer_class) -> type[CanvasTool] | None:

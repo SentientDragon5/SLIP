@@ -4,7 +4,7 @@ SLIP Rect Layer: a filled rectangle with beveled corners (flat cuts to rounded).
 
 
 from slip.layers.filled_shape_layer import FilledShapeLayer
-from slip.layers.properties import Prop
+from slip.layers.properties import Preset, Prop
 
 CORNERS = ("top_left", "top_right", "bottom_left", "bottom_right")  # reading order: the inspector grid
 MAX_BEVEL_SEGMENTS = 64  # loop bound in shaders/rect.frag
@@ -33,6 +33,12 @@ class RectLayer(FilledShapeLayer):
     YAML_FIELDS = (
         Prop("bevel", "float", 0.0, "Shorthand for all four corner bevels at once (written when they are equal).",
              min=0.0, max=10000.0, step=1.0, suffix=" px"),
+    )
+
+    PRESETS = (
+        Preset("Square", {"size": [256, 256]}),
+        Preset("Rounded Rect", {"size": [320, 200], "bevel": 32, "bevel_segments": 8}),
+        Preset("Pill", {"size": [320, 120], "bevel": 60, "bevel_segments": 12}),
     )
 
     def __init__(self, name: str = "Rect"):

@@ -83,6 +83,15 @@ class GroupLayer(TransformLayer):
 
         return widget
 
+    def descendants(self) -> list[BaseLayer]:
+        """Every layer inside this group, nested groups' children included, top first."""
+        found = []
+        for child in self.layers:
+            found.append(child)
+            if isinstance(child, GroupLayer):
+                found.extend(child.descendants())
+        return found
+
     def clone(self) -> "GroupLayer":
         new_l = super().clone()
         new_l.is_expanded = self.is_expanded

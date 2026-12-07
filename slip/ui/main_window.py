@@ -666,6 +666,7 @@ class SlipMainWindow(QMainWindow):
         self.act_cut = self.edit_menu.addAction("Cu&t", lambda: self.layer_hierarchy.cut_selection(), "Ctrl+X")
         self.act_copy = self.edit_menu.addAction("&Copy", lambda: self.layer_hierarchy.copy_selection(), "Ctrl+C")
         self.act_paste = self.edit_menu.addAction("&Paste", lambda: self.layer_hierarchy.paste(), "Ctrl+V")
+        self.act_duplicate = self.edit_menu.addAction("&Duplicate", lambda: self.layer_hierarchy.duplicate_selection(), "Ctrl+D")
 
         # Add Layer popup action (Ctrl+Shift+A)
         self.act_add_layer = self.edit_menu.addAction("&Add Layer...", self._popup_add_layer_menu, "Ctrl+Shift+A")

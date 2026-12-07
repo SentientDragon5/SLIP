@@ -22,6 +22,15 @@ def _is_number(value) -> bool:
 
 
 @dataclass(frozen=True)
+class Preset:
+    """A named starting point for a new layer, declared in the class's PRESETS: typing its name
+    in the quick-add palette adds the layer with that name and these YAML values."""
+
+    name: str
+    values: dict
+
+
+@dataclass(frozen=True)
 class Action:
     """An algorithmic operation a layer offers, declared once in the class's ACTIONS.
 

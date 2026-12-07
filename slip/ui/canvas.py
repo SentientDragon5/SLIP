@@ -1,7 +1,7 @@
 import os
 import sys
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
-from PySide6.QtGui import QColor, QPixmap, QImage, QBrush, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QPixmap, QImage, QBrush, QPainter, QPen
 from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 )
@@ -11,6 +11,7 @@ from slip.core.render_thread import RenderThread
 from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
+from slip.ui.transform_tools import TRANSFORM_TOOLS, SelectionOutlineItem
 from slip.ui.context_hints import show_hints
 from slip.ui.canvas_tools import CanvasToolController
 from slip.ui.crop_overlay import CropOverlayItem
@@ -267,8 +268,11 @@ class CanvasView(QGraphicsView):
         self.gizmo = TransformGizmoItem(self)
         self.scene().addItem(self.gizmo)
 
-        # The selected layer's canvas tools (its CANVAS_TOOLS) and the input routed to them.
-        self.tools = CanvasToolController(self)
+        self.selection_outline = SelectionOutlineItem(self)
+        self.scene().addItem(self.selection_outline)
+
+        # The canvas's own tools, the selected layer's (its CANVAS_TOOLS), and the input routed to them.
+        self.tools = CanvasToolController(self, TRANSFORM_TOOLS)
         self.setMouseTracking(True)
 
         # Decoupled Asynchronous Compositing Pipeline (persistent render thread)
@@ -319,6 +323,19 @@ class CanvasView(QGraphicsView):
         self.horizontal_ruler.update()
         self.vertical_ruler.update()
 
+    def scene_to_document(self, scene_pos: QPointF) -> QPointF:
+        """Scene coordinates (origin at the canvas center) -> document pixels."""
+        return scene_pos + QPointF(self.layer_tree.width / 2.0, self.layer_tree.height / 2.0)
+
+    def cursor_scene_pos(self) -> QPointF:
+        return self.mapToScene(self.viewport().mapFromGlobal(QCursor.pos()))
+
+    def update_selection_overlays(self):
+        """The gizmo and the selection outlines follow the selected layers."""
+        if self.gizmo.layer is not None:
+            self.gizmo.update_geometry()
+        self.selection_outline.sync()
+
     def get_zoom_factor(self) -> float:
         """Get the current viewport scale factor for zoom-adaptive thresholds."""
         return max(0.001, abs(self.transform().m11()))
@@ -366,7 +383,7 @@ class CanvasView(QGraphicsView):
         self._update_empty_state()
 
     def _on_selection_changed(self, selected: list):
-        target = selected[0] if selected else None
+        target = selected[0] if len(selected) == 1 else None  # several: outlines, no gizmo
         if hasattr(self, "snap_indicator"):
             self.snap_indicator.clear()
         self.gizmo.set_target_layer(target)
@@ -387,10 +404,12 @@ class CanvasView(QGraphicsView):
                 self.gizmo.set_target_layer(None)
             else:
                 self.gizmo.update_geometry()
+        self.selection_outline.sync()
 
     def _on_node_changed(self, node=None):
         if self.gizmo.layer and (node is None or node == self.gizmo.layer):
             self.gizmo.update_geometry()
+        self.selection_outline.sync()
         if hasattr(self, "crop_overlay"):
             self._update_canvas_overlays()
 
@@ -718,6 +737,9 @@ class CanvasView(QGraphicsView):
             self._is_panning = True
             self._pan_start = event.position().toPoint()
             self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        if self.tools.button(event.button()):
             event.accept()
             return
         if event.button() == Qt.LeftButton and self.tools.press(self.mapToScene(event.position().toPoint()), event.modifiers()):

@@ -180,13 +180,19 @@ class FieldBinding(ReferenceField):
         self.set_reference(name)
 
     def _bind(self, name: str):
+        """Bind to $name; a name with no variable yet creates it from the field's current value."""
         window = self.editor.window()
+        creating = window.layer_tree.variable(name) is None
         try:
-            window.layer_tree.bind_field(self.layer, self.path, name)
+            if creating:
+                window.layer_tree.bind_new_variable(self.layer, self.path, name)
+            else:
+                window.layer_tree.bind_field(self.layer, self.path, name)
         except ValueError as error:
             QToolTip.showText(self.editor.mapToGlobal(QPoint(0, self.editor.height())), str(error), self.editor)
             return
-        window.commit_undo(f"Bind {self.layer.name} {self.path} to ${name}")
+        window.commit_undo(f"Create ${name} from {self.layer.name} {self.path}" if creating
+                           else f"Bind {self.layer.name} {self.path} to ${name}")
 
     def _unbind(self):
         window = self.editor.window()

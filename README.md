@@ -60,6 +60,9 @@ make build
 | `.` | Recenter the canvas |
 | `X` / `Delete` | Delete selected layers |
 | `Ctrl+Up` / `Ctrl+Down` | Move the selected layer up / down |
+| `Ctrl+D` | Duplicate the selected layers |
+| `H` | Show / hide the selected layers |
+| `W` / `G` / `R` / `S` (canvas) | Select / Move / Rotate / Scale tool; `G`, `R` and `S` also move, rotate or scale the selection by following the mouse (click or `Enter` confirms, `Esc` or right-click cancels) |
 | `F1` | Layer reference |
 | `Ctrl+Q` | Quit |
 

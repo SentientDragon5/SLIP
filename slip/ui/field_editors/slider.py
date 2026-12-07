@@ -8,6 +8,7 @@ from slip.ui.theme import (
     COLOR_VALUE_FILL, COLOR_TEXT_PRIMARY, COLOR_TEXT_INVERSE,
 )
 from slip.ui.field_editors.scrub import SLIDER_PIXELS_PER_RANGE, fine_factor
+from slip.ui.field_editors.spinbox import trimmed_number
 from slip.ui.wheel_guard import VALUE_EDITOR_PROPERTY
 
 
@@ -194,10 +195,7 @@ class Slider(QWidget):
         p.setFont(QFont("-apple-system, BlinkMacSystemFont, Segoe UI, Roboto", 8, QFont.DemiBold))
         p.setPen(QColor(COLOR_TEXT_INVERSE))
 
-        if self._decimals == 0:
-            val_str = f"{int(round(self._val))}{self._suffix}"
-        else:
-            val_str = f"{self._val:.{self._decimals}f}{self._suffix}"
+        val_str = f"{trimmed_number(self._val, self._decimals)}{self._suffix}"
 
         if self._label:
             p.drawText(QRectF(w - 76, 0, 68, h), Qt.AlignRight | Qt.AlignVCenter, val_str)
@@ -249,10 +247,7 @@ class Slider(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
-            if self._decimals == 0:
-                self.line_edit.setText(f"{int(round(self._val))}")
-            else:
-                self.line_edit.setText(f"{self._val:.{self._decimals}f}")
+            self.line_edit.setText(trimmed_number(self._val, self._decimals))
             self.line_edit.show()
             self.line_edit.setFocus()
             self.line_edit.selectAll()

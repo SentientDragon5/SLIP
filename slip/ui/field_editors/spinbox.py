@@ -9,6 +9,17 @@ from PySide6.QtWidgets import QDoubleSpinBox, QSpinBox
 from slip.ui.field_editors.scrub import PIXELS_PER_STEP, COARSE_FACTOR, fine_factor
 
 
+def trimmed_number(value: float, decimals: int, decimal_point: str = ".") -> str:
+    """`value` to `decimals` places without trailing zeros: 12.00 -> '12', 12.50 -> '12.5'.
+    Fields keep their full precision; only the shown text is shorter."""
+    text = f"{value:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if text == "-0":
+        text = "0"
+    return text.replace(".", decimal_point)
+
+
 class ScrubMixin:
     """Mixin providing Blender-style click-and-drag horizontal number scrubbing.
 
@@ -84,9 +95,12 @@ class ScrubMixin:
 
 
 class DraggableDoubleSpinBox(ScrubMixin, QDoubleSpinBox):
-    """QDoubleSpinBox supporting Blender-style click-and-drag scrubbing."""
+    """QDoubleSpinBox supporting Blender-style click-and-drag scrubbing; shows no trailing zeros."""
 
     userEdited = Signal()
+
+    def textFromValue(self, value: float) -> str:
+        return trimmed_number(value, self.decimals(), self.locale().decimalPoint())
 
 
 class DraggableSpinBox(ScrubMixin, QSpinBox):

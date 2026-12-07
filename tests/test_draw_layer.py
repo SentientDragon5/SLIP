@@ -299,21 +299,24 @@ def test_tool_bar_shows_the_selected_layers_tools(painting_window):
     bar, tools = window.tool_options, window.canvas.tools
     shown = lambda: [b.property("tool") for b in bar.tool_buttons.buttons()]
     options = lambda: [w for w in bar._options_by_settings.values() if not w.isHidden()]
-    assert shown() == ["move", "brush", "eraser", "line", "fill"] and len(options()) == 1
+    canvas_tools = ["select", "move", "rotate", "scale", "pivot"]
+    assert shown() == canvas_tools + ["brush", "eraser", "line", "fill"] and len(options()) == 1
 
     rect = window.add_layer(RectLayer())
     window.layer_tree.set_selection([rect], primary=rect)
-    assert shown() == ["move"] and tools.tool.NAME == "move" and options() == []
+    assert shown() == canvas_tools and tools.tool.NAME == "select" and options() == []
 
     adjustment = window.add_layer(ExposureLayer())
     window.layer_tree.set_selection([adjustment], primary=adjustment)
-    assert shown() == [] and tools.tool is None  # no transform: nothing to move
+    assert shown() == canvas_tools  # the canvas tools are always there
 
     window.layer_tree.set_selection([], primary=None)
-    assert shown() == [] and tools.tool is None
+    assert shown() == canvas_tools
     window.canvas.setFocus()
-    QTest.keyClick(window.canvas, Qt.Key_V)  # shortcuts come from the selected layer's tools
-    assert tools.tool is None
+    QTest.keyClick(window.canvas, Qt.Key_B)  # layer tools need their layer selected
+    assert tools.tool.NAME == "select"
+    QTest.keyClick(window.canvas, Qt.Key_G)
+    assert tools.tool.NAME == "move" and tools.modal is None  # nothing selected: nothing follows the mouse
 
     window.layer_tree.set_selection([layer], primary=layer)
     assert tools.tool.NAME == "brush" and len(options()) == 1

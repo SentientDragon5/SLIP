@@ -268,7 +268,7 @@ class LayerTreeWidget(QTreeWidget):
             event.accept()
             return
 
-        if key == Qt.Key_V and mod in (Qt.NoModifier, Qt.KeypadModifier):
+        if key == Qt.Key_H and mod in (Qt.NoModifier, Qt.KeypadModifier):
             self.viewer.toggle_selected_visibility()
             event.accept()
             return
@@ -572,6 +572,15 @@ class LayerHierarchy(QWidget):
         self.layer_tree.remove_layers(self._get_selected_layers())
         self.stateCommitted.emit("Cut Layer")
 
+    def duplicate_selection(self):
+        if not self.layer_tree:
+            return
+        self.layer_tree.set_selection(self._get_selected_layers())
+        duplicates = self.layer_tree.duplicate_selection()
+        if duplicates:
+            self.stateCommitted.emit(f"Duplicate {duplicates[0].name}" if len(duplicates) == 1
+                                     else f"Duplicate {len(duplicates)} Layers")
+
     def paste(self):
         if not self.layer_tree or not self.layer_tree.clipboard:
             return
@@ -728,6 +737,10 @@ class LayerHierarchy(QWidget):
         act_paste.setEnabled(self.has_clipboard())
         act_paste.triggered.connect(self.paste)
 
+        act_duplicate = menu.addAction("Duplicate")
+        act_duplicate.setShortcut(QKeySequence("Ctrl+D"))
+        act_duplicate.triggered.connect(self.duplicate_selection)
+
         menu.addSeparator()
 
         act_up = menu.addAction("Move Up")
@@ -747,7 +760,7 @@ class LayerHierarchy(QWidget):
 
         vis_label = "Hide Selected" if any_visible else "Show Selected"
         act_vis = menu.addAction(vis_label)
-        act_vis.setShortcut(QKeySequence("V"))
+        act_vis.setShortcut(QKeySequence("H"))
         act_vis.triggered.connect(self.toggle_selected_visibility)
 
         menu.addSeparator()

@@ -329,7 +329,9 @@ class TextLayer(TransformLayer):
         text_edit.textChanged.connect(set_text)
         layout.addWidget(text_edit)
 
-        box_edit = Vector2Edit(suffix=" px", single_step=1.0, min_val=0.0, max_val=16384.0, x_label="W", y_label="H")
+        box_edit = Vector2Edit(suffix=" px", single_step=1.0, has_link=True, min_val=0.0, max_val=16384.0,
+                               x_label="W", y_label="H")
+        box_edit.set_locked(self.width > 0 and self.height > 0)  # an axis fitting the text (0) cannot keep a ratio
         def reset_box():
             set_box(0, 0)
             self.clear_override("box")

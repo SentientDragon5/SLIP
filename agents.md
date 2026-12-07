@@ -37,7 +37,7 @@ Don't build the application unless directly told to.
   - Support horizontal mouse-locked click-and-drag scrubbing.
 
 ### **Where to check for field styling (before adding a control)**
-- Reuse `slip/ui/field_editors/`: `Vector2Edit` for ANY paired W/H or X/Y (red X, green Y, aspect link), `Slider` for normalized floats, `DraggableDoubleSpinBox` for single numbers. Never hand-roll two spinboxes for dimensions.
+- Reuse `slip/ui/field_editors/`: `Vector2Edit` for ANY paired W/H or X/Y (red X, green Y, aspect link; every W/H pair has `has_link=True`), `Slider` for normalized floats, `DraggableDoubleSpinBox` for single numbers. Never hand-roll two spinboxes for dimensions.
 - Wrap rows with `inspector_row()` / `make_reset_btn()` from `slip/ui/inspector_widgets.py`. Every editable field needs a defined default and a reset arrow shown ONLY while it is overridden (generated defaults count, e.g. Crop's document-frame size).
 - Overrides: any user edit of a field (typing and committing, a finished scrub or drag, picking a choice even the current one, a checkbox click, a color pick) marks it; the editors report it with `userEdited`, and rows wire it with `FieldOverride(owner, key)` + `track_override()` / `reset_field()`. A layer keeps edited YAML keys in `overridden_fields` and writes them even at their default; preferences and text styles store an edited value the same way. Programmatic value changes never mark a field.
 - The mouse wheel never changes a field's value: `slip/ui/wheel_guard.py` (installed on the app) keeps wheel events from spin boxes, combo boxes, sliders and widgets with the `slip_value_editor` property and marks them ignored, so Qt propagates them to the panel's scroll area. Never override `wheelEvent` per widget.
@@ -76,9 +76,10 @@ Don't build the application unless directly told to.
 - Layers declare their registration metadata (`LAYER_TYPE`, `CLI_FLAG`, `MENU_PARENT`, `MENU_LABEL`, `FILE_EXTENSIONS`).
 - `discover_layer_types()` dynamically scans and populates menu items and CLI flags.
 
-### **Canvas Tools Belong to Layers**
-- A layer class lists its tools in `CANVAS_TOOLS` (`CanvasTool` subclasses from `slip/ui/canvas_tools.py`), merged along its bases; each tool lives in its layer's module (Move in `transform_layer.py`, paint tools in `slip/layers/draw/`). No layer selected, no tools.
-- The canvas and tool options bar only talk to `CanvasToolController`; never name a concrete tool or layer there, and no fallback tools.
+### **Canvas Tools: the Canvas's, then the Layer's**
+- Select (W), Move (G), Rotate (R), Scale (S) and Move Pivot belong to the canvas (`slip/ui/transform_tools.py`): always on the toolbar, working on the whole selection. The canvas passes them to `CanvasToolController`.
+- A layer class adds its own tools after them in `CANVAS_TOOLS` (`CanvasTool` subclasses from `slip/ui/canvas_tools.py`), merged along its bases; each lives in its layer's module (paint tools in `slip/layers/draw/`).
+- The tool options bar and the controller only talk to `CanvasTool`; never name a concrete tool or layer there.
 
 ---
 

@@ -17,7 +17,7 @@ from slip.core.output_texture import OutputTexture
 from slip.core.layer_yaml import LayerYamlMixin
 from slip.core.variables import (
     VARIABLE_DEFAULTS, VARIABLE_GROUP, ProjectVariable, binding_problem, name_problem, normalized_value,
-    set_bound_value, unique_variable_name, value_problem,
+    set_bound_value, unique_variable_name, value_problem, variable_for_field,
 )
 
 
@@ -466,6 +466,27 @@ class LayerTree(LayerYamlMixin, QObject):
         set_bound_value(layer, path, self.variable(name).value)
         layer.changed.emit()
 
+    def bind_new_variable(self, layer: BaseLayer, path: str, name: str) -> ProjectVariable:
+        """Create the variable `name` holding the field's current value, typed like the field,
+        and bind the field to it (typing `$bevel` into a field with no $bevel yet)."""
+        problem = name_problem(name)
+        if problem:
+            raise ValueError(problem)
+        if self.variable(name) is not None:
+            raise ValueError(f"${name} already exists")
+        target = type(layer).field_target(path)
+        if target is None:
+            raise ValueError(f"{path} cannot reference a variable")
+        attribute, index, spec = target
+        current = getattr(layer, attribute)
+        kind, value = variable_for_field(spec, current[index] if index is not None else current)
+        self.ensure_variable_group(VARIABLE_GROUP)
+        variable = ProjectVariable(name, kind, value, VARIABLE_GROUP)
+        self.variables.append(variable)
+        self.variables_changed.emit()
+        self.bind_field(layer, path, name)
+        return variable
+
     def unbind_field(self, layer: BaseLayer, path: str):
         """Detach a field from its variable; it keeps the current value."""
         del layer.bindings[path]
@@ -854,10 +875,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
         pasted = []
         for i, l in enumerate(self.clipboard):
-            clone = l.clone()
-            clone.name = get_unique_layer_name(clone.name, [x.name for x in self.all_layers()])
-            clone.changed.connect(lambda c=clone: self._on_node_changed(c))
-            self._auto_register_layer_textures([clone])
+            clone = self._adopt_clone(l.clone())
             container.insert(idx + i, clone)
             pasted.append(clone)
 
@@ -867,6 +885,49 @@ class LayerTree(LayerYamlMixin, QObject):
         self.topology_changed.emit()
         self.selection_changed.emit(self.selected_layers)
         return pasted
+
+    def duplicate_selection(self) -> list[BaseLayer]:
+        """Copy each selected layer (a selected group brings its children) just above its original;
+        the copies become the selection."""
+        duplicates = []
+        for layer in self._outermost(self.selected_layers):
+            container, index = self.find_parent(layer)
+            if container is None or index < 0:
+                continue
+            duplicate = self._adopt_clone(layer.clone())
+            container.insert(index, duplicate)
+            duplicates.append(duplicate)
+        if not duplicates:
+            return []
+        self.selected_layers = list(duplicates)
+        self.primary_layer = duplicates[0]
+        if self._active_output is not None:
+            self._active_output.preview_image = None
+        self.variables_changed.emit()
+        self.topology_changed.emit()
+        self.selection_changed.emit(self.selected_layers)
+        return duplicates
+
+    def _outermost(self, layers: list[BaseLayer]) -> list[BaseLayer]:
+        """`layers` without those inside another of them (a group and its child: just the group)."""
+        chosen = set(map(id, layers))
+
+        def inside_chosen(layer) -> bool:
+            return any(id(group) in chosen and group is not layer and layer in group.descendants()
+                       for group in layers if isinstance(group, GroupLayer))
+        return [layer for layer in layers if not inside_chosen(layer)]
+
+    def _adopt_clone(self, clone: BaseLayer) -> BaseLayer:
+        """Make a cloned layer (and, for a group, its children) part of the active output: unique
+        names (names match layers to YAML), change signals, texture registration."""
+        members = [clone, *(clone.descendants() if isinstance(clone, GroupLayer) else ())]
+        names = [layer.name for layer in self.all_layers()]
+        for member in members:
+            member.name = get_unique_layer_name(member.name, names)
+            names.append(member.name)
+            member.changed.connect(lambda m=member: self._on_node_changed(m))
+        self._auto_register_layer_textures(members)
+        return clone
 
     def set_selection(self, layers: list[BaseLayer], primary: BaseLayer | None = None):
         """Update active selection, ensuring primary layer is first element."""
