@@ -7,6 +7,7 @@ from slip.layers.base_layer import BaseLayer, layer_dict
 from slip.layers.group_layer import GroupLayer
 from slip.layers.crop_layer import CropLayer
 from slip.core.texture_format import TextureFormat
+from slip.core.export_settings import EXPORT_SETTINGS, validate_export_setting
 
 # Layer types whose full-strength effect renders single-channel (grayscale) output.
 GRAYSCALE_LAYER_TYPES = frozenset({"Heightmap"})
@@ -51,6 +52,9 @@ class OutputTexture:
         # user explicitly overrode. This keeps YAML to a minimal override map.
         self._default_format = TextureFormat()
         self.format_overrides: dict[str, object] = {}
+        # Export compression settings the user edited (slip/core/export_settings.py), kept even
+        # at their default until reset; the rest take their Prop's default.
+        self.export_overrides: dict[str, object] = {}
         self.preview_image: QImage | None = None
 
     @property
@@ -88,6 +92,17 @@ class OutputTexture:
             if getattr(fmt, k) != getattr(self._default_format, k)
         }
 
+    def export_settings(self) -> dict:
+        """Every export setting by name: the edited ones, then the defaults."""
+        return {setting.name: self.export_overrides.get(setting.name, setting.default) for setting in EXPORT_SETTINGS}
+
+    def set_export_setting(self, name: str, value):
+        """Edit one export setting; it stays overridden, even at its default, until reset."""
+        self.export_overrides[name] = validate_export_setting(name, value)
+
+    def reset_export_setting(self, name: str):
+        self.export_overrides.pop(name, None)
+
     def all_layers(self) -> list[BaseLayer]:
         """Return a flat list of all layers in this output texture."""
         results = []
@@ -119,6 +134,8 @@ class OutputTexture:
             d["dims_manual"] = True
         if self.format_overrides:
             d["format"] = dict(self.format_overrides)
+        if self.export_overrides:
+            d["export"] = dict(self.export_overrides)
         if self.layers:
             d["layers"] = [layer_dict(l) for l in self.layers]
         return d
@@ -145,7 +162,13 @@ class OutputTexture:
                     self.set_format_override(field, getattr(new_fmt, field))
             if self.format_overrides != before:
                 changed = True
-        return changed
+        export_data = data.get("export") or {}  # left out: every setting at its default
+        if not isinstance(export_data, dict):
+            raise ValueError(f"Output '{self.name}': export must be a mapping of settings, got {export_data!r}")
+        previous, self.export_overrides = self.export_overrides, {}
+        for name, value in export_data.items():
+            self.set_export_setting(name, value)
+        return changed or self.export_overrides != previous
 
     def get_visible_crop(self) -> CropLayer | None:
         """First visible, fully-effective crop (Crop or Horizon) in this output, or None."""
@@ -200,6 +223,9 @@ class OutputVector(OutputTexture):
 
     def set_format_override(self, field: str, value):
         raise ValueError(f"Output Vector '{self.name}' is SVG: it has no pixel format ({field})")
+
+    def set_export_setting(self, name: str, value):
+        raise ValueError(f"Output Vector '{self.name}' is SVG: it has no image compression ({name})")
 
 
 OUTPUT_TYPES = {output_class.YAML_TYPE: output_class for output_class in (OutputTexture, OutputVector)}

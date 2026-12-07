@@ -18,16 +18,19 @@ from slip.ui import stray_window_guard, wheel_guard
 from slip.ui.main_window import SlipMainWindow
 
 
-def start_renderer():
+def start_renderer(headless: bool):
     """Pick hardware OpenGL or Mesa and open the GUI thread's context; without one SLIP
-    cannot render anything, so it says why and exits."""
+    cannot render anything, so it says why (on stderr when headless) and exits."""
     try:
         gl_backend.select(force_software=preferences.editor().get("renderer.force_software"))
         gpu_engine.gui_thread_renderer()
     except (gpu_engine.GpuUnavailableError, RuntimeError) as error:
-        QApplication.instance() or QApplication(sys.argv[:1])
-        QMessageBox.critical(None, "SLIP cannot start",
-                             f"SLIP renders with OpenGL 3.3 and could not start it.\n\n{error}")
+        message = f"SLIP renders with OpenGL 3.3 and could not start it.\n\n{error}"
+        if headless:
+            print(message, file=sys.stderr)
+        else:
+            QApplication.instance() or QApplication(sys.argv[:1])
+            QMessageBox.critical(None, "SLIP cannot start", message)
         sys.exit(1)
 
 
@@ -58,7 +61,7 @@ def main(argv=None):
 
     QCoreApplication.setOrganizationName("SLIP")
     QCoreApplication.setApplicationName("SLIP")
-    start_renderer()
+    start_renderer(headless="--export" in argv)
 
     layer_classes = discover_layer_types()
     parser = argparse.ArgumentParser(description="SLIP: Scriptable Layered Image Processor")

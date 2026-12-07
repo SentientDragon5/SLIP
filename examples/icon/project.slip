@@ -67,7 +67,47 @@ Windows Icon:
       - name: Icon (RT)
         type: render_texture
         output_name: Icon
+Github:
+  - name: Github Social Card
+    type: output_texture
+    export_path: github_social_card.png
+    width: 1280
+    height: 640
+    background: "#1B1F2A"
+    dims_manual: true
+    layers:
+      - name: Card Template (guide)
+        type: import
+        visible: false
+        opacity: 0.5
+        path: textures/repository-open-graph-template.png
+      - name: Acronym
+        type: text
+        text: |-
+          Scriptable Layered
+          Image Processor
+        font: Comic Sans MS
+        size: 52.0
+        color: "#9FB4D8"
+        pivot: [0.0, 0.5]
+        position: [-35.0, 125.0]
+      - name: Title
+        type: text
+        text: SLIP
+        font: Comic Sans MS
+        size: 190.0
+        bold: true
+        pivot: [0.0, 0.5]
+        position: [-45.0, -85.0]
+      - name: Icon (RT)
+        type: render_texture
+        output_name: Icon
+        position: [-285.0, 0.0]
+        scale: [0.8, 0.8]
 Textures:
   - name: Draw_947b7152.png
     type: texture
     path: textures/Draw_947b7152.png
+  - name: repository-open-graph-template.png
+    type: texture
+    path: textures/repository-open-graph-template.png

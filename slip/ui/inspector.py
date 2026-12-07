@@ -8,8 +8,9 @@ Supports single-layer and multi-layer selection with multi-editing of common par
 import os
 import copy
 import subprocess
-from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QImage, QPixmap, QColor
+import sys
+from PySide6.QtCore import Qt, Signal, QSize, QTimer, QUrl
+from PySide6.QtGui import QImage, QPixmap, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QComboBox, QCheckBox,
@@ -20,8 +21,10 @@ from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.reference import layer_description
 from slip.core.output_texture import OutputTexture, OutputVector
-from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
-from slip.ui.inspector_widgets import FieldBinding, make_reset_btn, inspector_header, inspector_row
+from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS, export_file_format
+from slip.core.export_settings import settings_for_format
+from slip.core.project_io import IMAGE_FORMATS_BY_EXTENSION
+from slip.ui.inspector_widgets import FieldBinding, make_reset_btn, inspector_header, inspector_property_rows, inspector_row
 from slip.ui.field_editors.choice_box import ChoiceBox
 from slip.ui.field_editors.slider import Slider
 from slip.ui.field_editors.vector_edit import Vector2Edit
@@ -290,6 +293,19 @@ class Inspector(QWidget):
         self.out_export_path_edit.setFixedHeight(24)
         self.out_export_path_edit.editingFinished.connect(self._on_out_export_path_edited)
         ol.addWidget(inspector_row("Export Path", self.out_export_path_edit))
+
+        # Compression rows for the format the export path writes (rebuilt when it changes).
+        self.out_compression_box = QWidget()
+        self.out_compression_layout = QVBoxLayout(self.out_compression_box)
+        self.out_compression_layout.setContentsMargins(0, 0, 0, 0)
+        self.out_compression_rows = None
+        self._shown_export_settings: tuple[str, ...] = ()
+        # A scrub edits a setting many times: one undo step once it settles.
+        self._export_settings_commit = QTimer(self)
+        self._export_settings_commit.setSingleShot(True)
+        self._export_settings_commit.setInterval(400)
+        self._export_settings_commit.timeout.connect(self._commit_export_settings)
+        ol.addWidget(self.out_compression_box)
 
         self.btn_export_output = QPushButton("Export Output Texture...")
         self.btn_export_output.setCursor(Qt.PointingHandCursor)
@@ -580,6 +596,7 @@ class Inspector(QWidget):
             self.out_export_path_edit.setPlaceholderText(f"Default: {output_tex.name}{output_tex.EXPORT_EXTENSION}")
             self.btn_export_output.setText(f"Export {output_tex.DEFAULT_NAME}...")
             self.out_format_box.setVisible(not isinstance(output_tex, OutputVector))
+            self._rebuild_compression_rows()
 
             # Declared output format (manual) vs effective (stack-overridden)
             fmt = output_tex.texture_format
@@ -796,6 +813,37 @@ class Inspector(QWidget):
         out.export_path = os.path.abspath(raw)
         self._commit_output_export_change("Set Export Path")
 
+    def _export_settings_shown(self, out) -> tuple:
+        """The export settings of the format `out` writes (PNG without an export path)."""
+        if out is None or isinstance(out, OutputVector):
+            return ()
+        extension = os.path.splitext(out.export_path or out.EXPORT_EXTENSION)[1].lower()
+        save_format, _ = export_file_format(out.get_effective_format(), IMAGE_FORMATS_BY_EXTENSION.get(extension, "PNG"))
+        return settings_for_format(save_format, out.export_settings())
+
+    def _rebuild_compression_rows(self):
+        out = self._current_output_tex
+        if self.out_compression_rows is not None:
+            self.out_compression_rows.hide()
+            self.out_compression_rows.deleteLater()
+            self.out_compression_rows = None
+        settings = self._export_settings_shown(out)
+        self._shown_export_settings = tuple(setting.name for setting in settings)
+        self.out_compression_box.setVisible(bool(settings))
+        if settings:
+            self.out_compression_rows = inspector_property_rows(_ExportSettingsTarget(self, out), settings)
+            self.out_compression_layout.addWidget(self.out_compression_rows)
+
+    def _commit_export_settings(self):
+        out = self._current_output_tex
+        if out is None:
+            return
+        window = self.window()
+        if hasattr(window, "commit_undo"):
+            window.commit_undo(f"Set Export Settings ({out.name})")
+        if tuple(setting.name for setting in self._export_settings_shown(out)) != self._shown_export_settings:
+            self._rebuild_compression_rows()  # e.g. WebP Lossless hides Quality
+
     def _commit_output_export_change(self, description: str):
         """Sync observers and record an undoable change for output export settings."""
         out = self._current_output_tex
@@ -805,6 +853,7 @@ class Inspector(QWidget):
             layer_tree.export_path_changed.emit(out.export_path)
         if hasattr(win, "commit_undo"):
             win.commit_undo(f"{description} ({out.name})")
+        self._rebuild_compression_rows()  # the export path picks the format
 
     def _on_out_trans_toggled(self, is_trans: bool):
         self.out_color_btn.setEnabled(not is_trans)
@@ -1070,7 +1119,43 @@ class Inspector(QWidget):
             return
         path = self._current_image_info.get("path")
         if path and os.path.exists(path):
-            if os.name == "nt":
+            if sys.platform == "win32":  # opens the folder with the file selected
                 subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", path])
             else:
-                subprocess.Popen(["xdg-open", os.path.dirname(path)])
+                QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
+
+
+class _ExportSettingsTarget:
+    """Lets inspector_property_rows edit an output's export settings (one undo step per edit)."""
+
+    class _Changed:
+        def __init__(self, inspector):
+            self._inspector = inspector
+
+        def emit(self):
+            self._inspector._export_settings_commit.start()
+
+    def __init__(self, inspector, output):
+        object.__setattr__(self, "_output", output)
+        object.__setattr__(self, "changed", _ExportSettingsTarget._Changed(inspector))
+
+    def __getattr__(self, name):
+        return self._output.export_settings()[name]
+
+    def __setattr__(self, name, value):
+        self._output.set_export_setting(name, value)
+
+    def is_overridden(self, name: str) -> bool:
+        return name in self._output.export_overrides
+
+    def mark_override(self, name: str):
+        if name not in self._output.export_overrides:
+            self._output.set_export_setting(name, getattr(self, name))
+            self.changed.emit()
+
+    def clear_override(self, name: str):
+        if name in self._output.export_overrides:
+            self._output.reset_export_setting(name)
+            self.changed.emit()

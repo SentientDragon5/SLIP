@@ -603,3 +603,10 @@ Research and groundwork for GPU shader rendering (the phased plan, now complete,
 * **Layer presets**: a class's `PRESETS` (`Preset` in `properties.py`, `from_preset`) appear in the quick-add palette: Circle, Star, Triangle, Pentagon, Hexagon, Octagon (Shape) and Square, Rounded Rect, Pill (Rect).
 * **Canvas tools** (`slip/ui/transform_tools.py`), always on the toolbar before the selected layer's own tools: Select (W: click, Shift adds, Ctrl toggles, drag a box, click empty to clear; one layer shows the gizmo, several show outlines and drag together), Move (G), Rotate (R), Scale (S) and Move Pivot, each dragging anywhere to change the whole selection around the middle of its pivots. G / R / S also follow the mouse until a click or Enter (Esc or right-click cancels). `SelectionTransform` does the math in document pixels and maps it back into each layer's parent. Gizmo and tools share `TransformLayer.resize_box`. Layer visibility moved from V to H.
 * **Tests**: `test_duplicate_layers.py`, `test_layer_names.py`, `test_new_variable_binding.py`, `test_layer_presets.py`, `test_canvas_tools.py`.
+
+## 36. Export Compression Settings
+
+* **Why**: PNG exports were stored uncompressed (Qt reads `quality` as the PNG compression level, and 95 meant none): a flat 1280x640 card was 3.3 MB instead of 70 KB.
+* **Settings** (`slip/core/export_settings.py`): GIMP's export options that Qt can write, each a `Prop` with a default: PNG compression level (9), JPEG and WebP quality (90, high but lossy), JPEG progressive and optimize (on), WebP lossless (off), TIFF compression (LZW, for 32-bit float outputs). An Output Texture keeps the ones the user edited in `export_overrides`, written as `export:` even at their default; `write_image` applies them. Not offered: JPEG subsampling, smoothing and DCT method, WebP alpha quality (no Qt option).
+* **Inspector**: under Export Path, only the rows of the format the export path writes (PNG when there is none; TIFF for 32-bit float; WebP hides Quality while Lossless is on), each with a reset arrow while edited; a scrub is one undo step.
+* **Tests**: `tests/test_export_settings.py`.

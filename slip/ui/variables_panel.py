@@ -7,7 +7,7 @@ and imported 2D Textures with live previews, search filtering, and drag-and-drop
 import os
 import copy
 from PySide6.QtCore import Qt, Signal, QTimer, QUrl, QMimeData
-from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QDrag
+from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QDrag, QDesktopServices
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QFrame, QMenu, QFileDialog,
@@ -580,11 +580,7 @@ class TextureCardWidget(VariableCardBase):
 
     def _reveal_in_explorer(self):
         if os.path.exists(self.file_path):
-            folder = os.path.dirname(self.file_path)
-            try:
-                os.startfile(folder)
-            except Exception as e:
-                print(f"[SLIP] Reveal in explorer error: {e}")
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.file_path)))
 
     def _reload_texture(self):
         norm = os.path.abspath(self.file_path)

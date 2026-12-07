@@ -5,6 +5,8 @@ SLIP's own icon, made in SLIP.
 - **Icon** (Output Vector) draws the figure from Rect and Shape layers (the body and arms are one SDF Group) and exports `icon.svg`.
 - **Icon ICO** (Output Texture, in the Windows Icon folder) draws Icon through a Render Texture layer and exports `icon.ico`, holding the sizes 16 to 256 px.
 
+- **Github Social Card** (Output Texture, in the Github folder) is the repository's 1280 x 640 social preview: Icon through a Render Texture layer beside "SLIP" and "Scriptable Layered Image Processor" in Comic Sans MS. It exports `github_social_card.png`. Its hidden "Card Template (guide)" layer is GitHub's template, showing the 40 pt border to keep clear; turn it on to check the layout.
+
 `icon.ico` is the app's icon: the window uses it at runtime and `slip.spec` builds it into `slip.exe`.
 
 ## Rerender without opening the window

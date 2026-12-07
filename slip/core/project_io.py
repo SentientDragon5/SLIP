@@ -21,6 +21,7 @@ from slip.core.layer_yaml import IndentedYamlDumper
 from slip.core.gpu_engine import gui_thread_renderer
 from slip.core.render_spec import RenderSpec
 from slip.core.texture_format import TextureFormat, export_file_format
+from slip.core.export_settings import default_export_settings, write_image
 
 
 def _relativize_path(path: str, base_dir: str) -> str:
@@ -237,14 +238,14 @@ class ProjectIO:
         file_path: str,
         image_format: str = "PNG",
         include_background: bool = True,
-        quality: int = 95,
         output_tex: OutputTexture | None = None,
     ) -> bool:
         """Render the composite layer hierarchy and write to disk.
 
         output_tex exports a specific output texture's layers/dimensions/
         background instead of the layer tree's active output, enabling batch
-        export of non-active outputs.
+        export of non-active outputs. Its export settings (compression, quality) apply;
+        without one, the defaults.
         """
         try:
             layers = layer_tree.root_layers
@@ -284,7 +285,8 @@ class ProjectIO:
             if corrected_ext:
                 file_path = os.path.splitext(file_path)[0] + corrected_ext
                 print(f"[ProjectIO] 32-bit float export requires TIFF; writing {file_path}")
-            return composite.save(file_path, save_fmt, quality=quality)
+            settings = output_tex.export_settings() if output_tex is not None else default_export_settings()
+            return write_image(composite, file_path, save_fmt, settings)
         except Exception as e:
             print(f"[ProjectIO] Error exporting image {file_path}: {e}")
             return False

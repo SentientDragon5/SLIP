@@ -5,7 +5,7 @@
 ## Features
 
 - **Non-destructive layer stack**: image, group, shape, noise, polygon, text and draw layers, plus adjustments (exposure, saturation, color grading, tint, black point, invert, vignette, outline, dither and more). Every layer and its settings are listed in [docs/layers](docs/layers/README.md).
-- **Several outputs per project**: each output texture has its own size, format (8 or 16 bit, RGBA or grayscale) and export path, and can draw another output as a Render Texture layer.
+- **Several outputs per project**: each output texture has its own size, format (8 or 16 bit, RGBA or grayscale), export path and compression (GIMP's export options for PNG, JPEG, WebP and TIFF; high quality by default), and can draw another output as a Render Texture layer.
 - **GPU compositing** (OpenGL 3.3) in float precision. Machines without a capable graphics driver render with the bundled Mesa software renderer instead; the status bar names the renderer in use.
 - **Godot-style transforms**: position, rotation, scale, pivot and anchors (including stretch presets), with an on-canvas gizmo and snapping.
 - **Draw layers**: brush, eraser, line and fill tools on a layer with its own resolution.
@@ -15,13 +15,15 @@
 
 ## Download
 
-Get `slip.exe` from the [Releases](https://github.com/SentientDragon5/SLIP/releases) page.
+Get the archive for your system from the [Releases](https://github.com/SentientDragon5/SLIP/releases) page and unpack it: `SLIP-<version>-win64.zip` (`slip.exe`), `SLIP-<version>-linux64.tar.gz` (`slip`) or `SLIP-<version>-macos-arm64.zip` (`SLIP.app`). The example projects are in the `examples` folder beside the app.
 
 **Requirements**
-- Windows 10 or 11, 64-bit.
-- Optional: a Google Gemini API key for the chat assistant. The key is stored in the Windows Credential Manager, never in project files.
+- Windows 10 or 11, 64-bit; Linux x86-64 with glibc 2.35 or newer (Ubuntu 22.04 or later) and X11 or XWayland; or macOS on Apple silicon.
+- OpenGL 3.3. Windows falls back to built-in software rendering without it; Linux renders through Mesa.
+- Linux: Qt needs `libxcb-cursor0` (`sudo apt install libxcb-cursor0` on Ubuntu).
+- Optional: a Google Gemini API key for the chat assistant. The key is stored in the system's credential store (Windows Credential Manager, macOS Keychain, or the Linux Secret Service), never in project files.
 
-Windows SmartScreen may warn about an unsigned download; choose "More info", then "Run anyway".
+The downloads are not signed. Windows SmartScreen may warn: choose "More info", then "Run anyway". macOS blocks the first launch: right-click `SLIP.app`, choose Open, then Open again.
 
 ## Projects
 
@@ -46,6 +48,8 @@ make install
 make run
 make build
 ```
+
+`make build` builds for the system it runs on. `.github/workflows/release.yml` builds all three on GitHub: pushing a tag such as `v0.1.0` (matching `slip/__init__.py`) makes a draft release with the Windows, Linux and macOS archives.
 
 ## Keyboard Shortcuts
 

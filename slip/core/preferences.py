@@ -51,7 +51,7 @@ class Pref(Prop):
 
 
 PREFERENCES: list[Pref] = [
-    Pref("force_software", "bool", False, "Render with Mesa llvmpipe on the CPU instead of the graphics driver, for broken drivers. Takes effect at the next start.",
+    Pref("force_software", "bool", False, "Render with Mesa llvmpipe on the CPU instead of the graphics driver, for broken drivers (Windows and Linux). Takes effect at the next start.",
          category="renderer", label="Software Rendering", check_text="Force software rendering (restart)"),
     Pref("recent", "list", [], "Recently opened projects, newest first.", category="files", shown=False),
     Pref("new_project_agents_md", "bool", False, "When a project folder is created, write agents.md and the layer reference (docs/layers/) into it, for people and AI agents.",

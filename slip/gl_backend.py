@@ -8,6 +8,10 @@ remembered per display driver, so later launches skip the check. Without
 hardware OpenGL, PySide6's own Mesa build (opengl32sw.dll) is copied once to
 <local app data>/SLIP/mesa/opengl32.dll and loaded instead, and every GL context
 SLIP creates (`create_context()`) runs on it.
+
+Linux: Mesa is the system OpenGL, and forcing software only sets its
+LIBGL_ALWAYS_SOFTWARE switch. macOS: Apple's OpenGL 4.1 is always there and
+there is no software renderer to force.
 """
 
 import ctypes
@@ -22,21 +26,28 @@ PROBE_DRIVERS_KEY = "renderer/probed_display_drivers"
 PROBE_RESULT_KEY = "renderer/hardware_gl"
 _DISPLAY_CLASS_KEY = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
 
-_mesa_library: str | None = None
+_mesa_library: str | None = None  # Windows: the loaded Mesa DLL
+_software = False
 
 
 def is_software() -> bool:
-    """True once Mesa is loaded: every GL context renders on the CPU."""
-    return _mesa_library is not None
+    """True once software rendering is selected: every GL context renders on the CPU."""
+    return _software
 
 
 def select(force_software: bool = False):
-    """Load Mesa when forced (argument or SLIP_SOFTWARE_GL=1) or when this machine has no
-    hardware OpenGL 3.3. Windows only; call before anything creates a GL context."""
-    if sys.platform != "win32" or _mesa_library is not None:
-        return
-    if force_software or os.environ.get(FORCE_SOFTWARE_ENV) == "1" or not _has_hardware_gl():
-        _load_mesa()
+    """Render in software when forced (argument or SLIP_SOFTWARE_GL=1) or, on Windows, when
+    this machine has no hardware OpenGL 3.3. Call before anything creates a GL context."""
+    global _software
+    forced = force_software or os.environ.get(FORCE_SOFTWARE_ENV) == "1"
+    if sys.platform == "win32":
+        if _mesa_library is None and (forced or not _has_hardware_gl()):
+            _load_mesa()
+    elif sys.platform.startswith("linux") and forced:
+        os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"  # Mesa's own switch to llvmpipe
+        _software = True
+    elif forced:
+        print("[SLIP] Software rendering is not available on macOS; using Apple's OpenGL.", file=sys.stderr)
 
 
 def create_context():
@@ -98,7 +109,7 @@ def _display_drivers() -> str:
 
 def _load_mesa():
     """Copy PySide6's Mesa build to the user cache as opengl32.dll and load it."""
-    global _mesa_library
+    global _mesa_library, _software
     import PySide6
 
     source = Path(PySide6.__file__).parent / "opengl32sw.dll"
@@ -110,3 +121,4 @@ def _load_mesa():
         shutil.copy2(source, target)
     ctypes.WinDLL(str(target))  # loaded before ModernGL asks for opengl32.dll by this path
     _mesa_library = str(target)
+    _software = True

@@ -30,9 +30,13 @@ EXAMPLE_PROJECTS = (("Cliff Example", "cliff"), ("Icon Example", "icon"))
 
 
 def examples_dir() -> str:
-    """examples/ beside slip.exe, or in the repository when running from source."""
+    """examples/ beside the app (slip.exe, slip, or SLIP.app on macOS), or in the repository
+    when running from source."""
     if getattr(sys, "frozen", False):
-        return os.path.join(os.path.dirname(sys.executable), "examples")
+        app_dir = os.path.dirname(sys.executable)
+        if sys.platform == "darwin":  # sys.executable is SLIP.app/Contents/MacOS/slip
+            app_dir = os.path.dirname(os.path.dirname(os.path.dirname(app_dir)))
+        return os.path.join(app_dir, "examples")
     return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "examples"))
 
 

@@ -677,5 +677,20 @@ def test_startup_without_opengl_explains_and_exits(qapp, monkeypatch):
     monkeypatch.setattr(gpu_engine, "gui_thread_renderer", no_context)
     monkeypatch.setattr(app.QMessageBox, "critical", lambda parent, title, text: shown.append(text))
     with pytest.raises(SystemExit) as exit_info:
-        app.start_renderer()
+        app.start_renderer(headless=False)
     assert exit_info.value.code == 1 and "no driver" in shown[0]
+
+
+def test_headless_startup_without_opengl_prints_instead_of_a_dialog(qapp, monkeypatch, capsys):
+    from slip import app, gl_backend
+    from slip.core import gpu_engine
+
+    def no_context():
+        raise gpu_engine.GpuUnavailableError("OpenGL context creation failed: no driver")
+
+    monkeypatch.setattr(gl_backend, "select", lambda force_software: None)
+    monkeypatch.setattr(gpu_engine, "gui_thread_renderer", no_context)
+    monkeypatch.setattr(app.QMessageBox, "critical", lambda *args: pytest.fail("a dialog in a headless run"))
+    with pytest.raises(SystemExit) as exit_info:
+        app.start_renderer(headless=True)
+    assert exit_info.value.code == 1 and "no driver" in capsys.readouterr().err
