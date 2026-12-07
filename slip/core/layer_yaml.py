@@ -12,7 +12,7 @@ from slip.layers.group_layer import GroupLayer
 from slip.core.preferences import PROJECT, from_nested, prefs_in, to_nested
 
 PREFERENCES_BLOCK = "preferences"
-from slip.core.output_texture import OutputTexture
+from slip.core.output_texture import OUTPUT_TYPES, OutputTexture
 from slip.core.variables import (
     VARIABLE_KINDS, binding_problem, field_references, name_problem, reference_name, resolve_references,
     value_problem,
@@ -70,7 +70,7 @@ class LayerYamlMixin:
             gname = g["name"]
             items = []
 
-            # 1. Output Rasters in this group
+            # 1. Output Textures in this group
             for out_tex in self.output_textures:
                 out_grp = out_tex.group if out_tex.group in valid_group_set else "Textures"
                 if out_grp != gname:
@@ -165,14 +165,16 @@ class LayerYamlMixin:
                     # Infer type if omitted
                     if not itype:
                         if "layers" in item or "width" in item or "height" in item or "background" in item:
-                            itype = "output_raster"
+                            itype = "output_texture"
                         elif "path" in item:
                             itype = "texture"
                         else:
-                            itype = "output_raster"
+                            itype = "output_texture"
 
-                    if itype == "output_raster":
-                        oname = str(item.get("name", f"Output Raster {len(new_outputs) + 1}")).strip() or "Output Raster"
+                    if itype in OUTPUT_TYPES:
+                        output_class = OUTPUT_TYPES[itype]
+                        default_name = output_class.DEFAULT_NAME
+                        oname = str(item.get("name", f"{default_name} {len(new_outputs) + 1}")).strip() or default_name
                         ow = int(item.get("width", 512))
                         oh = int(item.get("height", 512))
                         obg = item.get("background", None)
@@ -189,6 +191,8 @@ class LayerYamlMixin:
                                 matched_out.name = oname
                                 topology_altered = True
 
+                        if matched_out is not None and type(matched_out) is not output_class:
+                            matched_out = None  # the type changed (texture <-> vector): a new output
                         old_layers = matched_out.layers if matched_out else []
                         layer_dicts = resolve_references(layer_dicts_from_yaml(item.get("layers", [])), variables)
 
@@ -202,7 +206,7 @@ class LayerYamlMixin:
                         new_exp_abs = os.path.abspath(oexp) if oexp else None
 
                         if matched_out is None:
-                            matched_out = OutputTexture(
+                            matched_out = output_class(
                                 name=oname,
                                 width=ow,
                                 height=oh,
@@ -528,7 +532,7 @@ class LayerYamlMixin:
                             "Group layers property is not a list.",
                         ))
 
-        valid_var_types = {"output_raster", "texture", *VARIABLE_KINDS}
+        valid_var_types = {*OUTPUT_TYPES, "texture", *VARIABLE_KINDS}
         seen_variable_names = set()
         for gname, gval in data.items():
             if str(gname) == PREFERENCES_BLOCK:
@@ -571,13 +575,12 @@ class LayerYamlMixin:
                     norm_vtype = raw_vtype.lower().replace(" ", "_")
                     if norm_vtype not in valid_var_types:
                         l, c = find_loc(raw_vtype)
-                        renamed = " It was renamed to 'output_raster'." if norm_vtype == "output_texture" else ""
                         errors.append({
                             "type": "validation",
                             "line": l,
                             "column": c,
-                            "problem": f"Unknown variable type '{raw_vtype}'.{renamed}",
-                            "context": "Available variable types: output_raster, texture, " + ", ".join(VARIABLE_KINDS),
+                            "problem": f"Unknown variable type '{raw_vtype}'.",
+                            "context": "Available variable types: " + ", ".join([*OUTPUT_TYPES, "texture", *VARIABLE_KINDS]),
                             "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                             "message": f"Unrecognized variable type: {raw_vtype}",
                         })
@@ -612,8 +615,8 @@ class LayerYamlMixin:
                                 "type": "validation",
                                 "line": l,
                                 "column": c,
-                                "problem": f"Output Raster '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
-                                "context": "Output Raster dimensions",
+                                "problem": f"Output Texture '{dim_key}' must be a positive integer, got '{item[dim_key]}'.",
+                                "context": "Output Texture dimensions",
                                 "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                                 "message": f"Invalid {dim_key}.",
                             })
@@ -625,8 +628,8 @@ class LayerYamlMixin:
                             "type": "validation",
                             "line": l,
                             "column": c,
-                            "problem": "'layers' in output_raster must be a list of layer configurations.",
-                            "context": "Output Raster layers",
+                            "problem": "'layers' in output_texture must be a list of layer configurations.",
+                            "context": "Output Texture layers",
                             "snippet": lines[l - 1] if 1 <= l <= len(lines) else None,
                             "message": "Invalid 'layers' format.",
                         })

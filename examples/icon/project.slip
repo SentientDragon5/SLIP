@@ -1,6 +1,7 @@
 Outputs:
-  - name: Output Raster
-    type: output_raster
+  - name: Icon
+    type: output_vector
+    export_path: icon.svg
     dims_manual: true
     layers:
       - name: Group
@@ -57,6 +58,15 @@ Outputs:
             position: [28.5, 80.8]
             size: [30, 200]
             bevel: 20
+Windows Icon:
+  - name: Icon ICO
+    type: output_texture
+    export_path: icon.ico
+    dims_manual: true
+    layers:
+      - name: Icon (RT)
+        type: render_texture
+        output_name: Icon
 Textures:
   - name: Draw_947b7152.png
     type: texture

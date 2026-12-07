@@ -91,7 +91,7 @@ def test_prop_validate(spec, value, ok):
 
 def _output_yaml(layer_lines: str) -> str:
     return (
-        "Outputs:\n  - name: Main\n    type: output_raster\n    width: 16\n    height: 16\n"
+        "Outputs:\n  - name: Main\n    type: output_texture\n    width: 16\n    height: 16\n"
         "    layers:\n      - name: L\n" + layer_lines
     )
 
@@ -130,7 +130,7 @@ def test_common_properties_cover_base_layer_fields():
 
 YAML_LINES = """Outputs:
   - name: Main
-    type: output_raster
+    type: output_texture
     layers:
       - name: Vignette
         type: vignette
@@ -146,7 +146,7 @@ YAML_LINES = """Outputs:
 
 
 @pytest.mark.parametrize("line_index, expected", [
-    (0, None), (1, "output_raster"), (4, "vignette"), (6, "vignette"),
+    (0, None), (1, "output_texture"), (4, "vignette"), (6, "vignette"),
     (7, "group"), (12, "exposure"), (13, "group"),
 ])
 def test_layer_type_at_line(line_index, expected):
@@ -161,7 +161,7 @@ def test_reference_panel_navigation_and_search(qapp):
     assert panel.current_class is VignetteLayer
     assert "amount" in panel.page.toPlainText()
 
-    panel.show_layer_type("output_raster")  # no layer page: falls back to the base Layer page
+    panel.show_layer_type("output_texture")  # no layer page: falls back to the base Layer page
     assert panel.current_class is BaseLayer
 
     panel.show_layer(GroupLayer)

@@ -6,14 +6,17 @@ YAML files), relative-path normalization, and composite image export.
 import filecmp
 import os
 import shutil
+import struct
 from pathlib import Path
 
 import yaml
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
 from PySide6.QtGui import QImage
 from slip.layers import custom_layer
 from slip.core import preferences, project_folder
 from slip.core.layer_tree import LayerTree
-from slip.core.output_texture import OutputTexture
+from slip.core.output_texture import OutputTexture, OutputVector
+from slip.core.svg_export import write_svg
 from slip.core.layer_yaml import IndentedYamlDumper
 from slip.core.gpu_engine import gui_thread_renderer
 from slip.core.render_spec import RenderSpec
@@ -203,8 +206,29 @@ class ProjectIO:
             return False
 
     # -------------------------------------------------------------------------
-    # Image Export (PNG / JPEG)
+    # Image Export (PNG / JPEG / WebP / ICO, and SVG for an Output Vector)
     # -------------------------------------------------------------------------
+
+    @classmethod
+    def export_output(cls, layer_tree: LayerTree, output: OutputTexture, file_path: str) -> bool:
+        """Export one output to `file_path`: an Output Vector as SVG, an Output Texture in the
+        image format its extension names. Raises ValueError for a vector layer with no SVG form."""
+        if isinstance(output, OutputVector):
+            write_svg(layer_tree, output, file_path)
+            return True
+        extension = os.path.splitext(file_path)[1].lower()
+        image_format = IMAGE_FORMATS_BY_EXTENSION.get(extension, "PNG")
+        return cls.export_image(layer_tree, file_path, image_format=image_format, output_tex=output)
+
+    @classmethod
+    def export_all(cls, layer_tree: LayerTree, project_path: str | None) -> list[str]:
+        """Export every exporting output to its target; returns the written paths."""
+        written = []
+        for output, path in layer_tree.get_export_targets(project_path):
+            if not cls.export_output(layer_tree, output, path):
+                raise RuntimeError(f"Could not export {output.name} to {path}")
+            written.append(path)
+        return written
 
     @classmethod
     def export_image(
@@ -252,6 +276,9 @@ class ProjectIO:
                 os.makedirs(out_dir, exist_ok=True)
 
             fmt_upper = image_format.upper()
+            if fmt_upper == "ICO":
+                write_ico(composite, file_path)
+                return True
             # Declared 32-bit float storage requires TIFF (PNG has no float container)
             save_fmt, corrected_ext = export_file_format(out_format, fmt_upper)
             if corrected_ext:
@@ -261,3 +288,33 @@ class ProjectIO:
         except Exception as e:
             print(f"[ProjectIO] Error exporting image {file_path}: {e}")
             return False
+
+
+IMAGE_FORMATS_BY_EXTENSION = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP", ".ico": "ICO"}
+ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)  # what Windows picks from for title bars, taskbars and Explorer
+
+
+def write_ico(image: QImage, file_path: str):
+    """A Windows icon: `image` scaled to every ICO_SIZES entry up to its short side, one PNG per size
+    (256 is stored as 0, the format's convention)."""
+    largest = min(image.width(), image.height(), 256)
+    sizes = [size for size in ICO_SIZES if size <= largest]
+    if not sizes:
+        raise ValueError(f"An icon needs at least 16x16 pixels, got {image.width()}x{image.height()}")
+    blobs = []
+    for size in sizes:
+        scaled = image.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.WriteOnly)
+        scaled.save(buffer, "PNG")
+        blobs.append(bytes(data))
+    header = struct.pack("<HHH", 0, 1, len(sizes))
+    offset = len(header) + 16 * len(sizes)
+    entries = b""
+    for size, blob in zip(sizes, blobs):
+        side = size if size < 256 else 0
+        entries += struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(blob), offset)
+        offset += len(blob)
+    with open(file_path, "wb") as ico_file:
+        ico_file.write(header + entries + b"".join(blobs))

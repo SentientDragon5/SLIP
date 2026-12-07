@@ -129,3 +129,37 @@ def test_effective_dimensions_with_visible_crop():
     crop.visible = False
     assert out.get_visible_crop() is None
     assert out.get_effective_dimensions() == (64, 64)
+
+
+def test_ico_export_holds_every_size_up_to_the_output(qapp, tmp_path):
+    from PySide6.QtGui import QImageReader
+
+    tree = LayerTree()
+    out = tree.add_output_texture(name="Icon", width=64, height=64, group="Outputs")
+    out.layers = [ImportLayer(image=make_solid_image(64, 64, RED))]
+    path = str(tmp_path / "icon.ico")
+    assert ProjectIO.export_output(tree, out, path)
+    reader = QImageReader(path)
+    sizes = []
+    for index in range(reader.imageCount()):
+        reader.jumpToImage(index)
+        sizes.append(reader.read().width())
+    assert sizes == [16, 24, 32, 48, 64]
+
+
+def test_headless_export_writes_every_target(qapp, tmp_path):
+    from slip.app import export_projects
+
+    project = tmp_path / "project.slip"
+    project.write_text(
+        "Outputs:\n"
+        "  - name: Shape\n    type: output_vector\n    export_path: shape.svg\n    width: 32\n    height: 32\n"
+        "    layers:\n      - name: Box\n        type: rect\n        size: [16, 16]\n"
+        "  - name: Picture\n    type: output_texture\n    export_path: shape.ico\n    width: 32\n    height: 32\n"
+        "    layers:\n      - name: Shape (RT)\n        type: render_texture\n        output_name: Shape\n",
+        encoding="utf-8",
+    )
+    assert export_projects([str(project)]) == 0
+    assert "<path" in (tmp_path / "shape.svg").read_text(encoding="utf-8")
+    assert (tmp_path / "shape.ico").stat().st_size > 0
+    assert export_projects([]) == 2

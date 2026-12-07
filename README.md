@@ -35,6 +35,8 @@ my_project/
     chat_hist.yaml    the chat transcript
 ```
 
+"Texture" always means a raster image (pixels): an Output Texture (`type: output_texture`) renders and exports pixels, and texture variables are image files. An Output Vector (`type: output_vector`) holds shapes (Rect, Shape, Polygon, SDF Group, Group) and exports SVG.
+
 ## Run from source
 
 Requires Python 3.10 to 3.12 (64-bit).

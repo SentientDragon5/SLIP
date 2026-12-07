@@ -1,6 +1,6 @@
 """
-SLIP Variables Panel: Shader-Editor Style Blackboard for Project Variables & Output Rasters.
-Displays foldable variable groups (defaulting to "Textures"), Output Rasters (layer trees),
+SLIP Variables Panel: Shader-Editor Style Blackboard for Project Variables & Output Textures.
+Displays foldable variable groups (defaulting to "Textures"), Output Textures (layer trees),
 and imported 2D Textures with live previews, search filtering, and drag-and-drop organization.
 """
 
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 from slip.layers.import_layer import ImportLayer
 from slip.core.layer_tree import LayerTree
-from slip.core.output_texture import OutputTexture
+from slip.core.output_texture import OutputTexture, OutputVector
 from slip.core.image_loader import ImageLoader
 from slip.core.render_spec import RenderSpec
 from slip.core.render_thread import RenderThread
@@ -214,7 +214,7 @@ class VariableCardBase(QFrame):
 
 
 class OutputTextureCardWidget(VariableCardBase):
-    """Interactive card widget representing an Output Raster (a composite layer tree workspace)."""
+    """Interactive card widget representing an Output Texture (a composite layer tree workspace)."""
 
     selected = Signal(object)
     openRequested = Signal(object)
@@ -255,7 +255,7 @@ class OutputTextureCardWidget(VariableCardBase):
         self.add_layer_btn.setFixedSize(18, 18)
         self.add_layer_btn.setCursor(Qt.PointingHandCursor)
         self.add_layer_btn.setIcon(get_icon("plus", COLOR_TEXT_MUTED, 12))
-        self.add_layer_btn.setToolTip("Add Output Raster as a Layer (prefab instance)")
+        self.add_layer_btn.setToolTip("Add Output Texture as a Layer (prefab instance)")
         self.add_layer_btn.setStyleSheet(ICON_BUTTON_STYLE)
         self.add_layer_btn.clicked.connect(lambda: self.addAsLayerRequested.emit(self.output_tex))
         top_row.addWidget(self.add_layer_btn)
@@ -264,7 +264,7 @@ class OutputTextureCardWidget(VariableCardBase):
         self.del_btn.setFixedSize(18, 18)
         self.del_btn.setCursor(Qt.PointingHandCursor)
         self.del_btn.setIcon(get_icon("trash", COLOR_TEXT_MUTED, 12))
-        self.del_btn.setToolTip("Delete Output Raster")
+        self.del_btn.setToolTip("Delete Output Texture")
         self.del_btn.setStyleSheet(ICON_BUTTON_STYLE)
         self.del_btn.clicked.connect(lambda: self.deleteRequested.emit(self.output_tex))
         top_row.addWidget(self.del_btn)
@@ -354,7 +354,7 @@ class OutputTextureCardWidget(VariableCardBase):
         if crop_layer is not None and preview is not None and not preview.isNull():
             preview = crop_layer.apply_crop(preview)
 
-        self.thumb_lbl.setPixmap(render_thumbnail(preview, 54, fallback_icon="output_texture"))
+        self.thumb_lbl.setPixmap(render_thumbnail(preview, 54, fallback_icon=output_tex.ICON_NAME))
         self._update_style()
 
     def _export_destination(self, output_tex: OutputTexture) -> str | None:
@@ -394,20 +394,20 @@ class OutputTextureCardWidget(VariableCardBase):
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        menu.addAction("View Output Raster", lambda: self.openRequested.emit(self.output_tex))
+        menu.addAction("View Output Texture", lambda: self.openRequested.emit(self.output_tex))
         menu.addAction("Add as Layer (Prefab)", lambda: self.addAsLayerRequested.emit(self.output_tex))
-        menu.addAction("Rename Output Raster...", self._prompt_rename)
-        menu.addAction("Duplicate Output Raster", lambda: self.duplicateRequested.emit(self.output_tex))
-        menu.addAction("Export Output Raster...", lambda: self.exportRequested.emit(self.output_tex))
+        menu.addAction("Rename Output Texture...", self._prompt_rename)
+        menu.addAction("Duplicate Output Texture", lambda: self.duplicateRequested.emit(self.output_tex))
+        menu.addAction("Export Output Texture...", lambda: self.exportRequested.emit(self.output_tex))
 
         self._add_move_to_group_menu(menu, self.output_tex, self.output_tex.group)
 
         menu.addSeparator()
-        menu.addAction("Delete Output Raster", lambda: self.deleteRequested.emit(self.output_tex))
+        menu.addAction("Delete Output Texture", lambda: self.deleteRequested.emit(self.output_tex))
         menu.exec(event.globalPos())
 
     def _prompt_rename(self):
-        new_name, ok = QInputDialog.getText(self, "Rename Output Raster", "Output Raster Name:", text=self.output_tex.name)
+        new_name, ok = QInputDialog.getText(self, "Rename Output Texture", "Output Texture Name:", text=self.output_tex.name)
         if ok and new_name.strip():
             self.renameRequested.emit(self.output_tex, new_name.strip())
 
@@ -728,7 +728,7 @@ class VariableGroupWidget(QFrame):
     deleteRequested = Signal(str)
     itemDroppedIntoGroup = Signal(str, str)  # (payload, target_group_name)
     addTextureRequested = Signal(str)
-    addOutputRequested = Signal(str)
+    addOutputRequested = Signal(str, object)  # group name, output class
     addVariableRequested = Signal(str, str)  # (kind, group)
 
     def __init__(self, group_name: str, expanded: bool = True, parent=None):
@@ -839,7 +839,8 @@ class VariableGroupWidget(QFrame):
     def contextMenuEvent(self, event):
         menu = QMenu(self)
         menu.addAction("Add Texture to Group...", lambda: self.addTextureRequested.emit(self.group_name))
-        menu.addAction("Add Output Raster to Group", lambda: self.addOutputRequested.emit(self.group_name))
+        menu.addAction("Add Output Texture to Group", lambda: self.addOutputRequested.emit(self.group_name, OutputTexture))
+        menu.addAction("Add Output Vector to Group", lambda: self.addOutputRequested.emit(self.group_name, OutputVector))
         add_variable = menu.addMenu("Add Variable to Group")
         for kind, label in VARIABLE_KINDS.items():
             add_variable.addAction(label, lambda kind=kind: self.addVariableRequested.emit(kind, self.group_name))
@@ -876,7 +877,7 @@ class VariableGroupWidget(QFrame):
 
 
 class VariablesPanel(QWidget):
-    """Shader-editor style Variables dock tab managing Output Rasters, Texture Variables, and Foldable Groups."""
+    """Shader-editor style Variables dock tab managing Output Textures, Texture Variables, and Foldable Groups."""
 
     textureSelected = Signal(str)
     outputTextureSelected = Signal(object)
@@ -914,11 +915,12 @@ class VariablesPanel(QWidget):
             "Texture (Import Image...)",
             lambda: self._import_texture_dialog("Textures"),
         )
-        self.add_var_menu.addAction(
-            get_icon("output_texture", COLOR_HIGHLIGHT, 14),
-            "Output Raster (Layer Tree)",
-            lambda: self._add_output_texture("Textures"),
-        )
+        for output_class in (OutputTexture, OutputVector):
+            self.add_var_menu.addAction(
+                get_icon(output_class.ICON_NAME, COLOR_HIGHLIGHT, 14),
+                f"{output_class.DEFAULT_NAME} (Layer Tree)",
+                lambda output_class=output_class: self._add_output_texture("Textures", output_class),
+            )
         for kind, label in VARIABLE_KINDS.items():
             self.add_var_menu.addAction(
                 f"{label} Variable", lambda kind=kind: self._add_value_variable(kind, VARIABLE_GROUP)
@@ -1049,7 +1051,7 @@ class VariablesPanel(QWidget):
         print(f"[SLIP] Preview render failed: {message.splitlines()[0]}")
 
     def get_project_textures(self) -> list[dict]:
-        """Inspect LayerTree across all Output Rasters and return list of unique image textures with metadata."""
+        """Inspect LayerTree across all Output Textures and return list of unique image textures with metadata."""
         texture_map: dict[str, dict] = {}
 
         # 1. Collect textures from all layers across all output textures in the project
@@ -1178,7 +1180,7 @@ class VariablesPanel(QWidget):
 
                 card_count = 0
 
-                # 1. Output Rasters in this group
+                # 1. Output Textures in this group
                 for out_tex in outputs:
                     out_grp = out_tex.group if any(g["name"] == out_tex.group for g in self.layer_tree.variable_groups) else "Textures"
                     if out_grp != gname:
@@ -1274,16 +1276,16 @@ class VariablesPanel(QWidget):
             self._on_texture_move_to_group(path, target_group)
 
     # -------------------------------------------------------------------------
-    # Output Raster Handlers
+    # Output Texture Handlers
     # -------------------------------------------------------------------------
 
-    def _add_output_texture(self, group_name: str = "Outputs"):
+    def _add_output_texture(self, group_name: str = "Outputs", output_class: type[OutputTexture] = OutputTexture):
         out = self.layer_tree.add_output_texture(
-            name="Output Raster",
             width=512,
             height=512,
             group=group_name or "Outputs",
             select=True,
+            output_class=output_class,
         )
         self._selected_output = out
         self._selected_path = None
@@ -1335,6 +1337,7 @@ class VariablesPanel(QWidget):
             bg_color=copy.deepcopy(output_tex.bg_color) if output_tex.bg_color else None,
             group=output_tex.group,
             select=True,
+            output_class=type(output_tex),
         )
         for l in cloned_layers:
             l.changed.connect(lambda layer=l: self.layer_tree._on_node_changed(layer))
@@ -1348,7 +1351,7 @@ class VariablesPanel(QWidget):
         self.layer_tree.rename_output(output_tex, new_name)
         self.layer_tree.variables_changed.emit()
         self.layer_tree.topology_changed.emit()
-        self._commit_undo(f"Rename Output Raster ({output_tex.name})")
+        self._commit_undo(f"Rename Output Texture ({output_tex.name})")
         self.outputTextureSelected.emit(output_tex)
 
     def _on_output_move_to_group(self, output_tex: OutputTexture, group_name: str):

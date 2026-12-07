@@ -64,7 +64,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
         if width > 0 and height > 0:
             initial_out = OutputTexture(
-                name="Output Raster",
+                name="Output Texture",
                 width=width,
                 height=height,
                 bg_color=bg_color,
@@ -119,7 +119,7 @@ class LayerTree(LayerYamlMixin, QObject):
         })
 
     # -------------------------------------------------------------------------
-    # Active Output Raster Delegation Properties
+    # Active Output Texture Delegation Properties
     # -------------------------------------------------------------------------
 
     @property
@@ -205,12 +205,12 @@ class LayerTree(LayerYamlMixin, QObject):
         return self._active_output is not None
 
     # -------------------------------------------------------------------------
-    # Output Raster & Variable Group Management
+    # Output Texture & Variable Group Management
     # -------------------------------------------------------------------------
 
     def ensure_active_output(
         self,
-        name: str = "Output Raster",
+        name: str = "Output Texture",
         width: int = 512,
         height: int = 512,
         is_canvas_established: bool = False,
@@ -246,18 +246,20 @@ class LayerTree(LayerYamlMixin, QObject):
 
     def add_output_texture(
         self,
-        name: str = "Output Raster",
+        name: str | None = None,
         width: int = 512,
         height: int = 512,
         bg_color: QColor | None = None,
         group: str = "Outputs",
         select: bool = True,
+        output_class: type[OutputTexture] = OutputTexture,
     ) -> OutputTexture:
-        """Create a new OutputTexture, add it to the project, and optionally set it as active."""
+        """Create a new output (an OutputTexture, or an OutputVector), add it to the project,
+        and optionally set it as active. The name defaults to the class's DEFAULT_NAME."""
         existing_names = [o.name for o in self.output_textures]
-        unique_name = get_unique_layer_name(name, existing_names)
+        unique_name = get_unique_layer_name(name or output_class.DEFAULT_NAME, existing_names)
         self.ensure_variable_group(group or "Outputs")
-        out = OutputTexture(
+        out = output_class(
             name=unique_name,
             width=width,
             height=height,
@@ -530,7 +532,7 @@ class LayerTree(LayerYamlMixin, QObject):
 
         An explicit per-output export path wins (relative paths resolve against
         the project file's directory). Otherwise a single exporting output saves
-        as a sibling of the project file (<project_stem>.png, the project folder name for <folder>/project.slip) and multiple exporting
+        as a sibling of the project file (<project_stem>.png, or .svg for an OutputVector; the project folder name for <folder>/project.slip) and multiple exporting
         outputs save into a <project_stem>_export folder, one file per output
         name. Unsaved projects resolve relative to the working directory with
         the stem "output".
@@ -551,10 +553,10 @@ class LayerTree(LayerYamlMixin, QObject):
                     path = os.path.join(project_dir, path)
                 targets.append((out, os.path.abspath(path)))
             elif len(exporting) == 1:
-                targets.append((out, os.path.join(project_dir, f"{project_stem}.png")))
+                targets.append((out, os.path.join(project_dir, f"{project_stem}{out.EXPORT_EXTENSION}")))
             else:
                 export_dir = os.path.join(project_dir, f"{project_stem}_export")
-                targets.append((out, os.path.join(export_dir, f"{out.name}.png")))
+                targets.append((out, os.path.join(export_dir, f"{out.name}{out.EXPORT_EXTENSION}")))
         return targets
 
     def has_fake_user(self, file_path: str) -> bool:

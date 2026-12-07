@@ -1,0 +1,62 @@
+Textures:
+  - name: Output Texture
+    type: output_texture
+    width: 2048
+    height: 1536
+    layers:
+      - name: Noise
+        type: noise
+        visible: false
+        wrap: Repeat
+        seed: $x
+        fractal: None
+        seamless: true
+        invert: true
+        position: [681.2, -438.2]
+      - name: Rect 1
+        type: rect
+        visible: false
+        rotation: -37.7
+        color: '#4E608F'
+        border_width: 212.66
+        feather: 109.32
+        position: [681.2, 664.2]
+        bevel: 75.49
+      - name: Rect
+        type: rect
+        visible: false
+        rotation: -37.7
+        color: '#4E608F'
+        position: [-746.2, -645.2]
+        scale: [0.671, 0.46]
+      - name: Film Grain
+        type: film_grain
+        script: layers/film_grain.py
+        amount: 0.01
+      - name: Horizon
+        type: horizon
+        angle: 1.08
+      - name: Guides
+        type: guides
+        visible: false
+      - name: Tint
+        type: tint
+        color: '#E06C61'
+      - name: Exposure
+        type: exposure
+        opacity: 0.7
+        exposure: 1.1
+        offset: -0.058
+      - name: Saturation
+        type: saturation
+        saturation: 2.02
+      - name: IMG_0958.JPEG
+        type: import
+        path: textures/IMG_0958.JPEG
+  - name: IMG_0958.JPEG
+    type: texture
+    path: textures/IMG_0958.JPEG
+Variables:
+  - name: x
+    type: float
+    value: 1000.0

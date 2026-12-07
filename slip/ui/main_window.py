@@ -14,7 +14,7 @@ from slip.ui.tool_options import ToolOptionsBar
 from slip.layers import discover_layer_types, is_menu_creatable, custom_layer
 from slip.core.layer_actions import run_layer_action
 from slip.core.layer_tree import LayerTree
-from slip.core.output_texture import OutputTexture
+from slip.core.output_texture import OutputTexture, OutputVector
 from slip.core.project_io import ProjectIO
 from slip.ui.theme import COLOR_HIGHLIGHT, COLOR_TEXT_MUTED, BUTTON_STYLE, ICON_BUTTON_STYLE
 from slip.ui.icons import get_icon
@@ -193,11 +193,11 @@ class SlipMainWindow(QMainWindow):
         preferences.editor().reset("files.recent")
 
     def new_project(self):
-        """Create a fresh project starting with a default Output Raster as the active workspace."""
+        """Create a fresh project starting with a default Output Texture as the active workspace."""
         if not self._maybe_save_changes():
             return
         default_out = OutputTexture(
-            name="Output Raster",
+            name="Output Texture",
             width=512,
             height=512,
             bg_color=None,
@@ -264,7 +264,7 @@ class SlipMainWindow(QMainWindow):
                     w = layer.width if layer.width > 0 else 512
                     h = layer.height if layer.height > 0 else 512
                     out_tex = OutputTexture(
-                        name="Output Raster",
+                        name="Output Texture",
                         width=w,
                         height=h,
                         bg_color=None,
@@ -410,18 +410,21 @@ class SlipMainWindow(QMainWindow):
     def export_image_as(self) -> bool:
         """Prompt user for a destination path, cache it in project metadata, and export."""
         default_dir = os.path.dirname(self.current_project_path) if self.current_project_path else ""
+        is_vector = isinstance(self.layer_tree.active_output, OutputVector)
+        extension = OutputVector.EXPORT_EXTENSION if is_vector else OutputTexture.EXPORT_EXTENSION
         if self.layer_tree.export_path:
             default_path = self.layer_tree.export_path
         elif self.current_project_path:
-            default_path = os.path.join(default_dir, f"{project_folder.project_name(self.current_project_path)}.png")
+            default_path = os.path.join(default_dir, f"{project_folder.project_name(self.current_project_path)}{extension}")
         else:
-            default_path = "output.png"
+            default_path = f"output{extension}"
 
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Export Composite Image As",
             default_path,
-            "PNG Images (*.png);;JPEG Images (*.jpg *.jpeg);;WebP Images (*.webp);;All Files (*.*)"
+            "SVG Images (*.svg)" if is_vector else
+            "PNG Images (*.png);;JPEG Images (*.jpg *.jpeg);;WebP Images (*.webp);;Windows Icons (*.ico);;All Files (*.*)"
         )
         if not path:
             return False
@@ -431,19 +434,20 @@ class SlipMainWindow(QMainWindow):
         return self._do_export(path)
 
     def _do_export(self, path: str, output_tex=None) -> bool:
-        ext = os.path.splitext(path)[1].lower().lstrip(".") or "png"
-        fmt = "JPEG" if ext in ("jpg", "jpeg") else ("WEBP" if ext == "webp" else "PNG")
+        output_tex = output_tex or self.layer_tree.active_output
         act_name = f"Exporting {os.path.basename(path)}..."
         self.status_bar.start_activity(act_name, total_steps=100)
         self.status_bar.update_activity(35, 100, "Rendering composite...")
         try:
-            ok = ProjectIO.export_image(
-                self.layer_tree, path, image_format=fmt, include_background=True, output_tex=output_tex
-            )
+            try:
+                ok = ProjectIO.export_output(self.layer_tree, output_tex, path)
+            except ValueError as error:  # a vector layer with no SVG form: say which
+                QMessageBox.warning(self, "Export Error", str(error))
+                return False
             if ok:
                 self.status_bar.update_activity(100, 100, f"Exported {os.path.basename(path)}")
                 bname = os.path.basename(path)
-                self.status_bar.set_last_action(f"Exported {fmt}: {bname}", can_undo=self.undo_stack.canUndo())
+                self.status_bar.set_last_action(f"Exported {bname}", can_undo=self.undo_stack.canUndo())
                 self._update_export_button_text()
                 return True
             else:
@@ -815,7 +819,7 @@ class SlipMainWindow(QMainWindow):
         self.layer_viewer = self.layer_hierarchy
         dock_hierarchy = self._add_dock("Layer Hierarchy", "Dock_LayerHierarchy", self.layer_hierarchy, Qt.RightDockWidgetArea, min_w=240)
 
-        # 2. Inspector (Layers, Output Rasters & Images)
+        # 2. Inspector (Layers, Output Textures & Images)
         self.inspector = Inspector(self)
         self.layer_inspector = self.inspector
         dock_inspector = self._add_dock("Inspector", "Dock_Inspector", self.inspector, Qt.RightDockWidgetArea, min_w=200)

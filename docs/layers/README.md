@@ -37,7 +37,7 @@ defaults. The same pages open inside SLIP with F1.
         - [Rect](class_rect.md) (`rect`): A filled rectangle; its size defaults to the parent frame (the canvas).
         - [Shape](class_shape.md) (`shape`): An ellipse filling the frame, or a regular polygon or star centered in it (outer radius half the frame's short side, first corner pointing up).
       - [Noise](class_noise.md) (`noise`): Procedural noise or gradient mapped from `color_low` (0) to `color_high` (1).
-    - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Raster.
+    - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Texture.
     - [Text](class_text.md) (`text`): Text in a style; fields set on the layer override the style's.
   - [Upscale](class_upscale.md) (`upscale`): Full-frame resample layer: scales the composite below it by scale_x/scale_y.
   - [Vibrance](class_vibrance.md) (`vibrance`): Adjustment layer: saturation weighted toward muted colors, sparing skin when boosting.

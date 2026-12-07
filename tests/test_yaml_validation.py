@@ -11,7 +11,7 @@ def _output_yaml(layers_block: str) -> str:
     return (
         "Outputs:\n"
         "  - name: Main\n"
-        "    type: output_raster\n"
+        "    type: output_texture\n"
         "    width: 16\n"
         "    height: 16\n"
         "    layers:\n" + layers_block
@@ -88,7 +88,7 @@ def test_every_layer_type_round_trips_with_non_default_values(qapp):
     group = None
     for layer_class in discover_layer_types():
         if layer_class.__name__ == "OutputTextureLayer":
-            layer = layer_class(output_name="Output Raster")
+            layer = layer_class(output_name="Output Texture")
         else:
             layer = layer_class()
         for spec in layer_class.property_specs():

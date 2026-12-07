@@ -1,6 +1,6 @@
 """
-SLIP Inspector: Unified Inspector panel for Layers, Output Rasters, and Project Images.
-Delegates layer-specific controls to layers, provides canvas/export controls for Output Rasters,
+SLIP Inspector: Unified Inspector panel for Layers, Output Textures, and Project Images.
+Delegates layer-specific controls to layers, provides canvas/export controls for Output Textures,
 and provides rich metadata and import options when an image texture variable is selected.
 Supports single-layer and multi-layer selection with multi-editing of common parameters.
 """
@@ -19,7 +19,7 @@ from slip.layers.blend import BLEND_MODES
 from slip.layers.base_layer import BaseLayer
 from slip.layers.transform_layer import TransformLayer
 from slip.layers.reference import layer_description
-from slip.core.output_texture import OutputTexture
+from slip.core.output_texture import OutputTexture, OutputVector
 from slip.core.texture_format import CHANNELS_OPTIONS, COLOR_SPACE_OPTIONS
 from slip.ui.inspector_widgets import FieldBinding, make_reset_btn, inspector_header, inspector_row
 from slip.ui.field_editors.choice_box import ChoiceBox
@@ -38,7 +38,7 @@ BIT_DEPTH_LABELS = {"8-bit": 8, "16-bit": 16, "32-bit Float": 32}
 
 
 class Inspector(QWidget):
-    """Unified Inspector panel for active Layers, Output Rasters, and selected Images."""
+    """Unified Inspector panel for active Layers, Output Textures, and selected Images."""
 
     layerModified = Signal(object)
     imageImportRequested = Signal(str, dict)  # (file_path, options)
@@ -169,7 +169,7 @@ class Inspector(QWidget):
         self.c_layout.addWidget(self.layer_appearance_widget)
 
         # -------------------------------------------------------------
-        # 4. Output Raster Inspector Section
+        # 4. Output Texture Inspector Section
         # -------------------------------------------------------------
         self.output_section_widget = QWidget(self.content)
         ol = QVBoxLayout(self.output_section_widget)
@@ -232,11 +232,16 @@ class Inspector(QWidget):
         self._update_out_color_btn()
         ol.addWidget(inspector_row("Color", self.out_color_btn))
 
-        ol.addWidget(inspector_header("Output Format"))
+        # Pixel format: an Output Vector (SVG) has none, so the box hides for it.
+        self.out_format_box = QWidget()
+        format_layout = QVBoxLayout(self.out_format_box)
+        format_layout.setContentsMargins(0, 0, 0, 0)
+        format_layout.setSpacing(6)
+        format_layout.addWidget(inspector_header("Output Format"))
 
         self.out_format_effective_lbl = QLabel("Effective: RGBA 8-bit sRGB")
         self.out_format_effective_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 10px;")
-        ol.addWidget(self.out_format_effective_lbl)
+        format_layout.addWidget(self.out_format_effective_lbl)
 
         self.out_channels_combo = QComboBox()
         self.out_channels_combo.setFixedHeight(24)
@@ -245,7 +250,7 @@ class Inspector(QWidget):
         self.out_channels_reset = make_reset_btn(
             lambda: self._reset_format_field("channels"), "Reset Channels"
         )
-        ol.addWidget(inspector_row("Channels", self.out_channels_combo, self.out_channels_reset))
+        format_layout.addWidget(inspector_row("Channels", self.out_channels_combo, self.out_channels_reset))
 
         self.out_bitdepth_combo = QComboBox()
         self.out_bitdepth_combo.setFixedHeight(24)
@@ -254,7 +259,7 @@ class Inspector(QWidget):
         self.out_bitdepth_reset = make_reset_btn(
             lambda: self._reset_format_field("bit_depth"), "Reset Bit Depth"
         )
-        ol.addWidget(inspector_row("Bit Depth", self.out_bitdepth_combo, self.out_bitdepth_reset))
+        format_layout.addWidget(inspector_row("Bit Depth", self.out_bitdepth_combo, self.out_bitdepth_reset))
 
         self.out_colorspace_combo = QComboBox()
         self.out_colorspace_combo.setFixedHeight(24)
@@ -263,14 +268,15 @@ class Inspector(QWidget):
         self.out_colorspace_reset = make_reset_btn(
             lambda: self._reset_format_field("color_space"), "Reset Color Space"
         )
-        ol.addWidget(inspector_row("Color Space", self.out_colorspace_combo, self.out_colorspace_reset))
+        format_layout.addWidget(inspector_row("Color Space", self.out_colorspace_combo, self.out_colorspace_reset))
 
         self.out_format_warn = QLabel()
         self.out_format_warn.setPixmap(get_pixmap("warning", COLOR_CAUTION, 14))
         self.out_format_warn.setToolTip("Manual format overridden by the layer stack")
         self.out_format_warn.setFixedSize(16, 16)
         self.out_format_warn.hide()
-        ol.addWidget(inspector_row("Override", self.out_format_warn))
+        format_layout.addWidget(inspector_row("Override", self.out_format_warn))
+        ol.addWidget(self.out_format_box)
 
         ol.addWidget(inspector_header("Output Export"))
 
@@ -285,7 +291,7 @@ class Inspector(QWidget):
         self.out_export_path_edit.editingFinished.connect(self._on_out_export_path_edited)
         ol.addWidget(inspector_row("Export Path", self.out_export_path_edit))
 
-        self.btn_export_output = QPushButton("Export Output Raster...")
+        self.btn_export_output = QPushButton("Export Output Texture...")
         self.btn_export_output.setCursor(Qt.PointingHandCursor)
         self.btn_export_output.setStyleSheet(BUTTON_PRIMARY_STYLE)
         self.btn_export_output.clicked.connect(self._on_export_output_clicked)
@@ -495,10 +501,10 @@ class Inspector(QWidget):
             self.setUpdatesEnabled(True)
 
     # -------------------------------------------------------------------------
-    # Output Raster Mode
+    # Output Texture Mode
     # -------------------------------------------------------------------------
     def set_output_texture(self, output_tex: OutputTexture | None):
-        """Display canvas & export properties for a selected Output Raster."""
+        """Display canvas & export properties for a selected Output Texture."""
         if not output_tex:
             self._current_output_tex = None
             if not self._current_layer and not self._current_image_info:
@@ -531,7 +537,7 @@ class Inspector(QWidget):
             self.name_edit.setReadOnly(False)
             self.badge_lbl.setText("Output")
             self.badge_lbl.setStyleSheet(f"color: {COLOR_HIGHLIGHT}; font-size: 10px; font-weight: 700; background: transparent; border: none; padding: 0px;")
-            self.type_icon.setPixmap(get_pixmap("output_texture", COLOR_HIGHLIGHT, 16))
+            self.type_icon.setPixmap(get_pixmap(output_tex.ICON_NAME, COLOR_HIGHLIGHT, 16))
 
             layer_count = len(output_tex.all_layers())
             eff_w, eff_h = output_tex.get_effective_dimensions()
@@ -543,10 +549,10 @@ class Inspector(QWidget):
 
             if output_tex.preview_image and not output_tex.preview_image.isNull():
                 self.out_thumb_lbl.setPixmap(
-                    render_thumbnail(output_tex.preview_image, 64, fallback_icon="output_texture")
+                    render_thumbnail(output_tex.preview_image, 64, fallback_icon=output_tex.ICON_NAME)
                 )
             else:
-                self.out_thumb_lbl.setPixmap(get_pixmap("output_texture", COLOR_TEXT_MUTED, 32))
+                self.out_thumb_lbl.setPixmap(get_pixmap(output_tex.ICON_NAME, COLOR_TEXT_MUTED, 32))
 
             if crop_layer is not None:
                 # A visible Crop layer overrides the canvas dimensions: pin the fields.
@@ -571,7 +577,9 @@ class Inspector(QWidget):
 
             self.out_exports_check.setChecked(output_tex.exports)
             self.out_export_path_edit.setText(output_tex.export_path or "")
-            self.out_export_path_edit.setPlaceholderText(f"Default: {output_tex.name}.png")
+            self.out_export_path_edit.setPlaceholderText(f"Default: {output_tex.name}{output_tex.EXPORT_EXTENSION}")
+            self.btn_export_output.setText(f"Export {output_tex.DEFAULT_NAME}...")
+            self.out_format_box.setVisible(not isinstance(output_tex, OutputVector))
 
             # Declared output format (manual) vs effective (stack-overridden)
             fmt = output_tex.texture_format

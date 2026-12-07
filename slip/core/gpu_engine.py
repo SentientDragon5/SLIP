@@ -361,6 +361,13 @@ class GpuRenderer:
             return self._render(root, self._read_display)
         return encode_output(_straight(self._render(root, self._read_pixels)), spec.format)
 
+    def render_coverage(self, spec: RenderSpec) -> np.ndarray:
+        """A spec's float alpha (0..1, top row first, no background): what SVG export traces."""
+        if spec.width <= 0 or spec.height <= 0:
+            raise ValueError(f"Cannot render a {spec.width}x{spec.height} output")
+        root = compile_output(spec, False, True)
+        return self._render(root, self._read_pixels)[..., 3].copy()
+
     def _render(self, root: Node, read):
         """Run a graph and return `read(root texture)`. The context is made current first:
         a thread may hold several (tests do)."""

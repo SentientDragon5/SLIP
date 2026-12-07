@@ -1,4 +1,4 @@
-"""SLIP Output Raster: a named layer-tree composition with canvas & export settings."""
+"""SLIP Output Texture: a named layer-tree composition with canvas & export settings."""
 
 from dataclasses import replace
 
@@ -16,11 +16,17 @@ FORMAT_FIELDS = ("channels", "bit_depth", "color_space")
 
 
 class OutputTexture:
-    """Represents an output texture composition: a collection of layers with canvas & export settings."""
+    """Represents an output texture composition: a collection of layers with canvas & export settings.
+    "Texture" means raster: it renders and exports pixels (OutputVector exports SVG)."""
+
+    YAML_TYPE = "output_texture"
+    DEFAULT_NAME = "Output Texture"
+    ICON_NAME = "output_texture"
+    EXPORT_EXTENSION = ".png"
 
     def __init__(
         self,
-        name: str = "Output Raster",
+        name: str = "Output Texture",
         width: int = 512,
         height: int = 512,
         bg_color: QColor | None = None,
@@ -97,7 +103,7 @@ class OutputTexture:
         """Serialize this output texture to a dictionary, storing only overridden parameters."""
         d = {
             "name": self.name,
-            "type": "output_raster",
+            "type": self.YAML_TYPE,
         }
         if int(self.width) != 512:
             d["width"] = int(self.width)
@@ -178,3 +184,22 @@ class OutputTexture:
         channels = "R" if self.is_grayscale_stack() else manual.channels
         return TextureFormat(channels=channels, bit_depth=manual.bit_depth, color_space=manual.color_space)
 
+
+
+class OutputVector(OutputTexture):
+    """An output whose layers are shapes, exported as SVG (slip/core/svg_export.py). The canvas
+    previews it through the GPU like any output; it has no pixel format."""
+
+    YAML_TYPE = "output_vector"
+    DEFAULT_NAME = "Output Vector"
+    ICON_NAME = "output_vector"
+    EXPORT_EXTENSION = ".svg"
+
+    def __init__(self, name: str = "Output Vector", **kwargs):
+        super().__init__(name=name, **kwargs)
+
+    def set_format_override(self, field: str, value):
+        raise ValueError(f"Output Vector '{self.name}' is SVG: it has no pixel format ({field})")
+
+
+OUTPUT_TYPES = {output_class.YAML_TYPE: output_class for output_class in (OutputTexture, OutputVector)}

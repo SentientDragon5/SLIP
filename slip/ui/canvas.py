@@ -3,7 +3,7 @@ import sys
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
 from PySide6.QtGui import QColor, QPixmap, QImage, QBrush, QPainter, QPen
 from PySide6.QtWidgets import (
-    QGraphicsView, QGraphicsScene, QApplication, QWidget, QVBoxLayout, QLabel, QPushButton
+    QGraphicsView, QGraphicsScene, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 )
 from slip.core.layer_tree import LayerTree
 from slip.core.gpu_engine import NODE_CACHE_BUDGET_BYTES
@@ -24,8 +24,15 @@ from slip.ui.status_bar import SlipStatusBar
 from slip.ui.ruler import CanvasRuler, RULER_THICKNESS
 
 
-# Opened by the welcome screen's Open Example; bundled into the exe by slip.spec.
-EXAMPLE_PROJECT = os.path.join("examples", "screenshot", "project.slip")
+# The welcome screen's example projects (examples/<folder>); slip.spec copies them beside the exe.
+EXAMPLE_PROJECTS = (("Cliff Example", "cliff"), ("Icon Example", "icon"))
+
+
+def examples_dir() -> str:
+    """examples/ beside slip.exe, or in the repository when running from source."""
+    if getattr(sys, "frozen", False):
+        return os.path.join(os.path.dirname(sys.executable), "examples")
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "examples"))
 
 
 
@@ -112,11 +119,19 @@ class CanvasEmptyOverlay(QWidget):
         self.recent_layout.setSpacing(4)
         box_layout.addWidget(self.recent_box)
 
-        btn_example = QPushButton("Start with an Example")
-        btn_example.setCursor(Qt.PointingHandCursor)
-        btn_example.setStyleSheet(btn_style)
-        btn_example.clicked.connect(self._on_open_example)
-        box_layout.addWidget(btn_example)
+        examples_row = QHBoxLayout()
+        examples_row.setSpacing(14)
+        examples_label = QLabel("or open an example:")
+        examples_label.setStyleSheet(f"font-size: 13px; color: {COLOR_TEXT_SECONDARY}; border: none;")
+        examples_row.addWidget(examples_label)
+        for label, folder in EXAMPLE_PROJECTS:
+            btn_example = QPushButton(label)
+            btn_example.setCursor(Qt.PointingHandCursor)
+            btn_example.setStyleSheet(btn_style)
+            btn_example.clicked.connect(lambda checked=False, folder=folder: self._on_open_example(folder))
+            examples_row.addWidget(btn_example)
+        examples_row.addStretch(1)
+        box_layout.addLayout(examples_row)
 
         hint_drop = QLabel("or drag and drop an image / project anywhere")
         hint_drop.setAlignment(Qt.AlignCenter)
@@ -189,23 +204,12 @@ class CanvasEmptyOverlay(QWidget):
         if hasattr(main_win, "open_project"):
             main_win.open_project()
 
-    def _on_open_example(self):
+    def _on_open_example(self, folder: str):
+        project_path = os.path.join(examples_dir(), folder, "project.slip")
+        if not os.path.isfile(project_path):
+            raise FileNotFoundError(f"Example project not found: {project_path}")
         self.hide()
-        main_win = self.canvas.window()
-        roots = [
-            getattr(sys, "_MEIPASS", ""),
-            os.path.dirname(os.path.abspath(sys.argv[0])),
-            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")),
-            os.getcwd(),
-        ]
-        for root in roots:
-            if not root:
-                continue
-            cand = os.path.join(root, EXAMPLE_PROJECT)
-            if os.path.isfile(cand):
-                main_win.open_project(cand)
-                return
-        raise FileNotFoundError(f"Example project not found: {EXAMPLE_PROJECT}")
+        self.canvas.window().open_project(project_path)
 
 
 class CanvasView(QGraphicsView):
