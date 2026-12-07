@@ -580,6 +580,38 @@ class LayerTree(LayerYamlMixin, QObject):
         self.variables_changed.emit()
         self.topology_changed.emit()
 
+    def texture_users(self, file_path: str) -> list[BaseLayer]:
+        """Every layer, across all outputs, that draws the texture file `file_path`."""
+        norm = os.path.abspath(file_path)
+        return [layer for layer in self.all_project_layers()
+                if getattr(layer, "file_path", None) and os.path.abspath(layer.file_path) == norm]
+
+    def remove_texture(self, file_path: str) -> int:
+        """Take a texture out of the project: the layers drawing it (in every output) and its
+        fake user and group. The file on disk stays. Returns how many layers were removed."""
+        norm = os.path.abspath(file_path)
+        users = set(map(id, self.texture_users(norm)))
+
+        def without_users(layers: list[BaseLayer]) -> list[BaseLayer]:
+            kept = [layer for layer in layers if id(layer) not in users]
+            for layer in kept:
+                if isinstance(layer, GroupLayer):
+                    layer.layers = without_users(layer.layers)
+            return kept
+
+        for out in self.output_textures:
+            out.layers = without_users(out.layers)
+            out.preview_image = None
+        self.fake_user_textures.discard(norm)
+        self.texture_variable_groups.pop(norm, None)
+        self.selected_layers = [layer for layer in self.selected_layers if id(layer) not in users]
+        self.update_live_canvas_dimensions()
+        self.fake_user_changed.emit(norm, False)
+        self.topology_changed.emit()
+        self.variables_changed.emit()
+        self.selection_changed.emit(self.selected_layers)
+        return len(users)
+
     def all_layers(self) -> list[BaseLayer]:
         """Return a flat list of all layers in the active output texture."""
         return self._active_output.all_layers() if self._active_output is not None else []

@@ -41,13 +41,11 @@ my_project/
 
 Requires Python 3.10 to 3.12 (64-bit).
 
-> switch these to python commands
 ```
 make install
 make run
-```
-
 make build
+```
 
 ## Keyboard Shortcuts
 

@@ -11,7 +11,7 @@ from PySide6.QtGui import QPixmap, QImage, QPainter, QColor, QDrag
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QFrame, QMenu, QFileDialog,
-    QApplication, QInputDialog, QCheckBox
+    QApplication, QInputDialog, QCheckBox, QMessageBox
 )
 from slip.layers.import_layer import ImportLayer
 from slip.core.layer_tree import LayerTree
@@ -419,6 +419,7 @@ class TextureCardWidget(VariableCardBase):
     addRequested = Signal(str)
     fakeUserToggled = Signal(str, bool)
     moveToGroupRequested = Signal(str, str)
+    deleteRequested = Signal(str)
 
     def __init__(self, texture_info: dict, layer_tree: LayerTree, parent=None):
         super().__init__(72, parent)
@@ -572,6 +573,9 @@ class TextureCardWidget(VariableCardBase):
         menu.addAction("Reveal in File Explorer", self._reveal_in_explorer)
         menu.addAction("Copy File Path", lambda: QApplication.clipboard().setText(self.file_path))
         menu.addAction("Reload Texture", self._reload_texture)
+        menu.addSeparator()
+        menu.addAction(get_icon("trash", COLOR_TEXT_PRIMARY, 14), "Delete Texture...",
+                       lambda: self.deleteRequested.emit(self.file_path))
         menu.exec(event.globalPos())
 
     def _reveal_in_explorer(self):
@@ -1222,6 +1226,7 @@ class VariablesPanel(QWidget):
                     tex_card.addRequested.connect(self._on_texture_add_requested)
                     tex_card.fakeUserToggled.connect(self._on_texture_fake_user_toggled)
                     tex_card.moveToGroupRequested.connect(self._on_texture_move_to_group)
+                    tex_card.deleteRequested.connect(self._on_texture_delete_requested)
                     grp_widget.add_card(tex_card)
                     card_count += 1
 
@@ -1399,6 +1404,25 @@ class VariablesPanel(QWidget):
         action = "Enable" if enabled else "Disable"
         name = os.path.basename(norm)
         self._commit_undo(f"{action} Fake User ({name})")
+
+    def _on_texture_delete_requested(self, file_path: str):
+        """Ask first, then take the texture and every layer drawing it out of the project."""
+        name = os.path.basename(file_path)
+        users = self.layer_tree.texture_users(file_path)
+        layers_note = (f"{len(users)} {'layer uses' if len(users) == 1 else 'layers use'} it and will be deleted too.\n\n"
+                       if users else "")
+        answer = QMessageBox.question(
+            self, "Delete Texture",
+            f"Delete {name} from the project?\n\n{layers_note}"
+            "The file stays on disk, and Undo brings the texture back.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        if self._selected_path == os.path.abspath(file_path):
+            self._selected_path = None
+        self.layer_tree.remove_texture(file_path)
+        self._commit_undo(f"Delete Texture ({name})")
 
     def _on_texture_move_to_group(self, file_path: str, group_name: str):
         self.layer_tree.set_texture_group(file_path, group_name)
