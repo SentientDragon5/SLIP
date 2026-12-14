@@ -4,7 +4,7 @@ SLIP Transform Layer: Abstract Base Class for Layers with Dimensions and Transfo
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QPointF, QRectF, QTimer
 from PySide6.QtGui import QImage, QTransform
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from slip.layers.base_layer import BaseLayer
@@ -15,6 +15,7 @@ from slip.ui.inspector_widgets import (
 )
 from slip.layers.properties import Prop
 from slip.ui.theme import COLOR_TEXT_SECONDARY
+from slip.ui.transform_tools import TRANSFORM_TOOLS
 
 
 WRAP_MODES = ("Clip", "Repeat", "Mirror")  # outside the frame; the order is the GPU index (shaders/frame_wrap.glsl)
@@ -23,6 +24,8 @@ WRAP_MODES = ("Clip", "Repeat", "Mirror")  # outside the frame; the order is the
 
 class TransformLayer(BaseLayer):
     """Abstract base layer with inherent dimensions, position, scale, and rotation."""
+
+    CANVAS_TOOLS = TRANSFORM_TOOLS  # Move, Rotate, Scale and Move Pivot belong to layers that have a transform
     PAIR_FIELDS = {"position": ("x", "y"), "scale": ("scale_x", "scale_y")}
     PROPERTIES = (
         Prop("x", "float", 0.0, "Horizontal offset in pixels; written as position: [x, y].", suffix=" px"),
@@ -234,7 +237,21 @@ class TransformLayer(BaseLayer):
                 layout.addWidget(row)
         wrap_specs = tuple(spec for spec in self.property_specs() if spec.name == "wrap")  # crop removes it
         if wrap_specs:
-            layout.addWidget(inspector_property_rows(self, wrap_specs, widget))
+            wrap_rows = inspector_property_rows(self, wrap_specs, widget)
+            layout.addWidget(wrap_rows)
+
+            def show_wrap_rows():
+                wrap_rows.setVisible(self.has_frame())
+
+            def disconnect_wrap_rows():
+                try:
+                    self.changed.disconnect(show_wrap_rows)
+                except (RuntimeError, TypeError):
+                    pass
+
+            show_wrap_rows()
+            self.changed.connect(show_wrap_rows)
+            widget.destroyed.connect(disconnect_wrap_rows)
 
         # Size (editable for raster layers: width/height resample the source)
         if show_size:
@@ -260,6 +277,8 @@ class TransformLayer(BaseLayer):
 
                 size_edit.valueChanged.connect(on_size)
                 layout.addWidget(inspector_row("Size", size_edit, size_reset))
+            elif any(spec.name == "size" for spec in self.yaml_field_specs()):  # a frame of its own (procedural, draw)
+                layout.addWidget(self.frame_size_row(widget))
             else:
                 size_lbl = QLabel(f"{self.width} x {self.height} px")
                 size_lbl.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
@@ -311,6 +330,76 @@ class TransformLayer(BaseLayer):
             return rect
         corner = to_parent.map(rect.topLeft())
         return rect.translated(math.floor(corner.x() + 0.5) - corner.x(), math.floor(corner.y() + 0.5) - corner.y())
+
+    def frame_size_row(self, widget: QWidget) -> QWidget:
+        """The editable Size row of a layer whose frame is its own (0 on an axis follows the
+        parent, the canvas): the fields show the resolved size, typing an axis pins it, and the
+        reset arrow goes back to following the canvas. `widget` is the inspector it is shown in."""
+        # Size: 0 follows the parent frame; the fields show the resolved size.
+        size_edit = Vector2Edit(suffix=" px", single_step=1.0, has_link=True, min_val=0.0, max_val=16384.0,
+                                x_label="W", y_label="H")
+        size_edit.set_locked(self.width > 0 and self.height > 0)  # an axis following the canvas (0) cannot keep a ratio
+        def reset_size():
+            self.width = self.height = 0
+            self.clear_override("size")
+            sync_size()
+            self.changed.emit()
+
+        size_reset = make_reset_btn(reset_size, "Reset Size to the canvas")
+
+        def document_size():
+            tree = getattr(widget.window(), "layer_tree", None)
+            return (tree.width, tree.height) if tree is not None else (0, 0)
+
+        def sync_size():
+            size_edit.blockSignals(True)
+            size_edit.set_values(*self.frame_size(*document_size()))
+            size_edit.blockSignals(False)
+            size_reset.setVisible(self.is_overridden("size"))
+
+        def set_size(width, height):
+            doc_w, doc_h = document_size()
+            # The axis not edited still shows the canvas size: it keeps following the canvas.
+            self.width = 0 if int(round(width)) == doc_w and self.width == 0 else int(round(width))
+            self.height = 0 if int(round(height)) == doc_h and self.height == 0 else int(round(height))
+            sync_size()
+            self.changed.emit()
+
+        def pin_axis(axis: int):
+            """Typing an axis pins it, even to the canvas size."""
+            if axis == 0:
+                self.width = int(round(size_edit.spin_x.value()))
+            else:
+                self.height = int(round(size_edit.spin_y.value()))
+            self.mark_override("size")
+            sync_size()
+            self.changed.emit()
+
+        size_edit.valueChanged.connect(set_size)
+        size_edit.userEdited.connect(pin_axis)
+        make_vector_bindable(size_edit, self, "size")
+        size_spec = next(spec for spec in self.yaml_field_specs() if spec.name == "size")
+        size_row = inspector_row("Size", size_edit, size_reset, size_spec.description)
+        QTimer.singleShot(0, widget, sync_size)  # needs the window; dropped if the widget is gone first
+
+        def show_size_row():  # a layer generated everywhere has no frame to size
+            size_row.setVisible(self.has_frame())
+
+        def disconnect_size_row():
+            try:
+                self.changed.disconnect(show_size_row)
+            except (RuntimeError, TypeError):
+                pass
+
+        if not self.has_frame():  # the row is not in a layout yet: showing it now would make it a window
+            size_row.hide()
+        self.changed.connect(show_size_row)
+        widget.destroyed.connect(disconnect_size_row)
+        return size_row
+
+    def has_frame(self) -> bool:
+        """False for a layer generated everywhere (infinite noise): no frame to wrap."""
+        return True
 
     def _native_dimensions(self) -> tuple[int, int]:
         """Natural source dimensions (raster image), or (0, 0) when non-raster."""

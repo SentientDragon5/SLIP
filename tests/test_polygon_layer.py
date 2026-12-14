@@ -1,11 +1,10 @@
-"""Polygon layer: coverage, validation, YAML and the gizmo's vertex editing (goldens in test_gpu_render.py)."""
+"""Polygon layer: coverage, validation, YAML and the Edit Points tool (goldens in test_gpu_render.py)."""
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtWidgets import QGraphicsSceneMouseEvent
+from PySide6.QtCore import Qt
 
 from helpers import rendered
-from slip.core.layer_tree import LayerTree
+from test_canvas_tools import click, drag, window  # noqa: F401  (the canvas window fixture and mouse helpers)
 from slip.layers import create_layer_from_dict
 from slip.layers.polygon_layer import MAX_POINTS, PolygonLayer
 
@@ -57,82 +56,75 @@ def test_points_round_trip_through_yaml_and_clone():
 DOC_W, DOC_H = 100, 100
 
 
-class FakeCanvas:
-    def __init__(self):
-        self.layer_tree = LayerTree(DOC_W, DOC_H)
-
-    def window(self):
-        return None
-
-
-def mouse(gizmo, kind, scene_pos, modifiers):
-    event = QGraphicsSceneMouseEvent(kind)
-    event.setButton(Qt.LeftButton)
-    event.setScenePos(scene_pos)
-    event.setPos(gizmo.mapFromScene(scene_pos))
-    event.setModifiers(modifiers)
-    return event
-
-
-def click_drag(gizmo, start_doc, end_doc, modifiers=Qt.NoModifier):
-    """Press at start, move to end, release; positions in document pixels."""
-    to_scene = lambda point: QPointF(point[0] - DOC_W / 2, point[1] - DOC_H / 2)
-    gizmo.mousePressEvent(mouse(gizmo, QEvent.GraphicsSceneMousePress, to_scene(start_doc), modifiers))
-    gizmo.mouseMoveEvent(mouse(gizmo, QEvent.GraphicsSceneMouseMove, to_scene(end_doc), modifiers))
-    gizmo.mouseReleaseEvent(mouse(gizmo, QEvent.GraphicsSceneMouseRelease, to_scene(end_doc), modifiers))
-
-
 @pytest.fixture
-def square_gizmo(qapp):
-    from slip.ui.gizmo import TransformGizmoItem
-
+def square(window):
+    """A square polygon in the 200 x 100 window canvas: vertices at document (80, 30), (120, 30), (120, 70), (80, 70)."""
     layer = polygon(points=[[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]], size=[80, 80])
-    gizmo = TransformGizmoItem(FakeCanvas())
-    gizmo.set_target_layer(layer)
-    return layer, gizmo  # frame spans document 10..90, vertices at 30 and 70
+    window.add_layer(layer)
+    window.canvas.tools.set_tool("polygon_points")
+    return layer
 
 
-def test_dragging_a_vertex_moves_only_that_vertex(square_gizmo):
-    layer, gizmo = square_gizmo
-    click_drag(gizmo, (30, 30), (20, 26))
-    assert layer.points == [[0.125, 0.2], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]
-    assert (layer.x, layer.y) == (0.0, 0.0)
+def test_polygon_layer_offers_the_edit_points_tool_after_the_transform_tools(window, square):
+    groups = [[tool.NAME for tool in group] for group in window.canvas.tools.tool_groups()]
+    assert groups == [["select"], ["move", "rotate", "scale", "pivot"], ["polygon_points"]]
 
 
-def test_dragging_a_vertex_of_a_rotated_layer_follows_the_mouse(square_gizmo):
-    layer, gizmo = square_gizmo
-    layer.rotation = 90.0
-    gizmo.set_target_layer(layer)
-    click_drag(gizmo, (70, 30), (80, 30))  # rotated 90: the first vertex sits top right
-    assert layer.points[0] == pytest.approx([0.25, 0.125])
+def test_dragging_a_vertex_moves_only_that_vertex(window, square):
+    drag(window, (80, 30), (70, 26))
+    flat = [value for point in square.points for value in point]
+    assert flat == pytest.approx([0.125, 0.2, 0.75, 0.25, 0.75, 0.75, 0.25, 0.75], abs=0.01)
+    assert (square.x, square.y) == (0.0, 0.0)
 
 
-def test_shift_click_on_an_edge_adds_a_vertex_and_drags_it(square_gizmo):
-    layer, gizmo = square_gizmo
-    click_drag(gizmo, (50, 30), (50, 20), Qt.ShiftModifier)
-    assert layer.points == [[0.25, 0.25], [0.5, 0.125], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]
+def test_dragging_a_vertex_of_a_rotated_layer_follows_the_mouse(window, square):
+    square.rotation = 90.0  # about the center (100, 50): vertex 0 sits top right, at (120, 30)
+    drag(window, (120, 30), (130, 30))
+    assert square.points[0] == pytest.approx([0.25, 0.125], abs=0.01)
 
 
-def test_ctrl_click_removes_a_vertex_but_keeps_three(square_gizmo):
-    layer, gizmo = square_gizmo
-    click_drag(gizmo, (70, 70), (70, 70), Qt.ControlModifier)
-    assert layer.points == [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]]
-    click_drag(gizmo, (30, 30), (30, 30), Qt.ControlModifier)
-    assert len(layer.points) == 3
+def test_a_dragged_vertex_snaps_to_the_canvas_center(window, square):
+    drag(window, (80, 30), (99, 26))
+    assert square.points[0][0] == pytest.approx(0.5, abs=0.001)
 
 
-def test_plain_drag_on_an_edge_moves_the_layer(square_gizmo):
-    layer, gizmo = square_gizmo
-    click_drag(gizmo, (50, 70), (55, 73))
-    assert (layer.x, layer.y) == pytest.approx((5.0, 3.0))
-    assert layer.points[0] == [0.25, 0.25]
+def test_clicking_an_edge_adds_a_vertex_and_drags_it(window, square):
+    drag(window, (90, 30), (90, 20))
+    assert len(square.points) == 5
+    assert square.points[1] == pytest.approx([0.375, 0.125], abs=0.01)
+    assert square.points[0] == [0.25, 0.25] and square.points[2] == [0.75, 0.25]
 
 
-def test_vertex_hints(square_gizmo):
-    from slip.ui.gizmo import TransformGizmoItem
+def test_ctrl_click_removes_a_vertex_but_keeps_three(window, square):
+    click(window, 120, 70, Qt.ControlModifier)
+    assert square.points == [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]]
+    click(window, 80, 30, Qt.ControlModifier)
+    assert len(square.points) == 3
 
-    _, gizmo = square_gizmo
-    vertex = gizmo.mapFromScene(QPointF(30 - DOC_W / 2, 30 - DOC_H / 2))
-    assert gizmo._hit_test(vertex) == TransformGizmoItem.MODE_VERTEX
-    assert ("Ctrl+LMB", "Remove vertex") in TransformGizmoItem.HINTS[TransformGizmoItem.MODE_VERTEX]
-    assert ("Shift+LMB", "Add vertex") in TransformGizmoItem.HINTS[TransformGizmoItem.MODE_EDGE]
+
+def test_an_edit_is_one_undo_step(window, square):
+    drag(window, (80, 30), (70, 26))
+    assert window.undo_stack.undoText() == f"Edit Points {square.name}"
+    window.undo_stack.undo()
+    assert square.points[0] == [0.25, 0.25]
+
+
+def test_the_overlay_follows_the_active_tool(window, square):
+    overlay = window.canvas.tools.tool.overlay
+    assert overlay.isVisible() and len(overlay._vertices) == 4
+    window.canvas.tools.set_tool("select")
+    assert not overlay.isVisible()
+
+
+def test_inspector_has_a_row_per_vertex_and_edits_move_them(qapp):
+    from slip.ui.field_editors import Vector2Edit
+
+    layer = polygon(points=[[0, 0], [1, 0], [1, 1], [0, 1]])
+    widget = layer.create_inspector_widget()
+    vertex_edits = [edit for edit in widget.findChildren(Vector2Edit) if edit.spin_x.singleStep() == 0.01]
+    assert [(edit.spin_x.value(), edit.spin_y.value()) for edit in vertex_edits] == [(0, 0), (1, 0), (1, 1), (0, 1)]
+    vertex_edits[2].spin_x.setValue(0.5)
+    assert layer.points[2] == [0.5, 1.0] and layer.is_overridden("points")
+    layer.points.append([0.5, 0.5])  # a vertex added on the canvas adds a row
+    layer.changed.emit()
+    assert len([e for e in widget.findChildren(Vector2Edit) if e.spin_x.singleStep() == 0.01]) == 5

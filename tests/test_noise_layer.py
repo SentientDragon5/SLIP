@@ -97,3 +97,46 @@ def test_infinite_noise_ignores_size_and_wrap():
     assert layer.frame_size(40, 30) == (40.0, 30.0)
     assert (render_layer(layer)[..., 3] == 255).all()
     assert np.array_equal(render_layer(layer), render_layer(noise(infinite=True)))
+
+
+def test_normalize_stretches_perlin_and_simplex_to_the_full_range():
+    for noise_type in ("Perlin", "Simplex"):
+        plain = field(noise(noise_type=noise_type, fractal="None", frequency=20), 256, 256)
+        stretched = field(noise(noise_type=noise_type, fractal="None", frequency=20, normalize=True), 256, 256)
+        assert stretched.std() > plain.std() * 1.2
+        assert stretched.max() > 0.97 and stretched.min() < 0.03
+
+
+def test_minkowski_exponent_changes_voronoi_cells():
+    euclid = field(noise(noise_type="Voronoi"))
+    manhattan = field(noise(noise_type="Voronoi", distance_metric="Minkowski", minkowski_exponent=1.0))
+    star = field(noise(noise_type="Voronoi", distance_metric="Minkowski", minkowski_exponent=0.5))
+    assert np.abs(manhattan - field(noise(noise_type="Voronoi", distance_metric="Manhattan"))).max() < 2 / 255
+    assert np.abs(star - euclid).mean() > 0.02
+    assert np.abs(star - manhattan).mean() > 0.02
+
+
+def test_simplex_tiles_when_seamless():
+    layer = noise(noise_type="Simplex", seamless=True, frequency=3.3, size=[32, 48], wrap="Repeat")
+    assert seam_jump(layer) <= 1.5
+
+
+def test_wrap_row_hides_for_infinite_noise(qapp):
+    from PySide6.QtWidgets import QLabel
+
+    layer = noise()
+    widget = layer.create_inspector_widget()
+    wrap_label = next(label for label in widget.findChildren(QLabel) if label.text() == "Wrap")
+
+    def wrap_hidden():  # no show(): ask whether the label or one of its parents was hidden explicitly
+        ancestor = wrap_label
+        while ancestor is not widget:
+            if ancestor.isHidden():
+                return True
+            ancestor = ancestor.parentWidget()
+        return False
+
+    assert not wrap_hidden()
+    layer.infinite = True
+    layer.changed.emit()
+    assert wrap_hidden()

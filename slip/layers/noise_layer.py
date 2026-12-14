@@ -14,7 +14,7 @@ from slip.layers.properties import Prop
 GRADIENT_TYPES = ("Linear Gradient", "Radial Gradient", "Angular Gradient", "Diamond Gradient")
 NOISE_TYPES = (*GRADIENT_TYPES, "Value", "Perlin", "Simplex", "Voronoi", "Voronoi Edges")
 FRACTAL_TYPES = ("None", "fBM", "Ridged", "Ping-Pong")
-DISTANCE_METRICS = ("Euclidean", "Manhattan", "Chebyshev")
+DISTANCE_METRICS = ("Euclidean", "Manhattan", "Chebyshev", "Minkowski")
 MAX_OCTAVES = 8
 
 class NoiseLayer(ProceduralLayer):
@@ -23,7 +23,8 @@ class NoiseLayer(ProceduralLayer):
     Noise is laid out in cells: `frequency` cells span the frame's short side.
     Gradients span the frame and ignore frequency, fractal and distortion.
     Move, rotate and scale the noise with the layer's transform; `wrap` decides what
-    shows outside the frame, and `infinite` generates it everywhere."""
+    shows outside the frame, and `infinite` generates it everywhere.
+    """
 
     LAYER_TYPE = "Noise"
     ICON_NAME = "layer_noise"
@@ -46,8 +47,13 @@ class NoiseLayer(ProceduralLayer):
         Prop("jitter", "float", 1.0, "Voronoi: how far feature points stray from their cell centers.", min=0.0, max=1.0),
         Prop("distance_metric", "choice", "Euclidean", "Voronoi: how distance to feature points is measured.",
              choices=DISTANCE_METRICS),
-        Prop("seamless", "bool", False, "Tile across the frame (Value, Perlin and Voronoi; frequency is rounded to "
-             "whole cells; exact when lacunarity is a whole number). Simplex does not tile.", check_text="Tile"),
+        Prop("minkowski_exponent", "float", 0.5, "Voronoi with Minkowski distance: the exponent (1 is Manhattan, 2 is "
+             "Euclidean; below 1 gives star-shaped cells).", min=0.1, max=32.0, step=0.1),
+        Prop("normalize", "bool", False, "Stretch each octave of Perlin and Simplex noise to fill 0 to 1 "
+             "(they cluster around the middle otherwise; the other types already fill it).", check_text="Normalize"),
+        Prop("seamless", "bool", False, "Tile across the frame (frequency is rounded to whole cells; exact when "
+             "lacunarity is a whole number). Simplex tiles by cross-fading shifted copies, which softens its contrast "
+             "toward the middle of each tile.", check_text="Tile"),
         Prop("invert", "bool", False, "Swap the low and high ends.", check_text="Invert"),
         Prop("infinite", "bool", False, "Generate everywhere instead of inside the frame: no size and no wrap; "
              "position, rotation and scale still move the noise, and frequency counts cells across the "
@@ -68,6 +74,8 @@ class NoiseLayer(ProceduralLayer):
         self.distortion = 0.0
         self.jitter = 1.0
         self.distance_metric = "Euclidean"
+        self.minkowski_exponent = 0.5
+        self.normalize = False
         self.seamless = False
         self.invert = False
         self.infinite = False

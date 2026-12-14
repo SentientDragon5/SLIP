@@ -11,7 +11,7 @@ from slip.core.render_thread import RenderThread
 from slip.core.render_spec import RenderSpec
 from slip.ui.snapping import SnappingEngine, SnapIndicatorItem
 from slip.ui.gizmo import TransformGizmoItem
-from slip.ui.transform_tools import TRANSFORM_TOOLS, SelectionOutlineItem
+from slip.ui.transform_tools import CANVAS_TOOLS, SelectionOutlineItem
 from slip.ui.context_hints import show_hints
 from slip.ui.canvas_tools import CanvasToolController
 from slip.ui.crop_overlay import CropOverlayItem
@@ -276,7 +276,7 @@ class CanvasView(QGraphicsView):
         self.scene().addItem(self.selection_outline)
 
         # The canvas's own tools, the selected layer's (its CANVAS_TOOLS), and the input routed to them.
-        self.tools = CanvasToolController(self, TRANSFORM_TOOLS)
+        self.tools = CanvasToolController(self, CANVAS_TOOLS)
         self.setMouseTracking(True)
 
         # Decoupled Asynchronous Compositing Pipeline (persistent render thread)

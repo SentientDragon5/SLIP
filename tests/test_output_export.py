@@ -4,9 +4,10 @@ import os
 
 from PySide6.QtGui import QImage
 
-from helpers import BLUE, RED, image_array, make_solid_image
+from helpers import BLUE, RED, image_array, make_solid_image, render, render_final
 from slip.core.layer_tree import LayerTree
 from slip.core.project_io import ProjectIO
+from slip.core.render_spec import RenderSpec
 from slip.layers.crop_layer import CropLayer
 from slip.layers.import_layer import ImportLayer
 
@@ -129,6 +130,45 @@ def test_effective_dimensions_with_visible_crop():
     crop.visible = False
     assert out.get_visible_crop() is None
     assert out.get_effective_dimensions() == (64, 64)
+
+
+def _crop_then_upscale_output(upscale_above_crop: bool):
+    """A 64x64 image, cropped to 32x32, upscaled 2x, on a document-sized canvas."""
+    from slip.layers.upscale_layer import UpscaleLayer
+
+    tree = LayerTree()
+    out = tree.add_output_texture(name="A", width=64, height=64, group="Outputs")
+    image, crop, upscale = ImportLayer(image=make_solid_image(64, 64, RED)), CropLayer(width=32, height=32), UpscaleLayer(scale_x=2.0, scale_y=2.0)
+    out.layers = [upscale, crop, image] if upscale_above_crop else [crop, upscale, image]
+    return out
+
+
+def test_upscale_after_crop_is_twice_the_cropped_size():
+    out = _crop_then_upscale_output(upscale_above_crop=True)
+    assert out.get_effective_dimensions() == (64, 64)  # 64 -> crop 32 -> 2x
+
+
+def test_crop_above_upscale_cuts_the_enlarged_image():
+    out = _crop_then_upscale_output(upscale_above_crop=False)
+    assert out.get_effective_dimensions() == (32, 32)  # 64 -> 2x 128 -> crop 32
+
+
+def test_exported_pixels_match_the_effective_dimensions():
+    for upscale_above_crop in (True, False):
+        out = _crop_then_upscale_output(upscale_above_crop)
+        spec = RenderSpec.from_layers(out.layers, out.width, out.height)
+        img = render_final(spec)
+        assert (img.width(), img.height()) == out.get_effective_dimensions()
+        assert tuple(image_array(img)[img.height() // 2, img.width() // 2]) == RED
+
+
+def test_upscale_without_crop_exports_the_larger_size():
+    from slip.layers.upscale_layer import UpscaleLayer
+
+    spec = RenderSpec.from_layers([UpscaleLayer(scale_x=2.0, scale_y=1.5), ImportLayer(image=make_solid_image(16, 16, RED))], 16, 16)
+    img = render_final(spec)
+    assert (img.width(), img.height()) == (32, 24)
+    assert (render(spec).width(), render(spec).height()) == (16, 16)  # the viewport keeps the document size
 
 
 def test_ico_export_holds_every_size_up_to_the_output(qapp, tmp_path):

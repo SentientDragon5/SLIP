@@ -464,7 +464,7 @@ class GpuRenderer:
     def _place_key(self, node: Node) -> tuple:
         placement = node.placement
         return (_gl_matrix(placement.to_local), _rect_key(placement.rect), placement.opacity,
-                placement.blend_mode, placement.wrap)
+                placement.blend_mode, placement.wrap, placement.nearest)
 
     def _shape_field_key(self, node: Node) -> tuple:
         view = node.view
@@ -561,7 +561,7 @@ class GpuRenderer:
         content_node = node.inputs[1]
         rendered = content_node.kind != "raster"  # a render target, not an uploaded image
         stretched = not placement.to_local.isIdentity() or (placement.rect.width(), placement.rect.height()) != content_node.size
-        content.filter = (moderngl.LINEAR, moderngl.LINEAR) if stretched else (moderngl.NEAREST, moderngl.NEAREST)
+        content.filter = (moderngl.LINEAR, moderngl.LINEAR) if stretched and not placement.nearest else (moderngl.NEAREST, moderngl.NEAREST)
         content.repeat_x = content.repeat_y = placement.wrap == "Repeat"
         content.use(0)
         below.use(1)

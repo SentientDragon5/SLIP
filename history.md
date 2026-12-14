@@ -610,3 +610,25 @@ Research and groundwork for GPU shader rendering (the phased plan, now complete,
 * **Settings** (`slip/core/export_settings.py`): GIMP's export options that Qt can write, each a `Prop` with a default: PNG compression level (9), JPEG and WebP quality (90, high but lossy), JPEG progressive and optimize (on), WebP lossless (off), TIFF compression (LZW, for 32-bit float outputs). An Output Texture keeps the ones the user edited in `export_overrides`, written as `export:` even at their default; `write_image` applies them. Not offered: JPEG subsampling, smoothing and DCT method, WebP alpha quality (no Qt option).
 * **Inspector**: under Export Path, only the rows of the format the export path writes (PNG when there is none; TIFF for 32-bit float; WebP hides Quality while Lossless is on), each with a reset arrow while edited; a scrub is one undo step.
 * **Tests**: `tests/test_export_settings.py`.
+
+## 37. Procedural Layer Follow-ups
+
+* **Shape modes**: Hypocycloid (`sides` cusps, distance to a 24-segment polyline of one half arc), Ring (`inner_radius` hole, `arc` sweep centered on the top), Squircle (`corner_exponent`, gradient-normalized superellipse filling the frame) and Cross (`arm_width`), with presets Astroid, Ring, Squircle and Cross.
+* **Noise options**: Minkowski distance for Voronoi (`minkowski_exponent`), `normalize` (stretches each octave of Perlin and Simplex from its measured range to 0..1; Value and Voronoi already fill it), and `seamless` Simplex (cross-fades the noise with copies shifted one period back, which softens contrast toward the middle of each tile).
+* **Inspector**: the Wrap row hides for infinite noise (`TransformLayer.has_frame()`); Polygon shows an X / Y row per vertex that stays in sync with canvas edits (`ProceduralLayer.list_property_editor`).
+* **Tests**: shape, noise and polygon test files; layer reference regenerated.
+
+## 38. Tool Ownership, Snapping, Edit Points
+
+* **Tools by class**: Select stays the canvas's; Move, Rotate, Scale and Move Pivot are `TransformLayer.CANVAS_TOOLS`, so an adjustment layer shows Select alone. `canvas_tool_groups()` returns one group per declaring class and the toolbar draws a divider between groups. A tool declares `STARTS_ACTIVE` (the brush) instead of "the class's first tool"; tools get `activate()` / `deactivate()` hooks.
+* **Snapping in the tools**: `TransformDrag` snaps the selection box when moving, rotation to the cardinal angles and 15 degree steps, and the box edges when scaling, with the gizmo's guides (Ctrl off for move and scale, Alt off for rotate). `SnappingEngine` takes a list of `moving_layers` to ignore.
+* **Edit Points** (`slip/layers/polygon_tool.py`): the polygon layer's tool (drag a vertex, click an edge to add one, Ctrl+click to remove, snapping with Alt to bypass, one undo step per edit, overlay while active). The gizmo's vertex code and `VERTEX_PROPERTY` are gone.
+* **Typed shapes**: `BaseLayer.parse_preset` lets a class make a preset from the palette text; Shape reads "12 gon", "7-sided", "6 point star", and has presets for the polygon names up to Dodecagon.
+* **Draw layer size**: the editable Size row moved from `ProceduralLayer` to `TransformLayer.frame_size_row` and any layer with a `size` field uses it; resizing the frame leaves the pixels alone.
+* **Tests**: `test_canvas_tools.py` (snapping), `test_polygon_layer.py` (the tool), `test_layer_presets.py`, `test_draw_layer.py`.
+
+## 39. Crop and Upscale Resize the Stack
+
+* **In place**: as exported, the first visible Crop or Horizon cuts everything below it to its window and an Upscale resamples everything below it to the scaled size; layers above see the new size as their canvas (`compile_stack(resizing=True)`, `Placement.nearest` for the Nearest filter). 2k image, crop to 1k, upscale 2x now exports 2k; an upscale below the crop is cut by it. The viewport still renders at the document size.
+* **One size rule**: `exported_size` in `render_graph.py` walks the stack the same way, and `OutputTexture.get_effective_dimensions` uses it, so the inspector and the export agree.
+* **Tests**: `test_output_export.py`.

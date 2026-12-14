@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QGraphicsItem
 
 from slip.layers.crop_layer import CropLayer
 
+BORDER_MARGIN = 8.0  # scene units around the document that the overlay may paint in
 CONTEXT_DIM_COLOR = QColor(10, 11, 14)  # tint for the dimmed outside; alpha from dim_opacity
 
 
@@ -29,8 +30,14 @@ class CropOverlayItem(QGraphicsItem):
         self.setZValue(10)  # above the composite (0), below the gizmo (1000)
         self.setVisible(False)
 
-    def boundingRect(self) -> QRectF:
+    def document_rect(self) -> QRectF:
         return self.canvas_view._doc_rect or QRectF()
+
+    def boundingRect(self) -> QRectF:
+        """The document plus room for the frame's border: a crop on the document's edge puts the
+        border half outside it, and anything painted past the bounding rect is clipped away."""
+        document = self.document_rect()
+        return document.adjusted(-BORDER_MARGIN, -BORDER_MARGIN, BORDER_MARGIN, BORDER_MARGIN) if not document.isNull() else document
 
     def _focus_layer(self):
         """The layer whose place in the stack decides the display: the primary selection."""
@@ -96,7 +103,7 @@ class CropOverlayItem(QGraphicsItem):
         frame.addPolygon(self.frame_polygon(crop_layer))
         frame.closeSubpath()
         outside = QPainterPath()
-        outside.addRect(self.boundingRect())
+        outside.addRect(self.document_rect())
         outside = outside.subtracted(frame)
 
         painter.save()

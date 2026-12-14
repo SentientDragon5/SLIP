@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QImage
 from slip.layers.base_layer import BaseLayer, layer_dict
 from slip.layers.group_layer import GroupLayer
 from slip.layers.crop_layer import CropLayer
+from slip.core.render_graph import exported_size
 from slip.core.texture_format import TextureFormat
 from slip.core.export_settings import EXPORT_SETTINGS, validate_export_setting
 
@@ -178,15 +179,9 @@ class OutputTexture:
         return None
 
     def get_effective_dimensions(self) -> tuple[int, int]:
-        """Dimensions of this output's rendered result.
-
-        A visible crop (Crop or Horizon) defines the output window.
-        """
-        crop = self.get_visible_crop()
-        if crop is not None:
-            crop_w, crop_h = crop.get_window_size(int(self.width), int(self.height))
-            return max(1, int(round(crop_w))), max(1, int(round(crop_h)))
-        return int(self.width), int(self.height)
+        """Dimensions of this output as exported: the canvas carried up the stack, resampled by
+        each Upscale and cut to the first visible crop (Crop or Horizon)."""
+        return exported_size(self.layers, (int(self.width), int(self.height)))
 
     def is_grayscale_stack(self) -> bool:
         """True when the visible layer stack produces grayscale (single-channel) output."""

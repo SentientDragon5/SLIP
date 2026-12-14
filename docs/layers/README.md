@@ -33,9 +33,9 @@ defaults. The same pages open inside SLIP with F1.
     - [Import Layer](class_import_layer.md) (`import`): Layer representing an imported raster image (PNG, JPG, JPEG) with background loading.
     - [Procedural Layer](class_procedural_layer.md): A layer generated from layer-local coordinates; its size defaults to the parent frame (the canvas).
       - [Filled Shape Layer](class_filled_shape_layer.md): A filled shape with an optional border and feathered edge.
-        - [Polygon](class_polygon.md) (`polygon`): A filled polygon through `points`, each a fraction of the frame ([0, 0] top left, [1, 1] bottom right), so resizing the frame scales the outline. Edges may cross: the even-odd rule decides what is inside. Edit the vertices on the canvas.
+        - [Polygon](class_polygon.md) (`polygon`): A filled polygon through `points`, each a fraction of the frame ([0, 0] top left, [1, 1] bottom right), so resizing the frame scales the outline. Edges may cross: the even-odd rule decides what is inside. Edit the vertices on the canvas with the Edit Points tool.
         - [Rect](class_rect.md) (`rect`): A filled rectangle; its size defaults to the parent frame (the canvas).
-        - [Shape](class_shape.md) (`shape`): An ellipse filling the frame, or a regular polygon or star centered in it (outer radius half the frame's short side, first corner pointing up).
+        - [Shape](class_shape.md) (`shape`): An ellipse or squircle filling the frame, or a regular polygon, star, hypocycloid, ring or cross centered in it (outer radius half the frame's short side, first corner pointing up).
       - [Noise](class_noise.md) (`noise`): Procedural noise or gradient mapped from `color_low` (0) to `color_high` (1).
     - [Render Texture](class_render_texture.md) (`render_texture`): Transformable layer drawing the live composite of a referenced Output Texture.
     - [Text](class_text.md) (`text`): Text in a style; fields set on the layer override the style's.

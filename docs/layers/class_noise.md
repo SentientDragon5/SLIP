@@ -24,6 +24,8 @@ Noise is laid out in cells: `frequency` cells span the frame's short side. Gradi
 | float | [distortion](#property-distortion) | `0.0` |
 | float | [jitter](#property-jitter) | `1.0` |
 | String | [distance_metric](#property-distance-metric) | `Euclidean` |
+| float | [minkowski_exponent](#property-minkowski-exponent) | `0.5` |
+| bool | [normalize](#property-normalize) | `false` |
 | bool | [seamless](#property-seamless) | `false` |
 | bool | [invert](#property-invert) | `false` |
 | bool | [infinite](#property-infinite) | `false` |
@@ -128,9 +130,27 @@ Voronoi: how far feature points stray from their cell centers.
 
 String **distance_metric** = `Euclidean`
 
-- Options: Euclidean, Manhattan, Chebyshev
+- Options: Euclidean, Manhattan, Chebyshev, Minkowski
 
 Voronoi: how distance to feature points is measured.
+
+---
+
+<a id="property-minkowski-exponent"></a>
+
+float **minkowski_exponent** = `0.5`
+
+- Range: 0.1 to 32
+
+Voronoi with Minkowski distance: the exponent (1 is Manhattan, 2 is Euclidean; below 1 gives star-shaped cells).
+
+---
+
+<a id="property-normalize"></a>
+
+bool **normalize** = `false`
+
+Stretch each octave of Perlin and Simplex noise to fill 0 to 1 (they cluster around the middle otherwise; the other types already fill it).
 
 ---
 
@@ -138,7 +158,7 @@ Voronoi: how distance to feature points is measured.
 
 bool **seamless** = `false`
 
-Tile across the frame (Value, Perlin and Voronoi; frequency is rounded to whole cells; exact when lacunarity is a whole number). Simplex does not tile.
+Tile across the frame (frequency is rounded to whole cells; exact when lacunarity is a whole number). Simplex tiles by cross-fading shifted copies, which softens its contrast toward the middle of each tile.
 
 ---
 

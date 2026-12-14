@@ -76,14 +76,11 @@ Don't build the application unless directly told to.
 - Layers declare their registration metadata (`LAYER_TYPE`, `CLI_FLAG`, `MENU_PARENT`, `MENU_LABEL`, `FILE_EXTENSIONS`).
 - `discover_layer_types()` dynamically scans and populates menu items and CLI flags.
 
-### **Canvas Tools: the Canvas's, then the Layer's**
-- Select (W), Move (G), Rotate (R), Scale (S) and Move Pivot belong to the canvas (`slip/ui/transform_tools.py`): always on the toolbar, working on the whole selection. The canvas passes them to `CanvasToolController`.
-- A layer class adds its own tools after them in `CANVAS_TOOLS` (`CanvasTool` subclasses from `slip/ui/canvas_tools.py`), merged along its bases; each lives in its layer's module (paint tools in `slip/layers/draw/`).
+### **Canvas Tools: owned by the class that declares them**
+- Select (W) belongs to the canvas (`slip/ui/transform_tools.py`): always on the toolbar. Move (G), Rotate (R), Scale (S) and Move Pivot are `TransformLayer.CANVAS_TOOLS`, offered only while a transform layer is selected (an adjustment layer shows Select alone); they work on the whole selection.
+- A layer class adds its own tools in `CANVAS_TOOLS` (`CanvasTool` subclasses from `slip/ui/canvas_tools.py`), merged along its bases; each lives in its layer's module (paint tools in `slip/layers/draw/`, Edit Points in `slip/layers/polygon_tool.py`). The toolbar groups tools by the class that declares them, with a divider between groups.
+- Move, Rotate and Scale snap like the gizmo (`TransformDrag`); tools that drag points snap through `canvas.snapping_engine` and show `canvas.snap_indicator` guides.
 - The tool options bar and the controller only talk to `CanvasTool`; never name a concrete tool or layer there.
-
----
-
-## 3. Engineering & Code Quality Standards
 
 ### Keep It Lean (KISS & Anti-Bloat)
 - **No Double Solving**: Do not implement multiple overlapping solutions for the same issue.

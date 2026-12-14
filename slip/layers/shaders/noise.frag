@@ -8,7 +8,9 @@ uniform float u_lacunarity;
 uniform float u_gain;
 uniform float u_distortion;
 uniform float u_jitter;
-uniform int u_distance_metric;  // index in DISTANCE_METRICS: 0 Euclidean, 1 Manhattan, 2 Chebyshev
+uniform int u_distance_metric;  // index in DISTANCE_METRICS: 0 Euclidean, 1 Manhattan, 2 Chebyshev, 3 Minkowski
+uniform float u_minkowski_exponent;
+uniform bool u_normalize;
 uniform bool u_seamless;
 uniform bool u_invert;
 uniform vec4 u_color_low;       // straight RGBA
@@ -83,7 +85,7 @@ float simplex_corner(vec2 cell, vec2 offset, int seed) {
     return falloff * falloff * falloff * falloff * dot(vec2(cos(angle), sin(angle)), offset);
 }
 
-float simplex_noise(vec2 p, int seed) {
+float simplex_sample(vec2 p, int seed) {
     float skew = (p.x + p.y) * SKEW;
     vec2 cell = floor(p + skew);
     float unskew = (cell.x + cell.y) * UNSKEW;
@@ -93,6 +95,17 @@ float simplex_noise(vec2 p, int seed) {
         + simplex_corner(cell + step_xy, p0 - step_xy + UNSKEW, seed)
         + simplex_corner(cell + 1.0, p0 - 1.0 + 2.0 * UNSKEW, seed);
     return clamp(total * 35.0 + 0.5, 0.0, 1.0);
+}
+
+// Tiles by blending the noise with copies shifted one period back along x, y and both: at each
+// edge of the tile the weights hand over to the copy that continues across it.
+float simplex_noise(vec2 p, int seed, vec2 period) {
+    if (period.x <= 0.0) return simplex_sample(p, seed);
+    vec2 u = fract(p / period);
+    vec2 base = p - period * floor(p / period);
+    float along_x = mix(simplex_sample(base, seed), simplex_sample(base - vec2(period.x, 0.0), seed), u.x);
+    float along_x_shifted = mix(simplex_sample(base - vec2(0.0, period.y), seed), simplex_sample(base - period, seed), u.x);
+    return mix(along_x, along_x_shifted, u.y);
 }
 
 vec2 voronoi_distances(vec2 p, int seed, vec2 period) {
@@ -108,6 +121,8 @@ vec2 voronoi_distances(vec2 p, int seed, vec2 period) {
             vec2 off = abs(point - f);
             float distance = u_distance_metric == 1 ? off.x + off.y
                            : u_distance_metric == 2 ? max(off.x, off.y)
+                           : u_distance_metric == 3 ? pow(pow(off.x, u_minkowski_exponent) + pow(off.y, u_minkowski_exponent),
+                                                          1.0 / u_minkowski_exponent)
                            : length(off);
             second = distance < nearest ? nearest : min(second, distance);
             nearest = min(nearest, distance);
@@ -116,13 +131,24 @@ vec2 voronoi_distances(vec2 p, int seed, vec2 period) {
     return vec2(nearest, second);
 }
 
-float base_noise(vec2 p, int seed, vec2 period) {
+float raw_noise(vec2 p, int seed, vec2 period) {
     if (u_noise_type == 4) return value_noise(p, seed, period);
     if (u_noise_type == 5) return perlin_noise(p, seed, period);
-    if (u_noise_type == 6) return simplex_noise(p, seed);
+    if (u_noise_type == 6) return simplex_noise(p, seed, period);
     vec2 distances = voronoi_distances(p, seed, period);
     if (u_noise_type == 7) return clamp(distances.x, 0.0, 1.0);
     return clamp(distances.y - distances.x, 0.0, 1.0);
+}
+
+// Where each type's noise lives (measured: the range holding 99.8% of one octave), by NOISE_TYPES index 4..8.
+// Value and Voronoi already fill 0 to 1; Perlin and Simplex cluster around the middle.
+const vec2 TYPICAL_RANGE[5] = vec2[5](vec2(0.0, 1.0), vec2(0.09, 0.89), vec2(0.15, 0.85), vec2(0.0, 1.0), vec2(0.0, 1.0));
+
+float base_noise(vec2 p, int seed, vec2 period) {
+    float value = raw_noise(p, seed, period);
+    if (!u_normalize) return value;
+    vec2 range = TYPICAL_RANGE[u_noise_type - 4];
+    return clamp((value - range.x) / (range.y - range.x), 0.0, 1.0);
 }
 
 float gradient_value(vec2 local, vec2 frame_size) {

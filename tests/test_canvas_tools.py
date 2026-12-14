@@ -181,3 +181,50 @@ def test_h_toggles_visibility_in_the_layer_list(window, two_rects):
     tree_widget.setFocus()
     QTest.keyClick(tree_widget, Qt.Key_H)
     assert not left.visible
+
+
+def selection_drag(window, kind, start):
+    from slip.ui.transform_tools import TransformDrag
+
+    return TransformDrag(window.layer_tree, kind, QPointF(*start), window.canvas)
+
+
+def test_move_tool_snaps_the_selection_and_ctrl_turns_it_off(window, two_rects):
+    left, _right = two_rects
+    window.layer_tree.set_selection([left], primary=left)
+    window.canvas.tools.set_tool("move")
+    drag(window, (50, 50), (99, 50))  # the box's center lands 1 px short of the canvas center
+    assert pivot(window, left) == (100, 50)
+    window.undo_stack.undo()
+    held = selection_drag(window, "move", (50, 50))  # Ctrl during the drag (a press with Ctrl starts a box)
+    held.follow(QPointF(99, 50), Qt.ControlModifier)
+    assert pivot(window, left) == (99, 50)
+
+
+def test_rotate_tool_snaps_to_cardinal_angles_and_alt_turns_it_off(window, two_rects):
+    left, _right = two_rects
+    window.layer_tree.set_selection([left], primary=left)
+    window.canvas.tools.set_tool("rotate")
+    drag(window, (70, 50), (51, 70))  # about 87 degrees
+    assert left.rotation == 90.0
+    window.undo_stack.undo()
+    selection_drag(window, "rotate", (70, 50)).follow(QPointF(51, 70), Qt.AltModifier)
+    assert 86.0 < left.rotation < 88.0
+
+
+def test_scale_tool_snaps_the_box_edges(window, two_rects):
+    left, _right = two_rects
+    window.layer_tree.set_selection([left], primary=left)
+    window.canvas.tools.set_tool("scale")
+    drag(window, (70, 50), (148, 50))  # edges would land 1 px inside the canvas center and the left edge
+    assert (left.width, left.height) == (100, 100)
+
+
+def test_snap_guides_show_while_dragging_and_clear_after(window, two_rects):
+    left, _right = two_rects
+    window.layer_tree.set_selection([left], primary=left)
+    held = selection_drag(window, "move", (50, 50))
+    held.follow(QPointF(99, 50))
+    assert window.canvas.snap_indicator._guides
+    held.finish()
+    assert window.canvas.snap_indicator._guides == []

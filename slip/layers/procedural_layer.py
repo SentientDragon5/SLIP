@@ -10,16 +10,12 @@ GPU: slip/core/gpu_engine.py (_GENERATOR_HEAD / _GENERATOR_MAIN) binds every
 `u_<name>` uniform the shaders declare from the Prop `name`.
 """
 
-from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from slip.layers.properties import Prop
 from slip.layers.transform_layer import TransformLayer
-from slip.ui.field_editors import Vector2Edit
 from slip.ui.theme import COLOR_TEXT_SECONDARY
-from slip.ui.inspector_widgets import (
-    inspector_header, inspector_property_rows, inspector_row, make_reset_btn, make_vector_bindable,
-)
+from slip.ui.inspector_widgets import inspector_header, inspector_property_rows
 
 
 UNBOUNDED = "Unbounded"  # frame_wrap() of a layer generated everywhere (no clip, no tiling)
@@ -42,10 +38,6 @@ class ProceduralLayer(TransformLayer):
     # ------------------------------------------------------------------
     # Layout
     # ------------------------------------------------------------------
-
-    def has_frame(self) -> bool:
-        """False for a layer generated everywhere (infinite noise): no size, no wrap."""
-        return True
 
     def frame_size(self, parent_w: float, parent_h: float) -> tuple[float, float]:
         if not self.has_frame():
@@ -71,78 +63,22 @@ class ProceduralLayer(TransformLayer):
         layout.setSpacing(4)
         layout.addWidget(inspector_header(self.LAYER_TYPE))
 
-        # Size: 0 follows the parent frame; the fields show the resolved size.
-        size_edit = Vector2Edit(suffix=" px", single_step=1.0, has_link=True, min_val=0.0, max_val=16384.0,
-                                x_label="W", y_label="H")
-        size_edit.set_locked(self.width > 0 and self.height > 0)  # an axis following the canvas (0) cannot keep a ratio
-        def reset_size():
-            self.width = self.height = 0
-            self.clear_override("size")
-            sync_size()
-            self.changed.emit()
-
-        size_reset = make_reset_btn(reset_size, "Reset Size to the canvas")
-
-        def document_size():
-            tree = getattr(widget.window(), "layer_tree", None)
-            return (tree.width, tree.height) if tree is not None else (0, 0)
-
-        def sync_size():
-            size_edit.blockSignals(True)
-            size_edit.set_values(*self.frame_size(*document_size()))
-            size_edit.blockSignals(False)
-            size_reset.setVisible(self.is_overridden("size"))
-
-        def set_size(width, height):
-            doc_w, doc_h = document_size()
-            # The axis not edited still shows the canvas size: it keeps following the canvas.
-            self.width = 0 if int(round(width)) == doc_w and self.width == 0 else int(round(width))
-            self.height = 0 if int(round(height)) == doc_h and self.height == 0 else int(round(height))
-            sync_size()
-            self.changed.emit()
-
-        def pin_axis(axis: int):
-            """Typing an axis pins it, even to the canvas size."""
-            if axis == 0:
-                self.width = int(round(size_edit.spin_x.value()))
-            else:
-                self.height = int(round(size_edit.spin_y.value()))
-            self.mark_override("size")
-            sync_size()
-            self.changed.emit()
-
-        size_edit.valueChanged.connect(set_size)
-        size_edit.userEdited.connect(pin_axis)
-        make_vector_bindable(size_edit, self, "size")
-        size_spec = next(spec for spec in self.yaml_field_specs() if spec.name == "size")
-        size_row = inspector_row("Size", size_edit, size_reset, size_spec.description)
-        layout.addWidget(size_row)
-        QTimer.singleShot(0, widget, sync_size)  # needs the window; dropped if the widget is gone first
-
-        def show_size_row():  # infinite noise has no frame to size
-            size_row.setVisible(self.has_frame())
-
-        def disconnect_size_row():
-            try:
-                self.changed.disconnect(show_size_row)
-            except (RuntimeError, TypeError):
-                pass
-
-        show_size_row()
-        self.changed.connect(show_size_row)
-        widget.destroyed.connect(disconnect_size_row)
+        layout.addWidget(self.frame_size_row(widget))
         transform_names = {spec.name for spec in TransformLayer.property_specs()}
         shape_specs = tuple(spec for spec in self.property_specs() if spec.name not in transform_names)
-        # Lists (polygon points) are edited on the canvas: show how instead of a field.
         for spec in shape_specs:
             if spec.kind == "list":
-                note = QLabel(f"{spec.display_label}: {spec.description}")
-                note.setWordWrap(True)
-                note.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
-                layout.addWidget(note)
+                layout.addWidget(self.list_property_editor(spec, widget))
         layout.addWidget(inspector_property_rows(self, tuple(s for s in shape_specs if s.kind != "list"), widget))
         layout.addWidget(super().create_inspector_widget(parent=widget, show_size=False))
         return widget
+
+    def list_property_editor(self, spec: Prop, parent: QWidget) -> QWidget:
+        """The inspector widget for a list Prop; by default a note pointing at the canvas."""
+        note = QLabel(f"{spec.display_label}: {spec.description}", parent)
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
+        return note
 
     # ------------------------------------------------------------------
     # Serialization (size is the frame: 0 on an axis follows the parent)

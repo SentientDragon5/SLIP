@@ -80,7 +80,7 @@ def layer_entry(layer_cls) -> PaletteEntry:
         layer_cls.MENU_LABEL.replace("&", "").strip(),
         " > ".join(part.replace("&", "").strip() for part in getattr(layer_cls, "MENU_PARENT", ())),
         layer_cls,
-        f"{layer_cls.__name__} {getattr(layer_cls, 'LAYER_TYPE', '')}".lower(),
+        " ".join((layer_cls.__name__, getattr(layer_cls, "LAYER_TYPE", ""), *layer_cls.SEARCH_TERMS)).lower(),
         add,
     )
 
@@ -96,6 +96,15 @@ def preset_entries(layer_cls) -> list[PaletteEntry]:
                          f"{preset.name} {layer_cls.__name__} {getattr(layer_cls, 'LAYER_TYPE', '')}".lower(),
                          adder(preset))
             for preset in layer_cls.PRESETS]
+
+
+def typed_preset_entries(layer_cls, query: str) -> list[PaletteEntry]:
+    """The preset the layer class makes from the typed text itself ("12 gon"), as a row that outranks the rest."""
+    preset = layer_cls.parse_preset(query)
+    if preset is None:
+        return []
+    return [PaletteEntry(preset.name, layer_cls.MENU_LABEL.replace("&", "").strip(), layer_cls, query,
+                         lambda main_window: main_window.add_layer(layer_cls.from_preset(preset)))]
 
 
 # New custom layers from slip/templates/, Python first: Enter on "custom" picks it.
@@ -207,6 +216,7 @@ class QuickAddCommandPalette(QDialog):
         entries = [*CUSTOM_ENTRIES, *(layer_entry(cls) for cls in layer_classes),
                    *(entry for cls in layer_classes for entry in preset_entries(cls))]
         matches = [(score, entry) for entry in entries if (score := entry_score(query, entry)) > 0]
+        matches += [(101, entry) for cls in layer_classes for entry in typed_preset_entries(cls, query)]
         matches.sort(key=lambda match: match[0], reverse=True)  # stable: ties keep the order above
 
         self.list_widget.clear()

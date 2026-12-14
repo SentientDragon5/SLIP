@@ -1,5 +1,6 @@
 """
-SLIP Transform Tools: the canvas's own tools, offered whatever is selected.
+SLIP Transform Tools: Select (the canvas's own tool, offered whatever is selected) and the
+tools of every TransformLayer (Move, Rotate, Scale, Move Pivot).
 
 Select (W) picks layers on the canvas: click one, Shift+click to add, Ctrl+click to
 toggle, drag a box, click empty canvas to clear; with one layer selected it shows the
@@ -18,8 +19,6 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QGuiApplication, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
 
-from slip.layers.group_layer import GroupLayer
-from slip.layers.transform_layer import TransformLayer
 from slip.ui.canvas_tools import CanvasTool
 from slip.ui.theme import COLOR_HIGHLIGHT
 
@@ -32,11 +31,13 @@ ROTATION_STEP_DEGREES = 15.0  # Ctrl while rotating
 # ---------------------------------------------------------------------------
 
 def transformable(layer) -> bool:
+    from slip.layers.transform_layer import TransformLayer  # local: TransformLayer declares these tools
+
     return (isinstance(layer, TransformLayer) and layer.is_valid
             and getattr(type(layer), "SHOW_TRANSFORM_GIZMO", True))
 
 
-def layer_outline(layer_tree, layer: TransformLayer) -> QPolygonF:
+def layer_outline(layer_tree, layer: "TransformLayer") -> QPolygonF:
     """The layer's content box on the document, in document pixels."""
     doc_w, doc_h = float(layer_tree.width), float(layer_tree.height)
     local_to_document = layer.local_to_parent(doc_w, doc_h) * layer_tree.parent_to_document(layer)
@@ -51,19 +52,21 @@ def _shown(layer_tree, layer) -> bool:
     return True
 
 
-def pickable_layers(layer_tree) -> list[TransformLayer]:
+def pickable_layers(layer_tree) -> list["TransformLayer"]:
     """Visible layers with a box on the canvas, top first. Groups are picked through their children."""
+    from slip.layers.group_layer import GroupLayer  # local: see transformable
+
     return [layer for layer in layer_tree.all_layers()
             if transformable(layer) and not isinstance(layer, GroupLayer) and _shown(layer_tree, layer)]
 
 
-def layer_at(layer_tree, doc_point: QPointF) -> TransformLayer | None:
+def layer_at(layer_tree, doc_point: QPointF) -> "TransformLayer | None":
     """The top layer whose box holds the document point."""
     return next((layer for layer in pickable_layers(layer_tree)
                  if layer_outline(layer_tree, layer).containsPoint(doc_point, Qt.OddEvenFill)), None)
 
 
-def layers_in(layer_tree, doc_rect: QRectF) -> list[TransformLayer]:
+def layers_in(layer_tree, doc_rect: QRectF) -> list["TransformLayer"]:
     """Layers whose box touches the document rectangle, top first."""
     box = QPolygonF(doc_rect.normalized())
     return [layer for layer in pickable_layers(layer_tree)
@@ -77,7 +80,7 @@ def layers_in(layer_tree, doc_rect: QRectF) -> list[TransformLayer]:
 class _LayerStart:
     """One layer's transform when the change began."""
 
-    def __init__(self, layer_tree, layer: TransformLayer):
+    def __init__(self, layer_tree, layer: "TransformLayer"):
         doc_w, doc_h = float(layer_tree.width), float(layer_tree.height)
         self.layer = layer
         self.parent_to_document = layer_tree.parent_to_document(layer)
@@ -150,33 +153,111 @@ class SelectionTransform:
 
 
 class TransformDrag:
-    """One transform of the selection, following a document point from where it began."""
+    """One transform of the selection, following a document point from where it began.
+
+    With a `canvas` it snaps like the gizmo does (its SnappingEngine and guide lines): a move
+    snaps the selection's box (center and edges), a rotation snaps to the cardinal angles and
+    15 degree steps, a scale snaps the box's edges. Ctrl turns move and scale snapping off,
+    Alt turns rotation snapping off and Ctrl rotates in steps of 15 degrees."""
 
     LABELS = {"move": "Move", "rotate": "Rotate", "scale": "Scale", "pivot": "Move Pivot"}
 
-    def __init__(self, layer_tree, kind: str, start_doc: QPointF):
+    def __init__(self, layer_tree, kind: str, start_doc: QPointF, canvas=None):
         self.kind = kind
         self.start_doc = QPointF(start_doc)
+        self.canvas = canvas
         self.transform = SelectionTransform(layer_tree, layer_tree.selected_layers)
+        self.start_box = self._selection_box(layer_tree) if self.transform else QRectF()
+
+    def _selection_box(self, layer_tree) -> QRectF:
+        """The document-space box around the selected layers' outlines."""
+        box = QRectF()
+        for start in self.transform.starts:
+            box = box.united(layer_outline(layer_tree, start.layer).boundingRect())
+        return box
 
     def follow(self, doc_point: QPointF, modifiers=Qt.NoModifier):
         transform = self.transform
+        guides = []
         if self.kind == "move":
-            transform.move(doc_point - self.start_doc)
+            offset, guides = self._snapped_offset(doc_point - self.start_doc, modifiers)
+            transform.move(offset)
         elif self.kind == "rotate":
             degrees = _angle(transform.center, doc_point) - _angle(transform.center, self.start_doc)
-            if modifiers & Qt.ControlModifier:
-                degrees = round(degrees / ROTATION_STEP_DEGREES) * ROTATION_STEP_DEGREES
-            transform.rotate(degrees)
+            transform.rotate(self._snapped_degrees(degrees, modifiers))
         elif self.kind == "scale":
             start_distance = QLineF(transform.center, self.start_doc).length()
             if start_distance >= 1.0:
-                transform.scale(max(0.01, QLineF(transform.center, doc_point).length() / start_distance))
+                factor = max(0.01, QLineF(transform.center, doc_point).length() / start_distance)
+                factor, guides = self._snapped_factor(factor, modifiers)
+                transform.scale(factor)
         elif self.kind == "pivot":
             transform.move_pivot(doc_point)
+        self._show_guides(guides)
+
+    def _engine(self):
+        return self.canvas.snapping_engine if self.canvas is not None else None
+
+    def _scene_offset(self) -> QPointF:
+        """Document pixels to scene coordinates (origin at the canvas center)."""
+        tree = self.canvas.layer_tree
+        return QPointF(-tree.width / 2.0, -tree.height / 2.0)
+
+    def _show_guides(self, guides: list):
+        if self.canvas is not None:
+            self.canvas.snap_indicator.set_guides(guides)
+
+    def _snapped_offset(self, offset: QPointF, modifiers):
+        engine = self._engine()
+        if engine is None or self.start_box.isEmpty():
+            return offset, []
+        center = self.start_box.center() + offset + self._scene_offset()
+        snapped, guides = engine.snap_translation(
+            center, self.start_box.width() / 2.0, self.start_box.height() / 2.0, self.canvas.layer_tree,
+            [start.layer for start in self.transform.starts], view_scale=self.canvas.get_zoom_factor(),
+            disabled=bool(modifiers & Qt.ControlModifier))
+        return offset + snapped - center, guides
+
+    def _snapped_degrees(self, degrees: float, modifiers) -> float:
+        """One layer snaps its own rotation (like the gizmo); several snap the turn."""
+        engine = self._engine()
+        if engine is None or (modifiers & Qt.AltModifier and not modifiers & Qt.ControlModifier):
+            return degrees
+        starts = self.transform.starts
+        base = starts[0].rotation if len(starts) == 1 else 0.0
+        snapped, _ = engine.snap_rotation(base + degrees, step_deg=ROTATION_STEP_DEGREES,
+                                          force_step=bool(modifiers & Qt.ControlModifier))
+        return snapped - base
+
+    def _snapped_factor(self, factor: float, modifiers):
+        """The scale factor that puts the nearest box edge on a snap target, if one is close."""
+        engine = self._engine()
+        if engine is None or modifiers & Qt.ControlModifier or self.start_box.isEmpty():
+            return factor, []
+        center, box, shift = self.transform.center, self.start_box, self._scene_offset()
+        edges = ((box.left(), center.x(), True), (box.right(), center.x(), True),
+                 (box.top(), center.y(), False), (box.bottom(), center.y(), False))
+        best = None
+        for edge, middle, horizontal in edges:
+            if abs(edge - middle) < 1e-6:
+                continue
+            moving = middle + (edge - middle) * factor
+            axis_shift = shift.x() if horizontal else shift.y()
+            snapped, guide = engine.snap_scale_edge(
+                moving + axis_shift, horizontal, self.canvas.layer_tree,
+                [start.layer for start in self.transform.starts], view_scale=self.canvas.get_zoom_factor())
+            if guide is not None and (best is None or abs(snapped - axis_shift - moving) < best[0]):
+                best = (abs(snapped - axis_shift - moving), (snapped - axis_shift - middle) / (edge - middle), guide)
+        if best is None or best[1] < 0.01:
+            return factor, []
+        return best[1], [best[2]]
 
     def cancel(self):
         self.transform.restore()
+        self._show_guides([])
+
+    def finish(self):
+        self._show_guides([])
 
     def label(self) -> str:
         layers = [start.layer for start in self.transform.starts]
@@ -210,7 +291,7 @@ class SelectionTool(CanvasTool):
         self._band_doc_rect = QRectF()
 
     def follow_mouse(self, doc_point: QPointF):
-        drag = TransformDrag(self.controller.canvas.layer_tree, self.TRANSFORM, doc_point)
+        drag = TransformDrag(self.controller.canvas.layer_tree, self.TRANSFORM, doc_point, self.controller.canvas)
         return drag if drag.transform else None
 
     def press(self, layer, scene_pos, modifiers):
@@ -226,7 +307,7 @@ class SelectionTool(CanvasTool):
         if not kind and layer_at(tree, self._press_doc) in tree.selected_layers:
             kind = "move"
         if kind:
-            self._drag = TransformDrag(tree, kind, self._press_doc)
+            self._drag = TransformDrag(tree, kind, self._press_doc, canvas)
 
     def move(self, layer, scene_pos, buttons, dragging):
         if not dragging or self._press_doc is None:
@@ -249,6 +330,7 @@ class SelectionTool(CanvasTool):
         tree = canvas.layer_tree
         if self._dragged and self._drag is not None:
             if self._drag.transform:
+                self._drag.finish()
                 self.controller.finish_transform(self._drag.label())
         elif self._dragged:
             self._select(layers_in(tree, self._band_doc_rect), self._press_modifiers)
@@ -323,21 +405,21 @@ class SelectTool(SelectionTool):
 class MoveTool(SelectionTool):
     NAME, LABEL, SHORTCUT = "move", "Move", "G"
     TRANSFORM, MODAL = "move", True
-    HINTS = (("LMB drag", "Move the selection"),) + _SELECT_HINTS
+    HINTS = (("LMB drag", "Move the selection"), ("Ctrl", "No snapping")) + _SELECT_HINTS
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>'
 
 
 class RotateTool(SelectionTool):
     NAME, LABEL, SHORTCUT = "rotate", "Rotate", "R"
     TRANSFORM, MODAL = "rotate", True
-    HINTS = (("LMB drag", "Rotate the selection"), ("Ctrl", "Steps of 15 deg")) + _SELECT_HINTS
+    HINTS = (("LMB drag", "Rotate the selection"), ("Ctrl", "Steps of 15 deg"), ("Alt", "No snapping")) + _SELECT_HINTS
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>'
 
 
 class ScaleTool(SelectionTool):
     NAME, LABEL, SHORTCUT = "scale", "Scale", "S"
     TRANSFORM, MODAL = "scale", True
-    HINTS = (("LMB drag", "Scale the selection"),) + _SELECT_HINTS
+    HINTS = (("LMB drag", "Scale the selection"), ("Ctrl", "No snapping")) + _SELECT_HINTS
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
 
 
@@ -348,7 +430,8 @@ class PivotTool(SelectionTool):
     ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="12" y1="2" x2="12" y2="7"/><line x1="12" y1="17" x2="12" y2="22"/><line x1="2" y1="12" x2="7" y2="12"/><line x1="17" y1="12" x2="22" y2="12"/></svg>'
 
 
-TRANSFORM_TOOLS = (SelectTool, MoveTool, RotateTool, ScaleTool, PivotTool)
+CANVAS_TOOLS = (SelectTool,)  # the canvas's own tool: it works on any layer
+TRANSFORM_TOOLS = (MoveTool, RotateTool, ScaleTool, PivotTool)  # TransformLayer.CANVAS_TOOLS
 
 
 # ---------------------------------------------------------------------------

@@ -10,14 +10,11 @@ Undo rule: the document undo stack (Ctrl+Z, `commit_undo`) and the chat's revert
 
 ## 2. Pivot, anchors and canvas interaction (follow-ups)
 - [ ] Context hints for the remaining interactions (`show_hints` in `slip/ui/context_hints.py`): number-field scrubbing (Shift fine, Ctrl coarse), crop and horizon overlay handles, Layer Hierarchy drag, the color picker's eyedropper.
-- [ ] Snapping for the Move, Rotate and Scale tools and G / R / S (only the Select tool's gizmo snaps today), and axis locks while following the mouse (G then X / Y).
+- [ ] Axis locks while following the mouse (G then X / Y).
 - [ ] Snapping inside a transformed group: the gizmo turns snapping off there, and snap targets of children ignore their group's transform (`snapping.py` uses `parent_rect`). Map targets through `LayerTree.parent_to_document`.
 
 ## 3. Procedural layers (follow-ups)
-- [ ] Shape modes not built yet: hypocycloid, ring/arc, squircle, cross.
-- [ ] Noise options not built yet: normalize, Minkowski distance. Simplex does not tile with `seamless` (wraps periods of a square lattice only), so Repeat shows seams for it.
-- [ ] Wrap: hide the Wrap row for infinite noise; consider Blender's "Extend" (edge pixels stretch outward).
-- [ ] Polygon: edit vertex positions in the inspector (shows a note now); snap dragged vertices.
+- [ ] Wrap: consider Blender's "Extend" (edge pixels stretch outward).
 
 ## 4. Draw layer (follow-ups)
 First version done (history 25): tiled layer-space pixels, brush / eraser / line / fill, tool options bar, stroke undo, cropped PNG in `textures/`.

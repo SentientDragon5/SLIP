@@ -147,8 +147,15 @@ class BaseLayer(QObject):
     # Operations computed from the image below (see slip.layers.properties.Action).
     # Unlike PROPERTIES, a subclass's ACTIONS replace its parent's.
     ACTIONS: tuple[Action, ...] = ()
+    # Extra names the quick-add palette finds this layer by (the Draw layer is also "paint layer").
+    SEARCH_TERMS: tuple[str, ...] = ()
     # Named starting points offered by the quick-add palette (slip.layers.properties.Preset); not inherited.
     PRESETS: tuple[Preset, ...] = ()
+
+    @classmethod
+    def parse_preset(cls, query: str) -> Preset | None:
+        """A preset made from what was typed in the quick-add palette ("12 gon"), or None; most layers have none."""
+        return None
 
     @classmethod
     def from_preset(cls, preset: Preset) -> "BaseLayer":
@@ -261,12 +268,21 @@ class BaseLayer(QObject):
         return self.field_spec(name).default
 
     @classmethod
-    def canvas_tools(cls) -> tuple:
-        """Tool classes offered on the canvas while this layer is selected."""
-        tools = []
+    def canvas_tool_groups(cls) -> tuple[tuple, ...]:
+        """Tool classes offered while this layer is selected, one group per class that declares
+        CANVAS_TOOLS, base classes first (Transform's Move / Rotate / Scale, then the layer's own)."""
+        groups, seen = [], set()
         for base in reversed(cls.__mro__):
-            tools.extend(tool for tool in base.__dict__.get("CANVAS_TOOLS", ()) if tool not in tools)
-        return tuple(tools)
+            group = tuple(tool for tool in base.__dict__.get("CANVAS_TOOLS", ()) if tool not in seen)
+            seen.update(group)
+            if group:
+                groups.append(group)
+        return tuple(groups)
+
+    @classmethod
+    def canvas_tools(cls) -> tuple:
+        """Every tool class of canvas_tool_groups(), in order."""
+        return tuple(tool for group in cls.canvas_tool_groups() for tool in group)
 
     @classmethod
     def property_specs(cls) -> tuple[Prop, ...]:

@@ -461,6 +461,7 @@ class ColorPickerDialog(QDialog):
     def __init__(self, initial_color=None, parent=None):
         super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(Qt.WA_NoMouseReplay)  # the click that closes the popup does nothing else (no stroke)
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: {COLOR_BG_PANEL};

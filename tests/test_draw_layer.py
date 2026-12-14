@@ -299,24 +299,62 @@ def test_tool_bar_shows_the_selected_layers_tools(painting_window):
     bar, tools = window.tool_options, window.canvas.tools
     shown = lambda: [b.property("tool") for b in bar.tool_buttons.buttons()]
     options = lambda: [w for w in bar._options_by_settings.values() if not w.isHidden()]
-    canvas_tools = ["select", "move", "rotate", "scale", "pivot"]
-    assert shown() == canvas_tools + ["brush", "eraser", "line", "fill"] and len(options()) == 1
+    transform_tools = ["select", "move", "rotate", "scale", "pivot"]
+    assert shown() == transform_tools + ["brush", "eraser", "line", "fill"] and len(options()) == 1
+    assert [[tool.NAME for tool in group] for group in tools.tool_groups()] == [
+        ["select"], ["move", "rotate", "scale", "pivot"], ["brush", "eraser", "line", "fill"]]  # one group per class
 
     rect = window.add_layer(RectLayer())
     window.layer_tree.set_selection([rect], primary=rect)
-    assert shown() == canvas_tools and tools.tool.NAME == "select" and options() == []
+    assert shown() == transform_tools and tools.tool.NAME == "select" and options() == []
 
     adjustment = window.add_layer(ExposureLayer())
     window.layer_tree.set_selection([adjustment], primary=adjustment)
-    assert shown() == canvas_tools  # the canvas tools are always there
+    assert shown() == ["select"]  # no transform: only the canvas's own tool
 
     window.layer_tree.set_selection([], primary=None)
-    assert shown() == canvas_tools
+    assert shown() == ["select"]
     window.canvas.setFocus()
     QTest.keyClick(window.canvas, Qt.Key_B)  # layer tools need their layer selected
-    assert tools.tool.NAME == "select"
     QTest.keyClick(window.canvas, Qt.Key_G)
-    assert tools.tool.NAME == "move" and tools.modal is None  # nothing selected: nothing follows the mouse
+    assert tools.tool.NAME == "select" and tools.modal is None
 
     window.layer_tree.set_selection([layer], primary=layer)
     assert tools.tool.NAME == "brush" and len(options()) == 1
+
+
+def test_draw_layer_size_is_editable_and_leaves_the_pixels_alone(painting_window):
+    from slip.ui.field_editors import Vector2Edit
+
+    window, layer = painting_window
+    layer.pin_frame(64, 64)
+    layer.pixels.tiles  # the drawing exists independently of the frame
+    widget = layer.create_inspector_widget()
+    size_edit = next(edit for edit in widget.findChildren(Vector2Edit) if edit.spin_x.suffix() == " px"
+                     and edit.spin_x.minimum() == 0.0)
+    size_edit.set_locked(False)
+    size_edit.spin_x.setValue(128)
+    size_edit.spin_y.setValue(32)
+    assert (layer.width, layer.height) == (128, 32) and layer.is_overridden("size")
+    layer.resize_frame(300, 200)  # what the canvas handles call
+    assert layer.frame_size(64, 64) == (300.0, 200.0)
+
+
+def test_adding_a_second_draw_layer_switches_to_the_brush(painting_window):
+    from slip.layers.draw.layer import DrawLayer
+
+    window, layer = painting_window
+    tools = window.canvas.tools
+    tools.set_tool("select")
+    other = window.add_layer(DrawLayer.create_layer(window))
+    assert window.layer_tree.primary_layer is other and tools.tool.NAME == "brush"
+    tools.set_tool("eraser")
+    window.layer_tree.set_selection([layer], primary=layer)
+    assert tools.tool.NAME == "eraser"  # one of the draw tools is already active: kept
+
+
+def test_the_color_picker_popup_swallows_the_click_that_closes_it(qapp):
+    from PySide6.QtCore import Qt
+    from slip.ui.field_editors.color_picker import ColorPickerDialog
+
+    assert ColorPickerDialog().testAttribute(Qt.WA_NoMouseReplay)

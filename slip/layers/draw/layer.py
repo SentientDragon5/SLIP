@@ -33,7 +33,8 @@ class DrawLayer(TransformLayer):
 
     The drawing is stored in layer space and can extend past the frame in any
     direction. Saving writes it to `textures/` as a PNG cropped to the painted
-    pixels (`path`), placed at `origin`."""
+    pixels (`path`), placed at `origin`.
+    """
 
     LAYER_TYPE = "Draw"
     ICON_NAME = "layer_draw"
@@ -43,6 +44,7 @@ class DrawLayer(TransformLayer):
     MENU_LABEL = "&Draw Layer"
     MENU_SHORTCUT = None
     REMOVED_PROPERTIES = ("wrap",)  # the drawing is unbounded: there is no outside to wrap
+    SEARCH_TERMS = ("paint", "paint layer")
     CANVAS_TOOLS = (BrushTool, EraserTool, LineTool, FillTool)
     PAIR_FIELDS = {**TransformLayer.PAIR_FIELDS, "size": ("width", "height")}
     YAML_FIELDS = (

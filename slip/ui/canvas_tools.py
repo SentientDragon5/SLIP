@@ -2,8 +2,9 @@
 SLIP Canvas Tools: the tools on the canvas toolbar.
 
 The canvas hands the controller its own tools (Select, Move, Rotate, Scale, Move
-Pivot in `transform_tools.py`), always offered, and the selected layer adds its
-`CANVAS_TOOLS` after them (merged along its bases, parents first, like PROPERTIES);
+Pivot in `transform_tools.py`): Select is always offered; Move, Rotate, Scale and Move Pivot are
+`TransformLayer.CANVAS_TOOLS`. The selected layer's tools are its `CANVAS_TOOLS` merged along its
+bases, parents first, like PROPERTIES, and the toolbar groups them by the class that declares them;
 each layer tool lives in its layer's module, e.g. the draw module's Brush, Eraser,
 Line and Fill. The tool options bar and the canvas only talk to
 `CanvasToolController`; nothing here names a concrete tool.
@@ -55,6 +56,7 @@ class CanvasTool:
     CURSOR = Qt.CrossCursor
     MODAL = False        # its shortcut also starts follow_mouse() (G / R / S)
     TOGGLES_BACK = False  # its shortcut pressed again returns to the previous tool (the eraser)
+    STARTS_ACTIVE = False  # selecting a layer that offers it (not by a canvas click) switches to it
     SETTINGS: type[ToolSettings] | None = None
 
     def __init__(self, controller: "CanvasToolController"):
@@ -65,12 +67,18 @@ class CanvasTool:
         """False leaves the press to the canvas items (the gizmo's handles)."""
         return True
 
+    def activate(self):
+        """This tool became the active one."""
+
+    def deactivate(self):
+        """Another tool became the active one (or none is offered)."""
+
     def press(self, layer, scene_pos: QPointF, modifiers):
         pass
 
     def follow_mouse(self, doc_point: QPointF):
         """For MODAL tools: a change that follows the mouse from doc_point (with follow(doc_point,
-        modifiers), cancel() and label()), or None when there is nothing to change."""
+        modifiers), cancel(), finish() and label()), or None when there is nothing to change."""
         return None
 
     def move(self, layer, scene_pos: QPointF, buttons, dragging: bool):
@@ -99,7 +107,8 @@ class CanvasToolController(QObject):
         self._tools_by_class: dict[type, CanvasTool] = {}
         self._settings_by_class: dict[type, ToolSettings] = {}
         self._dragging = False
-        self._layer_class = None
+        self._selected_layer = None  # the primary layer the last refresh saw
+        self._active_tool: CanvasTool | None = None  # the tool whose activate() ran last
 
     def settings_for(self, settings_class: type[ToolSettings]) -> ToolSettings:
         if settings_class not in self._settings_by_class:
@@ -110,14 +119,19 @@ class CanvasToolController(QObject):
         tree = self.canvas.layer_tree
         return tree.primary_layer if tree is not None and tree.active_output is not None else None
 
-    def tools(self) -> list[CanvasTool]:
-        """The canvas's tools, then the selected layer's, in its classes' order."""
+    def tool_groups(self) -> list[list[CanvasTool]]:
+        """The canvas's tools, then the selected layer's one group per class that declares tools
+        (a toolbar draws a divider between groups)."""
         tree = self.canvas.layer_tree
         if tree is None or tree.active_output is None:
             return []
         layer = self.layer()
-        layer_tools = [tool for tool in type(layer).canvas_tools() if tool not in self.canvas_tool_classes] if layer else []
-        return [self._tool(tool_class) for tool_class in (*self.canvas_tool_classes, *layer_tools)]
+        layer_groups = type(layer).canvas_tool_groups() if layer else ()
+        groups = [self.canvas_tool_classes, *layer_groups]
+        return [[self._tool(tool_class) for tool_class in group] for group in groups if group]
+
+    def tools(self) -> list[CanvasTool]:
+        return [tool for group in self.tool_groups() for tool in group]
 
     def _tool(self, tool_class: type[CanvasTool]) -> CanvasTool:
         if tool_class not in self._tools_by_class:
@@ -138,26 +152,36 @@ class CanvasToolController(QObject):
 
     def refresh(self):
         """Selection or tool changed. A newly selected layer with tools of its own starts on its first
-        (a draw layer on the brush) unless a canvas click picked it; a tool no longer offered falls
+        (a draw layer on the brush, unless one of its tools is already active) unless a canvas click picked it; a tool no longer offered falls
         back to the first canvas tool. Shows the gizmo only for tools that keep it, and the hints."""
         self.cancel_modal()
         tools = self.tools()
         layer = self.layer()
-        layer_class = type(layer) if layer is not None else None
-        if layer_class is not self._layer_class:
-            self._layer_class = layer_class
-            own_first = _own_first_tool(layer_class) if layer_class else None
-            if own_first and not self.selecting_on_canvas and own_first not in self.canvas_tool_classes:
-                self.previous_tool_name, self.tool = "", self._tool(own_first)
+        if layer is not self._selected_layer:
+            self._selected_layer = layer
+            starting = _starting_tool(type(layer)) if layer is not None else None
+            if starting and not self.selecting_on_canvas and not self._in_tool_group_of(starting):
+                self.previous_tool_name, self.tool = "", self._tool(starting)
         if self.tool not in tools:
             self.previous_tool_name = ""
             self.tool = tools[0] if tools else None
+        if self.tool is not self._active_tool:
+            if self._active_tool is not None:
+                self._active_tool.deactivate()
+            self._active_tool = self.tool
+            if self.tool is not None:
+                self.tool.activate()
         self.canvas.gizmo.set_suspended(not (self.tool and self.tool.SHOWS_GIZMO))
         self.canvas.viewport().setCursor(self.tool.CURSOR if self.taking_input() else Qt.ArrowCursor)
         self.canvas.update_selection_overlays()
         if self.canvas.underMouse():
             self.show_hints()
         self.changed.emit()
+
+    def _in_tool_group_of(self, tool_class: type[CanvasTool]) -> bool:
+        """Whether the active tool is one of the tools declared together with `tool_class` (the eraser, for the brush)."""
+        group = next(group for group in type(self.layer()).canvas_tool_groups() if tool_class in group)
+        return type(self.tool) in group
 
     def taking_input(self) -> bool:
         """True while the active tool can take the mouse (a layer tool needs its layer visible)."""
@@ -245,6 +269,7 @@ class CanvasToolController(QObject):
     def confirm_modal(self):
         modal, self.modal = self.modal, None
         if modal is not None:
+            modal.finish()
             self.finish_transform(modal.label())
             self.show_hints()
 
@@ -269,10 +294,6 @@ class CanvasToolController(QObject):
 _MODAL_HINTS = (("LMB", "Confirm"), ("Enter", "Confirm"), ("Esc", "Cancel"), ("RMB", "Cancel"))
 
 
-def _own_first_tool(layer_class) -> type[CanvasTool] | None:
-    """The first tool the most specific class declares itself (a draw layer starts on the brush)."""
-    for base in layer_class.__mro__:
-        own = base.__dict__.get("CANVAS_TOOLS", ())
-        if own:
-            return own[0]
-    return None
+def _starting_tool(layer_class) -> type[CanvasTool] | None:
+    """The tool a newly selected layer of this class starts on (a draw layer: the brush), if any."""
+    return next((tool for tool in layer_class.canvas_tools() if tool.STARTS_ACTIVE), None)

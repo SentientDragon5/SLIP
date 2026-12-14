@@ -5,6 +5,8 @@ against canvas document bounds, other layer bounds, and composition guides.
 """
 
 from dataclasses import dataclass
+from collections.abc import Sequence
+
 from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QPen, QBrush
 from PySide6.QtWidgets import QGraphicsItem
@@ -102,9 +104,10 @@ class SnappingEngine:
     def collect_targets(
         self,
         layer_tree,
-        active_layer: BaseLayer | None = None
+        moving_layers: Sequence[BaseLayer] = ()
     ) -> tuple[list[tuple[float, str, str]], list[tuple[float, str, str]]]:
-        """Collect all horizontal (Y) and vertical (X) snap candidate lines.
+        """Collect all horizontal (Y) and vertical (X) snap candidate lines, from everything
+        but `moving_layers`.
 
         Returns:
             (v_targets, h_targets) where each item is (coord, target_type, label)
@@ -134,7 +137,7 @@ class SnappingEngine:
         # 2. Other Visible Layers
         all_layers = layer_tree.all_layers() if hasattr(layer_tree, "all_layers") else []
         for l in all_layers:
-            if l is active_layer or not getattr(l, "visible", True):
+            if l in moving_layers or not getattr(l, "visible", True):
                 continue
 
             bounds = l.parent_rect(cw, ch) if isinstance(l, TransformLayer) else None
@@ -182,7 +185,7 @@ class SnappingEngine:
         half_w: float,
         half_h: float,
         layer_tree,
-        active_layer: BaseLayer,
+        moving_layers: Sequence[BaseLayer],
         view_scale: float = 1.0,
         disabled: bool = False
     ) -> tuple[QPointF, list[SnapGuide]]:
@@ -191,7 +194,7 @@ class SnappingEngine:
             return candidate_pos, []
 
         threshold = self.SNAP_DISTANCE_PX / max(0.001, view_scale)
-        v_targets, h_targets = self.collect_targets(layer_tree, active_layer)
+        v_targets, h_targets = self.collect_targets(layer_tree, moving_layers)
 
         cx, cy = candidate_pos.x(), candidate_pos.y()
         guides = []
@@ -281,7 +284,7 @@ class SnappingEngine:
         edge_scene_coord: float,
         is_horizontal_axis: bool,  # True = X axis (Left/Right edge), False = Y axis (Top/Bottom edge)
         layer_tree,
-        active_layer: BaseLayer,
+        moving_layers: Sequence[BaseLayer],
         view_scale: float = 1.0,
         disabled: bool = False
     ) -> tuple[float, SnapGuide | None]:
@@ -290,7 +293,7 @@ class SnappingEngine:
             return edge_scene_coord, None
 
         threshold = self.SNAP_DISTANCE_PX / max(0.001, view_scale)
-        v_targets, h_targets = self.collect_targets(layer_tree, active_layer)
+        v_targets, h_targets = self.collect_targets(layer_tree, moving_layers)
         targets = v_targets if is_horizontal_axis else h_targets
 
         best_delta = None

@@ -18,6 +18,10 @@ engine runs one executor per node kind. A layer stack compiles to a chain:
 - A Render Texture layer's content is the root node of the referenced output's
   own graph, compiled at that output's size.
 - A Horizon rotation places everything below, rotated, over a transparent node.
+- As exported (`compile_output` with `apply_output_crop`), the stack also changes size as it
+  goes: the first visible Crop or Horizon cuts everything below it to its window, and an
+  Upscale resamples everything below it to a larger (or smaller) texture. Layers above see
+  the new size as their canvas. The viewport keeps the document size throughout.
 - A Python custom layer is a `python` node: the engine reads the texture below,
   runs the script's process() and uploads the result.
 
@@ -46,6 +50,7 @@ class Placement:
     opacity: float = 1.0
     blend_mode: str = "Normal"
     wrap: str = "Clip"
+    nearest: bool = False  # sample hard pixels even when the content is stretched
 
     @classmethod
     def parent_space(cls, size: tuple[int, int], opacity: float = 1.0, blend_mode: str = "Normal") -> "Placement":
@@ -99,32 +104,65 @@ def compile_spec(spec: RenderSpec) -> Node:
     return compile_stack([snapshot.materialize() for snapshot in spec.layers], (spec.width, spec.height))
 
 
+def first_visible_crop(views):
+    """The Crop or Horizon whose window the output is cut to: the first visible one, or None."""
+    return next((view for view in views if isinstance(view, CropLayer) and view.visible and view.opacity > 0.0), None)
+
+
+def resampled_size(size: tuple[int, int], upscale) -> tuple[int, int]:
+    """`size` after an Upscale layer's scale."""
+    return max(1, round(size[0] * upscale.scale_x)), max(1, round(size[1] * upscale.scale_y))
+
+
+def exported_size(views, size: tuple[int, int]) -> tuple[int, int]:
+    """The size of the output as exported: `size` carried up the stack, each Upscale resampling
+    it and the first visible Crop or Horizon cutting it to its window."""
+    crop = first_visible_crop(views)
+    for view in iter_composite_layers(views):
+        if getattr(view, "LAYER_TYPE", "") == "Upscale":
+            size = resampled_size(size, view)
+        if view is crop:
+            size = crop.crop_transform(*size)[1]
+    return size
+
+
 def compile_output(spec: RenderSpec, include_background: bool, apply_output_crop: bool) -> Node:
-    """The graph of an output as exported: over its background color (when it has one and
-    `include_background`), cut to its first visible Crop or Horizon window (when `apply_output_crop`)."""
+    """The graph of an output: its layer stack over its background color (when it has one and
+    `include_background`). With `apply_output_crop` it is the output as exported: Crop and
+    Upscale layers resize the stack in place (see the module docstring)."""
     views = [snapshot.materialize() for snapshot in spec.layers]
     size = (spec.width, spec.height)
     fill = (0.0, 0.0, 0.0, 0.0)
     if include_background and spec.bg_color is not None:
         alpha = spec.bg_color.alphaF()
         fill = (spec.bg_color.redF() * alpha, spec.bg_color.greenF() * alpha, spec.bg_color.blueF() * alpha, alpha)
-    root = compile_stack(views, size, fill)
-    if not apply_output_crop:
-        return root
-    crop = next((view for view in views if isinstance(view, CropLayer) and view.visible and view.opacity > 0.0), None)
-    if crop is None:
-        return root
-    to_output, output_size = crop.crop_transform(*size)
-    window = Placement(to_output.inverted()[0], QRectF(0.0, 0.0, *size))
-    return Node("place", output_size, (Node("empty", output_size), root), crop, placement=window)
+    return compile_stack(views, size, fill, resizing=apply_output_crop)
 
 
-def compile_stack(views, size: tuple[int, int], fill: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)) -> Node:
-    """Chain the visible layers bottom to top over an `empty` node (transparent, or `fill`)."""
+def compile_stack(views, size: tuple[int, int], fill: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0),
+                  resizing: bool = False) -> Node:
+    """Chain the visible layers bottom to top over an `empty` node (transparent, or `fill`).
+    `resizing` lets the stack's Crop and Upscale layers change the size of what is above them."""
     below = Node("empty", size, fill=fill)
+    crop = first_visible_crop(views) if resizing else None
     for view in iter_composite_layers(views):
+        if resizing and getattr(view, "LAYER_TYPE", "") == "Upscale":
+            below = _resample(view, below)
+            continue
         below = _compile_layer(view, below)
+        if view is crop:
+            to_output, output_size = crop.crop_transform(*below.size)
+            window = Placement(to_output.inverted()[0], QRectF(0.0, 0.0, *below.size))
+            below = Node("place", output_size, (Node("empty", output_size), below), crop, placement=window)
     return below
+
+
+def _resample(upscale, below: Node) -> Node:
+    """Everything below, stretched to the Upscale layer's scale over a texture of the scaled size."""
+    size = resampled_size(below.size, upscale)
+    to_local = QTransform.fromScale(below.size[0] / size[0], below.size[1] / size[1])
+    placement = Placement(to_local, QRectF(0.0, 0.0, *below.size), float(upscale.opacity), nearest=upscale.filter == "Nearest")
+    return Node("place", size, (Node("empty", size), below), upscale, placement=placement)
 
 
 def _place(view, below: Node, content: Node, placement: Placement | None) -> Node:
@@ -178,14 +216,14 @@ def _compile_layer(view, below: Node) -> Node:
 
     if layer_type == "Horizon":
         if abs(view.angle) <= 1e-4:
-            return below  # its crop is applied when the output is finalized
+            return below  # its window is cut in compile_stack, as exported
         center_x, center_y = width / 2.0, height / 2.0
         rotation = QTransform().translate(center_x, center_y).rotate(view.angle).translate(-center_x, -center_y)
         rotated = Placement(rotation.inverted()[0], QRectF(0.0, 0.0, width, height))
         return Node("place", below.size, (Node("empty", below.size), below), view, placement=rotated)
 
     if layer_type == "Crop":
-        return below  # applied when the output is finalized
+        return below  # its window is cut in compile_stack, as exported
 
     if layer_type == "Render Texture":
         nested_spec = getattr(view, "nested_spec", None)

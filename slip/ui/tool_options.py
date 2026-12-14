@@ -5,7 +5,7 @@ output is open; nothing here names a concrete tool.
 """
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from slip.ui.canvas_tools import CanvasToolController
 from slip.ui.icons import render_svg_pixmap
@@ -31,6 +31,7 @@ class ToolOptionsBar(QWidget):
         self.tool_buttons = QButtonGroup(self)
         self.tool_buttons.setExclusive(True)
         self._options_by_settings = {}  # ToolSettings -> its options widget (made once)
+        self._dividers: list[QFrame] = []
         self._layout.addStretch(1)
         controller.changed.connect(self.sync)
         self.sync()
@@ -42,22 +43,21 @@ class ToolOptionsBar(QWidget):
             button.deleteLater()
         for widget in self._options_by_settings.values():
             widget.hide()
+        for divider in self._dividers:
+            self._layout.removeWidget(divider)
+            divider.deleteLater()
+        self._dividers.clear()
         index = 0
-        for tool in self.controller.tools():
-            button = QPushButton()
-            button.setCheckable(True)
-            button.setChecked(tool is self.controller.tool)
-            button.setFixedSize(28, 28)
-            button.setIcon(render_svg_pixmap(tool.ICON_SVG, COLOR_TEXT_PRIMARY, 18))
-            button.setIconSize(QSize(18, 18))
-            button.setToolTip(f"{tool.LABEL} ({tool.SHORTCUT})" if tool.SHORTCUT else tool.LABEL)
-            button.setStyleSheet(_CHECKED_STYLE)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setProperty("tool", tool.NAME)
-            button.clicked.connect(lambda checked=False, name=tool.NAME: self.controller.set_tool(name))
-            self.tool_buttons.addButton(button)
-            self._layout.insertWidget(index, button)
-            index += 1
+        for group_index, group in enumerate(self.controller.tool_groups()):
+            if group_index:
+                divider = QFrame()
+                divider.setFrameShape(QFrame.VLine)
+                divider.setStyleSheet(f"color: {COLOR_BORDER};")
+                self._dividers.append(divider)
+                self._layout.insertWidget(index, divider)
+                index += 1
+            for tool in group:
+                index = self._add_tool_button(tool, index)
         settings = self.controller.tool.settings if self.controller.tool else None
         if settings is None:
             return
@@ -71,3 +71,20 @@ class ToolOptionsBar(QWidget):
         self._layout.removeWidget(widget)
         self._layout.insertWidget(index, widget)
         widget.show()
+
+    def _add_tool_button(self, tool, index: int) -> int:
+        """Insert the button for `tool` at `index`; the next free index."""
+        button = QPushButton()
+        button.setCheckable(True)
+        button.setChecked(tool is self.controller.tool)
+        button.setFixedSize(28, 28)
+        button.setIcon(render_svg_pixmap(tool.ICON_SVG, COLOR_TEXT_PRIMARY, 18))
+        button.setIconSize(QSize(18, 18))
+        button.setToolTip(f"{tool.LABEL} ({tool.SHORTCUT})" if tool.SHORTCUT else tool.LABEL)
+        button.setStyleSheet(_CHECKED_STYLE)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setProperty("tool", tool.NAME)
+        button.clicked.connect(lambda checked=False, name=tool.NAME: self.controller.set_tool(name))
+        self.tool_buttons.addButton(button)
+        self._layout.insertWidget(index, button)
+        return index + 1
