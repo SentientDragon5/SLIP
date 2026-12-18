@@ -1,4 +1,4 @@
-# SLIP — To-Do
+# SLIP: To-Do
 
 Open work only, in the order we want to do it. Finished work is recorded in `history.md`.
 Each section lists what it needs ("Needs") so prerequisites land first.

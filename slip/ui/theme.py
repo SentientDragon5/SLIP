@@ -301,6 +301,11 @@ QMenu::item:selected {{
     color: #FFFFFF;
 }}
 
+QMenu::item:disabled {{
+    color: {COLOR_TEXT_MUTED};
+    background-color: transparent;
+}}
+
 QMenu::separator {{
     height: 1px;
     background-color: {COLOR_BORDER};

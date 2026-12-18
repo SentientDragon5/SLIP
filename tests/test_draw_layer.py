@@ -9,9 +9,10 @@ from helpers import assert_matches_golden, image_array, render
 from slip.core.render_spec import RenderSpec
 from slip.layers import create_layer_from_dict
 from slip.layers.draw import DrawLayer
+from slip.ui.global_colors import global_colors
 from slip.layers.draw.pixels import TILE_SIZE, PixelTiles, Stroke, disk_footprint, flood_mask, line_points, stamp_mask
 
-WHITE, RED = QColor(255, 255, 255), QColor(255, 0, 0)
+WHITE, RED, BLACK = QColor(255, 255, 255), QColor(255, 0, 0), QColor(0, 0, 0)
 
 
 def paint_dot(layer: DrawLayer, x: int, y: int, size: int = 1, color=WHITE) -> Stroke:
@@ -185,6 +186,8 @@ def test_draw_layer_renders():
 def painting_window(qapp):
     from slip.ui.main_window import SlipMainWindow
 
+    global_colors().set_color_1(WHITE)
+    global_colors().set_color_2(BLACK)
     window = SlipMainWindow()
     window.resize(1200, 800)
     window.show()
@@ -265,16 +268,16 @@ def test_fill_and_eraser_toggle(painting_window):
 
 def test_alt_click_picks_the_composited_color(painting_window, qapp):
     window, layer = painting_window
-    state = window.canvas.tools.tool.settings
-    state.set_foreground(RED)
+    colors = global_colors()
+    colors.set_color_1(RED)
     drag(window, [(8, 8)])
     # The composite the canvas shows, rendered here rather than waiting for the render thread.
     window.canvas._last_composite_img = render(RenderSpec.from_layers(window.layer_tree.root_layers, 64, 48))
-    state.set_foreground(WHITE)
+    colors.set_color_1(WHITE)
     drag(window, [(20, 20)], Qt.AltModifier)  # transparent: keeps the color
-    assert state.foreground.name() == "#ffffff"
+    assert colors.color_1.name() == "#ffffff"
     drag(window, [(8, 8)], Qt.AltModifier)
-    assert state.foreground.name() == "#ff0000"
+    assert colors.color_1.name() == "#ff0000"
 
 
 def test_tool_shortcuts_need_canvas_focus(painting_window):
@@ -283,11 +286,13 @@ def test_tool_shortcuts_need_canvas_focus(painting_window):
     window, _ = painting_window
     tools = window.canvas.tools
     window.canvas.setFocus()
+    global_colors().set_color_1(WHITE)
+    global_colors().set_color_2(BLACK)
     QTest.keyClick(window.canvas, Qt.Key_L)
     QTest.keyClick(window.canvas, Qt.Key_BracketRight)
     QTest.keyClick(window.canvas, Qt.Key_X)
     settings = tools.tool.settings
-    assert tools.tool.NAME == "line" and settings.size == 2 and settings.foreground.name() == "#000000"
+    assert tools.tool.NAME == "line" and settings.size == 2 and global_colors().color_1.name() == "#000000"
 
 
 def test_tool_bar_shows_the_selected_layers_tools(painting_window):

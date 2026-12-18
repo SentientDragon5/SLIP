@@ -752,6 +752,10 @@ class CanvasView(QGraphicsView):
             return
         super().mousePressEvent(event)
 
+    def contextMenuEvent(self, event):
+        self.window().show_canvas_context_menu(event.globalPos())
+        event.accept()
+
     def mouseMoveEvent(self, event):
         if self._is_panning:
             delta = event.position().toPoint() - self._pan_start

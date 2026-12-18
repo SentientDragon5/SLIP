@@ -802,7 +802,7 @@ class VariableGroupWidget(QFrame):
         self.body_layout.setContentsMargins(6, 2, 0, 2)
         self.body_layout.setSpacing(6)
 
-        self.empty_lbl = QLabel("Empty group — drop or add variables here", self.body)
+        self.empty_lbl = QLabel("Empty group: drop or add variables here", self.body)
         self.empty_lbl.setAlignment(Qt.AlignCenter)
         self.empty_lbl.setStyleSheet(f"color: {COLOR_TEXT_MUTED}; font-size: 10px; padding: 8px; border: 1px dashed {COLOR_BORDER}; border-radius: 4px;")
         self.body_layout.addWidget(self.empty_lbl)

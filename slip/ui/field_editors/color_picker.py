@@ -9,7 +9,7 @@ from PySide6.QtGui import (
     QLinearGradient
 )
 from PySide6.QtWidgets import (
-    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QApplication, QMenu
+    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QApplication, QMenu, QLabel
 )
 from slip.ui.theme import (
     COLOR_BG_PANEL, COLOR_BG_INPUT, COLOR_BG_ELEVATED, COLOR_BG_HOVER, COLOR_BORDER,
@@ -214,54 +214,12 @@ def hsv_to_rgb(h: float, s: float, v: float) -> tuple[float, float, float]:
     return r, g, b
 
 
-def rgb_to_hsl(r: float, g: float, b: float) -> tuple[float, float, float]:
-    """Convert (R, G, B [0..1]) to (H [0..360], S [0..1], L [0..1])."""
-    max_c = max(r, g, b)
-    min_c = min(r, g, b)
-    l = (max_c + min_c) / 2.0
-    if max_c == min_c:
-        h = s = 0.0
-    else:
-        d = max_c - min_c
-        s = d / (2.0 - max_c - min_c) if l > 0.5 else d / (max_c + min_c)
-        if max_c == r:
-            h = (g - b) / d + (6.0 if g < b else 0.0)
-        elif max_c == g:
-            h = (b - r) / d + 2.0
-        else:
-            h = (r - g) / d + 4.0
-        h *= 60.0
-    return h % 360.0, s, l
-
-
-def hsl_to_rgb(h: float, s: float, l: float) -> tuple[float, float, float]:
-    """Convert (H [0..360], S [0..1], L [0..1]) to (R, G, B [0..1])."""
-    h_norm = (h % 360.0) / 360.0
-    if s <= 1e-6:
-        return l, l, l
-
-    def hue_to_rgb(p, q, t):
-        if t < 0.0: t += 1.0
-        if t > 1.0: t -= 1.0
-        if t < 1.0 / 6.0: return p + (q - p) * 6.0 * t
-        if t < 1.0 / 2.0: return q
-        if t < 2.0 / 3.0: return p + (q - p) * (2.0 / 3.0 - t) * 6.0
-        return p
-
-    q = l * (1.0 + s) if l < 0.5 else l + s - l * s
-    p = 2.0 * l - q
-    r = hue_to_rgb(p, q, h_norm + 1.0 / 3.0)
-    g = hue_to_rgb(p, q, h_norm)
-    b = hue_to_rgb(p, q, h_norm - 1.0 / 3.0)
-    return r, g, b
-
-
 # -----------------------------------------------------------------------------
 # Vertical Value Slider Bar (Beside Wheel)
 # -----------------------------------------------------------------------------
 
 class ValueBarWidget(QWidget):
-    """Vertical Value/Lightness gradient slider bar positioned beside the color wheel."""
+    """Vertical Value gradient slider bar positioned beside the color wheel."""
     valueChanged = Signal(float)
 
     def __init__(self, height: int = 140, width: int = 12, parent=None):
@@ -272,14 +230,12 @@ class ValueBarWidget(QWidget):
         self.value = 0.5
         self.hue = 0.0
         self.sat = 0.0
-        self.mode = "HSL"
         self._is_dragging = False
 
-    def set_val(self, val: float, h: float = 0.0, s: float = 0.0, mode: str = "HSL"):
+    def set_val(self, val: float, h: float = 0.0, s: float = 0.0):
         self.value = max(0.0, val)
         self.hue = h
         self.sat = s
-        self.mode = mode
         self.update()
 
     def paintEvent(self, event):
@@ -288,15 +244,9 @@ class ValueBarWidget(QWidget):
 
         rect = QRectF(1, 1, self.bar_width - 2, self.bar_height - 2)
         grad = QLinearGradient(0, 1, 0, self.bar_height - 2)
-        if self.mode == "HSL":
-            grad.setColorAt(0.0, QColor("#FFFFFF"))
-            mid_r, mid_g, mid_b = hsl_to_rgb(self.hue, self.sat, 0.5)
-            grad.setColorAt(0.5, QColor(int(mid_r * 255), int(mid_g * 255), int(mid_b * 255)))
-            grad.setColorAt(1.0, QColor("#000000"))
-        else:
-            top_r, top_g, top_b = hsv_to_rgb(self.hue, self.sat, 1.0)
-            grad.setColorAt(0.0, QColor(int(top_r * 255), int(top_g * 255), int(top_b * 255)))
-            grad.setColorAt(1.0, QColor("#000000"))
+        top_r, top_g, top_b = hsv_to_rgb(self.hue, self.sat, 1.0)
+        grad.setColorAt(0.0, QColor(int(top_r * 255), int(top_g * 255), int(top_b * 255)))
+        grad.setColorAt(1.0, QColor("#000000"))
 
         path = QPainterPath()
         path.addRoundedRect(rect, 3, 3)
@@ -454,7 +404,8 @@ class ColorWheelWidget(QWidget):
 # -----------------------------------------------------------------------------
 
 class ColorPickerDialog(QDialog):
-    """Compact HSV/HSL/RGB Color Picker Popup."""
+    """Compact RGB/HSV Color Picker Popup, laid out like Blender's: wheel and value bar, mode tabs, labeled
+    rows, then the hex code with the eyedropper."""
 
     colorChanged = Signal(Color)
 
@@ -469,22 +420,20 @@ class ColorPickerDialog(QDialog):
                 border-radius: 5px;
             }}
         """)
-        self.setFixedWidth(190)
+        self.setFixedWidth(220)
 
         # Internal state
         self.current_color = Color.from_any(initial_color or Color(1.0, 1.0, 1.0, 1.0))
         self.hue, self.sat_hsv, self.val = rgb_to_hsv(self.current_color.r, self.current_color.g, self.current_color.b)
-        h_hsl, self.sat_hsl, self.lit = rgb_to_hsl(self.current_color.r, self.current_color.g, self.current_color.b)
         self.alpha = self.current_color.a
-        self.mode = "HSL"  # Default to HSL like Blender
+        self.mode = "HSV"  # like Blender
         self._updating = False
         self._color_before_eyedropper = None  # set while the eyedropper is active
         self._screen_snapshots = {}
         self._swallow_next_release = False
 
         self._build_ui()
-        self._set_mode("HSL")
-        self._sync_ui()
+        self._set_mode("HSV")
 
     def _build_ui(self):
         main_layout = QVBoxLayout(self)
@@ -506,63 +455,67 @@ class ColorPickerDialog(QDialog):
         top_row.addWidget(self.val_bar)
         main_layout.addLayout(top_row)
 
-        # 2. Middle Section: Segmented Mode Selector [ RGB | HSL | Hex ]
+        # 2. Middle Section: Segmented Mode Selector [ RGB | HSV ]
         seg_layout = QHBoxLayout()
         seg_layout.setContentsMargins(0, 0, 0, 0)
         seg_layout.setSpacing(0)
 
         self.btn_rgb = QPushButton("RGB", self)
-        self.btn_hsl = QPushButton("HSL", self)
-        self.btn_hex = QPushButton("Hex", self)
+        self.btn_hsv = QPushButton("HSV", self)
 
-        for btn in (self.btn_rgb, self.btn_hsl, self.btn_hex):
+        for btn in (self.btn_rgb, self.btn_hsv):
             btn.setFixedHeight(20)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setFocusPolicy(Qt.NoFocus)
 
         self.btn_rgb.clicked.connect(lambda: self._set_mode("RGB"))
-        self.btn_hsl.clicked.connect(lambda: self._set_mode("HSL"))
-        self.btn_hex.clicked.connect(lambda: self._set_mode("Hex"))
+        self.btn_hsv.clicked.connect(lambda: self._set_mode("HSV"))
 
         seg_layout.addWidget(self.btn_rgb, 1)
-        seg_layout.addWidget(self.btn_hsl, 1)
-        seg_layout.addWidget(self.btn_hex, 1)
+        seg_layout.addWidget(self.btn_hsv, 1)
         main_layout.addLayout(seg_layout)
 
-        # 3. Bottom Section: Sliders + Eyedropper Button
-        bottom_row = QHBoxLayout()
-        bottom_row.setContentsMargins(0, 0, 0, 0)
-        bottom_row.setSpacing(4)
-
-        # Left: Sliders stack container
+        # 3. Labeled rows (stacked, rounded at the ends)
         self.sliders_container = QWidget(self)
         self.sliders_layout = QVBoxLayout(self.sliders_container)
         self.sliders_layout.setContentsMargins(0, 0, 0, 0)
         self.sliders_layout.setSpacing(1)
 
-        # HSL sliders (stacked, top slider has rounded top corners)
-        self.sl_h = Slider("H", 0.0, 1.0, 0.0, corner_mode="top", parent=self.sliders_container)
-        self.sl_s = Slider("S", 0.0, 1.0, 0.0, corner_mode="none", parent=self.sliders_container)
-        self.sl_l = Slider("L", 0.0, 1.0, 0.5, corner_mode="none", parent=self.sliders_container)
+        self.sl_h = Slider("Hue", 0.0, 1.0, 0.0, corner_mode="top", parent=self.sliders_container)
+        self.sl_s = Slider("Saturation", 0.0, 1.0, 0.0, corner_mode="none", parent=self.sliders_container)
+        self.sl_v = Slider("Value", 0.0, 10.0, 1.0, corner_mode="none", parent=self.sliders_container)
 
-        # RGB sliders (stacked, top slider has rounded top corners)
-        self.sl_r = Slider("R", 0.0, 10.0, 1.0, corner_mode="top", parent=self.sliders_container)
-        self.sl_g = Slider("G", 0.0, 10.0, 1.0, corner_mode="none", parent=self.sliders_container)
-        self.sl_b = Slider("B", 0.0, 10.0, 1.0, corner_mode="none", parent=self.sliders_container)
+        self.sl_r = Slider("Red", 0.0, 10.0, 1.0, corner_mode="top", parent=self.sliders_container)
+        self.sl_g = Slider("Green", 0.0, 10.0, 1.0, corner_mode="none", parent=self.sliders_container)
+        self.sl_b = Slider("Blue", 0.0, 10.0, 1.0, corner_mode="none", parent=self.sliders_container)
 
-        # Hex line edit
-        self.hex_edit = QLineEdit(self.sliders_container)
-        self.hex_edit.setFixedHeight(18)
+        # Shared Alpha slider (always on the bottom with rounded bottom corners)
+        self.sl_a = Slider("Alpha", 0.0, 1.0, 1.0, corner_mode="bottom", parent=self.sliders_container)
+
+        for slider in (self.sl_h, self.sl_s, self.sl_v):
+            slider.valueChanged.connect(self._on_hsv_changed)
+        for slider in (self.sl_r, self.sl_g, self.sl_b):
+            slider.valueChanged.connect(self._on_rgb_changed)
+        self.sl_a.valueChanged.connect(self._on_alpha_changed)
+        main_layout.addWidget(self.sliders_container)
+
+        # 4. Hex code and the eyedropper
+        hex_row = QHBoxLayout()
+        hex_row.setContentsMargins(0, 0, 0, 0)
+        hex_row.setSpacing(6)
+        hex_label = QLabel("Hex", self)
+        hex_label.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
+        hex_row.addWidget(hex_label)
+
+        self.hex_edit = QLineEdit(self)
+        self.hex_edit.setFixedHeight(22)
         self.hex_edit.setPlaceholderText("#RRGGBBAA")
         self.hex_edit.setStyleSheet(f"""
             QLineEdit {{
                 background-color: {COLOR_BG_INPUT};
                 color: {COLOR_TEXT_PRIMARY};
                 border: 1px solid {COLOR_BORDER};
-                border-top-left-radius: 3px;
-                border-top-right-radius: 3px;
-                border-bottom-left-radius: 0px;
-                border-bottom-right-radius: 0px;
+                border-radius: 3px;
                 padding: 1px 4px;
                 font-size: 11px;
             }}
@@ -571,30 +524,10 @@ class ColorPickerDialog(QDialog):
             }}
         """)
         self.hex_edit.textEdited.connect(self._on_hex_edited)
-
-        # Shared Alpha slider (always on bottom with rounded bottom corners)
-        self.sl_a = Slider("A", 0.0, 1.0, 1.0, corner_mode="bottom", parent=self.sliders_container)
-
-        # Connect slider signals
-        self.sl_h.valueChanged.connect(self._on_hsl_changed)
-        self.sl_s.valueChanged.connect(self._on_hsl_changed)
-        self.sl_l.valueChanged.connect(self._on_hsl_changed)
-
-        self.sl_r.valueChanged.connect(self._on_rgb_changed)
-        self.sl_g.valueChanged.connect(self._on_rgb_changed)
-        self.sl_b.valueChanged.connect(self._on_rgb_changed)
-
-        self.sl_a.valueChanged.connect(self._on_alpha_changed)
-
-        bottom_row.addWidget(self.sliders_container, 1)
-
-        # Right: Pipette / Eyedropper Button
-        eyedrop_col = QVBoxLayout()
-        eyedrop_col.setContentsMargins(0, 0, 0, 0)
-        eyedrop_col.setSpacing(0)
+        hex_row.addWidget(self.hex_edit, 1)
 
         self.btn_eyedropper = QPushButton(self)
-        self.btn_eyedropper.setFixedSize(22, 37)
+        self.btn_eyedropper.setFixedSize(26, 22)
         self.btn_eyedropper.setCursor(Qt.PointingHandCursor)
         self.btn_eyedropper.setToolTip("Sample screen color (Eyedropper)\nShortcut: E")
         self.btn_eyedropper.setStyleSheet(f"""
@@ -628,12 +561,8 @@ class ColorPickerDialog(QDialog):
         pp.end()
         self.btn_eyedropper.setIcon(pipette_pix)
         self.btn_eyedropper.clicked.connect(self._start_eyedropper)
-
-        eyedrop_col.addWidget(self.btn_eyedropper, 0, Qt.AlignTop)
-        eyedrop_col.addStretch(1)
-        bottom_row.addLayout(eyedrop_col)
-
-        main_layout.addLayout(bottom_row)
+        hex_row.addWidget(self.btn_eyedropper)
+        main_layout.addLayout(hex_row)
 
     def _set_mode(self, mode: str):
         self.mode = mode
@@ -666,8 +595,7 @@ class ColorPickerDialog(QDialog):
             """
 
         self.btn_rgb.setStyleSheet(get_btn_style(mode == "RGB", "left"))
-        self.btn_hsl.setStyleSheet(get_btn_style(mode == "HSL", "mid"))
-        self.btn_hex.setStyleSheet(get_btn_style(mode == "Hex", "right"))
+        self.btn_hsv.setStyleSheet(get_btn_style(mode == "HSV", "right"))
 
         while self.sliders_layout.count() > 0:
             item = self.sliders_layout.takeAt(0)
@@ -675,29 +603,10 @@ class ColorPickerDialog(QDialog):
             if w:
                 w.hide()
 
-        if self.mode == "HSL":
-            self.sliders_layout.addWidget(self.sl_h)
-            self.sliders_layout.addWidget(self.sl_s)
-            self.sliders_layout.addWidget(self.sl_l)
-            self.sliders_layout.addWidget(self.sl_a)
-            self.sl_h.show()
-            self.sl_s.show()
-            self.sl_l.show()
-            self.sl_a.show()
-        elif self.mode == "RGB":
-            self.sliders_layout.addWidget(self.sl_r)
-            self.sliders_layout.addWidget(self.sl_g)
-            self.sliders_layout.addWidget(self.sl_b)
-            self.sliders_layout.addWidget(self.sl_a)
-            self.sl_r.show()
-            self.sl_g.show()
-            self.sl_b.show()
-            self.sl_a.show()
-        else:  # Hex
-            self.sliders_layout.addWidget(self.hex_edit)
-            self.sliders_layout.addWidget(self.sl_a)
-            self.hex_edit.show()
-            self.sl_a.show()
+        rows = (self.sl_h, self.sl_s, self.sl_v) if mode == "HSV" else (self.sl_r, self.sl_g, self.sl_b)
+        for row in (*rows, self.sl_a):
+            self.sliders_layout.addWidget(row)
+            row.show()
 
         self._sync_ui()
 
@@ -706,16 +615,12 @@ class ColorPickerDialog(QDialog):
             return
         self._updating = True
         try:
-            sat_wheel = self.sat_hsl if self.mode == "HSL" else self.sat_hsv
-            self.wheel.set_hsv(self.hue, sat_wheel, min(1.0, self.val))
-            if self.mode == "HSL":
-                self.val_bar.set_val(self.lit, self.hue, self.sat_hsl, mode="HSL")
-            else:
-                self.val_bar.set_val(self.val, self.hue, self.sat_hsv, mode="HSV")
+            self.wheel.set_hsv(self.hue, self.sat_hsv, min(1.0, self.val))
+            self.val_bar.set_val(self.val, self.hue, self.sat_hsv)
 
             self.sl_h.setValue(self.hue / 360.0)
-            self.sl_s.setValue(self.sat_hsl)
-            self.sl_l.setValue(self.lit)
+            self.sl_s.setValue(self.sat_hsv)
+            self.sl_v.setValue(self.val)
 
             self.sl_r.setValue(self.current_color.r)
             self.sl_g.setValue(self.current_color.g)
@@ -727,50 +632,31 @@ class ColorPickerDialog(QDialog):
         finally:
             self._updating = False
 
+    def _set_from_hsv(self):
+        r, g, b = hsv_to_rgb(self.hue, self.sat_hsv, self.val)
+        self.current_color = Color(r, g, b, self.alpha)
+        self._sync_ui()
+        self.colorChanged.emit(self.current_color)
+
     def _on_wheel_changed(self, h: float, s: float):
         if self._updating:
             return
-        self.hue = h
-        if self.mode == "HSL":
-            self.sat_hsl = s
-            r, g, b = hsl_to_rgb(self.hue, self.sat_hsl, self.lit)
-            self.current_color = Color(r, g, b, self.alpha)
-            _, self.sat_hsv, self.val = rgb_to_hsv(r, g, b)
-        else:
-            self.sat_hsv = s
-            r, g, b = hsv_to_rgb(self.hue, self.sat_hsv, self.val)
-            self.current_color = Color(r, g, b, self.alpha)
-            _, self.sat_hsl, self.lit = rgb_to_hsl(r, g, b)
-        self._sync_ui()
-        self.colorChanged.emit(self.current_color)
+        self.hue, self.sat_hsv = h, s
+        self._set_from_hsv()
 
     def _on_val_bar_changed(self, v: float):
         if self._updating:
             return
-        if self.mode == "HSL":
-            self.lit = v
-            r, g, b = hsl_to_rgb(self.hue, self.sat_hsl, self.lit)
-            self.current_color = Color(r, g, b, self.alpha)
-            _, self.sat_hsv, self.val = rgb_to_hsv(r, g, b)
-        else:
-            self.val = v
-            r, g, b = hsv_to_rgb(self.hue, self.sat_hsv, self.val)
-            self.current_color = Color(r, g, b, self.alpha)
-            _, self.sat_hsl, self.lit = rgb_to_hsl(r, g, b)
-        self._sync_ui()
-        self.colorChanged.emit(self.current_color)
+        self.val = v
+        self._set_from_hsv()
 
-    def _on_hsl_changed(self):
+    def _on_hsv_changed(self):
         if self._updating:
             return
         self.hue = (self.sl_h.value() * 360.0) % 360.0
-        self.sat_hsl = self.sl_s.value()
-        self.lit = self.sl_l.value()
-        r, g, b = hsl_to_rgb(self.hue, self.sat_hsl, self.lit)
-        self.current_color = Color(r, g, b, self.alpha)
-        _, self.sat_hsv, self.val = rgb_to_hsv(r, g, b)
-        self._sync_ui()
-        self.colorChanged.emit(self.current_color)
+        self.sat_hsv = self.sl_s.value()
+        self.val = self.sl_v.value()
+        self._set_from_hsv()
 
     def _on_rgb_changed(self):
         if self._updating:
@@ -780,7 +666,6 @@ class ColorPickerDialog(QDialog):
         b = self.sl_b.value()
         self.current_color = Color(r, g, b, self.alpha)
         self.hue, self.sat_hsv, self.val = rgb_to_hsv(r, g, b)
-        _, self.sat_hsl, self.lit = rgb_to_hsl(r, g, b)
         self._sync_ui()
         self.colorChanged.emit(self.current_color)
 
@@ -796,7 +681,6 @@ class ColorPickerDialog(QDialog):
         """Show `color` in every control without emitting colorChanged."""
         self.current_color = color
         self.hue, self.sat_hsv, self.val = rgb_to_hsv(color.r, color.g, color.b)
-        _, self.sat_hsl, self.lit = rgb_to_hsl(color.r, color.g, color.b)
         self.alpha = color.a
         self._sync_ui()
 

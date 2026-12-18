@@ -8,6 +8,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from slip.ui.canvas_tools import CanvasToolController
+from slip.ui.global_colors import GlobalColorsBar
 from slip.ui.icons import render_svg_pixmap
 from slip.ui.theme import COLOR_BORDER, COLOR_HIGHLIGHT, COLOR_HIGHLIGHT_MUTED, COLOR_TEXT_PRIMARY, ICON_BUTTON_STYLE
 
@@ -33,6 +34,7 @@ class ToolOptionsBar(QWidget):
         self._options_by_settings = {}  # ToolSettings -> its options widget (made once)
         self._dividers: list[QFrame] = []
         self._layout.addStretch(1)
+        self._layout.addWidget(GlobalColorsBar(self))  # always at the right end, after the stretch
         controller.changed.connect(self.sync)
         self.sync()
 

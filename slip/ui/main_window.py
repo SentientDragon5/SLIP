@@ -25,6 +25,7 @@ from slip.ui.text_editor import LayerTextEditor
 from slip.ui.status_bar import SlipStatusBar
 from slip.ui.preferences_window import PreferencesWindow
 from slip.core import preferences, project_folder
+from slip.ui.global_colors import global_colors
 from slip.ui.variables_panel import VariablesPanel
 from slip.ui.dock_title_bar import SlipDockTitleBar, DockTabBarFilter, create_dock_context_menu
 from slip.ui.quick_add_palette import QuickAddCommandPalette
@@ -156,8 +157,8 @@ class SlipMainWindow(QMainWindow):
 
     def _update_window_title(self):
         try:
-            doc_name = project_folder.project_name(self.current_project_path) if self.current_project_path else "Untitled"
-            self.setWindowTitle(f"SLIP {__version__} — {doc_name}[*]")
+            doc_name = project_folder.project_name(self.current_project_path) if self.current_project_path else "(Unsaved)"
+            self.setWindowTitle(f"[*] {doc_name} - SLIP {__version__}")  # like Blender: "* (Unsaved) - Blender 4.5.9"
             self.setWindowModified(not self.undo_stack.isClean())
             self._update_export_button_text()
         except RuntimeError:
@@ -774,6 +775,35 @@ class SlipMainWindow(QMainWindow):
     def _popup_add_layer_menu(self):
         self.quick_add_palette.show_palette()
 
+    def show_canvas_context_menu(self, global_pos):
+        """Right-click menu on the canvas; actions that do not apply to the selection are greyed out."""
+        hierarchy = self.layer_hierarchy
+        has_selection = bool(self.layer_tree.selected_layers)
+
+        menu = QMenu(self)
+        menu.addAction("Add Layer...", self._popup_add_layer_menu).setShortcut(QKeySequence("Ctrl+Shift+A"))
+        menu.addSeparator()
+
+        act_cut = menu.addAction("Cut", hierarchy.cut_selection)
+        act_cut.setShortcut(QKeySequence("Ctrl+X"))
+        act_cut.setEnabled(has_selection)
+        act_copy = menu.addAction("Copy", hierarchy.copy_selection)
+        act_copy.setShortcut(QKeySequence("Ctrl+C"))
+        act_copy.setEnabled(has_selection)
+        act_paste = menu.addAction("Paste", hierarchy.paste)
+        act_paste.setShortcut(QKeySequence("Ctrl+V"))
+        act_paste.setEnabled(hierarchy.has_clipboard())
+        act_duplicate = menu.addAction("Duplicate", hierarchy.duplicate_selection)
+        act_duplicate.setShortcut(QKeySequence("Ctrl+D"))
+        act_duplicate.setEnabled(has_selection)
+        menu.addSeparator()
+
+        act_delete = menu.addAction("Delete Layer", hierarchy.delete_layers)
+        act_delete.setShortcut(QKeySequence("Del"))
+        act_delete.setEnabled(has_selection)
+
+        menu.exec(global_pos)
+
     def _resolve_menu(self, path_tuple) -> QMenu:
         curr = self.menuBar()
         for item in path_tuple:
@@ -788,6 +818,8 @@ class SlipMainWindow(QMainWindow):
                 and getattr(layer, "width", 0) > 0
                 and getattr(layer, "height", 0) > 0
             )
+            colors = global_colors()
+            layer.apply_global_colors(colors.color_1, colors.color_2)
             added = self.layer_tree.add_layer(layer)
             self.commit_undo(f"Add {added.name}")
             self.canvas.render_composite(immediate=True)

@@ -198,6 +198,10 @@ class TextLayer(TransformLayer):
         """Style fields filled in from the style are not overrides."""
         return d.keys() - self._filled_from_style
 
+    def apply_global_colors(self, color_1: QColor, color_2: QColor):
+        self.color = color_1
+        self.outline_color = color_2
+
     def field_default(self, name: str):
         if name in _STYLE_SPECS:
             return self._style.get(name, _STYLE_SPECS[name].default)

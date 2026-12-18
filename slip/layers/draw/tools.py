@@ -2,10 +2,10 @@
 SLIP Draw tools: the canvas tools a draw layer offers (DrawLayer.CANVAS_TOOLS).
 
 After Aseprite: B brush, E eraser (E again returns to the previous tool), L line,
-F fill; Shift+click draws a line from the last point, Alt+click picks a color,
-X swaps the colors, [ and ] change the size. The tools share `PaintSettings`
-(brush size, foreground / background colors), whose widgets the tool options
-bar shows. Each finished stroke is one `StrokeCommand` on the document undo
+F fill; Shift+click draws a line from the last point, Alt+click picks Color 1,
+X swaps the global Color 1 and Color 2, [ and ] change the size. The tools share
+`PaintSettings` (brush size; the colors are the global ones, slip.ui.global_colors),
+whose widgets the tool options bar shows. Each finished stroke is one `StrokeCommand` on the document undo
 stack holding the changed tiles before and after.
 """
 
@@ -13,18 +13,18 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainterPath, QPen, QTransform, QUndoCommand
-from PySide6.QtWidgets import QGraphicsItem, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QGraphicsItem, QHBoxLayout, QLabel, QWidget
 
 from slip.layers.draw.pixels import Stroke, flood_mask, line_points, stamp_mask
 from slip.ui.canvas_tools import CanvasTool, ToolSettings
-from slip.ui.field_editors import ColorPickerBox, DraggableSpinBox
-from slip.ui.icons import get_icon
-from slip.ui.theme import COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, ICON_BUTTON_STYLE
+from slip.ui.field_editors import DraggableSpinBox
+from slip.ui.global_colors import global_colors
+from slip.ui.theme import COLOR_TEXT_SECONDARY
 
 MAX_BRUSH_SIZE = 512
 _PICK = ("Alt+LMB", "Pick color")
 _SIZE = ("[ ]", "Size")
-_SWAP = ("X", "Swap colors")
+_SWAP = ("X", "Swap Color 1 and 2")
 
 
 class StrokeCommand(QUndoCommand):
@@ -79,13 +79,11 @@ class BrushCursorItem(QGraphicsItem):
 
 
 class PaintSettings(ToolSettings):
-    """Brush size and colors shared by the draw tools, and the brush cursor."""
+    """Brush size shared by the draw tools, and the brush cursor. They paint in the global Color 1."""
 
     def __init__(self, controller):
         super().__init__(controller)
         self.size = 1
-        self.foreground = QColor(255, 255, 255, 255)  # a new draw layer is transparent; paint opaque white
-        self.background = QColor(0, 0, 0, 255)
         self.last_point = None  # (layer, pixel) where the last stroke ended, for Shift+click lines
         self.cursor = BrushCursorItem()
         controller.canvas.scene().addItem(self.cursor)
@@ -96,21 +94,9 @@ class PaintSettings(ToolSettings):
             self.size = size
             self.changed.emit()
 
-    def set_foreground(self, color: QColor):
-        self.foreground = QColor(color)
-        self.changed.emit()
-
-    def set_background(self, color: QColor):
-        self.background = QColor(color)
-        self.changed.emit()
-
-    def swap_colors(self):
-        self.foreground, self.background = self.background, self.foreground
-        self.changed.emit()
-
     def key(self, key: int) -> bool:
         if key == Qt.Key_X:
-            self.swap_colors()
+            global_colors().swap()
         elif key == Qt.Key_BracketLeft:
             self.set_size(self.size - max(1, self.size // 10))
         elif key == Qt.Key_BracketRight:
@@ -124,7 +110,7 @@ class PaintSettings(ToolSettings):
 
 
 class PaintOptions(QWidget):
-    """Tool options bar widgets for PaintSettings: size, foreground, swap, background."""
+    """Tool options bar widgets for PaintSettings: the brush size."""
 
     def __init__(self, settings: PaintSettings, parent=None):
         super().__init__(parent)
@@ -142,23 +128,6 @@ class PaintOptions(QWidget):
         self.size_field.setToolTip("Brush size in layer pixels ([ and ] on the canvas)")
         self.size_field.valueChanged.connect(settings.set_size)
         layout.addWidget(self.size_field)
-        layout.addSpacing(12)
-        self.foreground_box = ColorPickerBox(settings.foreground)
-        self.foreground_box.setToolTip("Foreground color: brush, line and fill (Alt+click on the canvas picks it)")
-        self.foreground_box.setFixedWidth(84)
-        self.foreground_box.colorChanged.connect(lambda color: settings.set_foreground(color.to_qcolor()))
-        swap = QPushButton()
-        swap.setFixedSize(24, 24)
-        swap.setIcon(get_icon("swap", COLOR_TEXT_PRIMARY, 14))
-        swap.setToolTip("Swap colors (X)")
-        swap.setStyleSheet(ICON_BUTTON_STYLE)
-        swap.clicked.connect(settings.swap_colors)
-        self.background_box = ColorPickerBox(settings.background)
-        self.background_box.setToolTip("Background color")
-        self.background_box.setFixedWidth(84)
-        self.background_box.colorChanged.connect(lambda color: settings.set_background(color.to_qcolor()))
-        for widget in (self.foreground_box, swap, self.background_box):
-            layout.addWidget(widget)
         settings.changed.connect(self.sync)
         self.sync()
 
@@ -167,8 +136,6 @@ class PaintOptions(QWidget):
         self.size_field.blockSignals(True)
         self.size_field.setValue(self.settings.size)
         self.size_field.blockSignals(False)
-        self.foreground_box.set_color(self.settings.foreground, emit_signal=False)
-        self.background_box.set_color(self.settings.background, emit_signal=False)
 
 
 class PaintTool(CanvasTool):
@@ -197,7 +164,7 @@ class PaintTool(CanvasTool):
         return self.settings.size
 
     def paint_color(self) -> QColor | None:
-        return self.settings.foreground
+        return global_colors().color_1
 
     def paint_line(self, start: tuple[int, int], end: tuple[int, int]):
         x0, y0, mask = stamp_mask(line_points(*start, *end), self.settings.size)
@@ -251,7 +218,7 @@ class PaintTool(CanvasTool):
         self.settings.cursor.setVisible(False)
 
     def pick_color(self, scene_pos: QPointF):
-        """Alt+click: the composited color under the mouse becomes the foreground."""
+        """Alt+click: the composited color under the mouse becomes Color 1."""
         canvas = self.controller.canvas
         image = getattr(canvas, "_last_composite_img", None)
         if image is None or image.isNull():
@@ -259,7 +226,7 @@ class PaintTool(CanvasTool):
         x = math.floor(scene_pos.x() + canvas.canvas_width / 2.0)
         y = math.floor(scene_pos.y() + canvas.canvas_height / 2.0)
         if 0 <= x < image.width() and 0 <= y < image.height() and image.pixelColor(x, y).alpha() > 0:
-            self.settings.set_foreground(image.pixelColor(x, y))
+            global_colors().set_color_1(image.pixelColor(x, y))
 
 
 class BrushTool(PaintTool):
@@ -309,7 +276,7 @@ class FillTool(PaintTool):
         frame_w, frame_h = (int(v) for v in layer.frame_size(tree.width, tree.height))
         if 0 <= pixel[0] < frame_w and 0 <= pixel[1] < frame_h:
             mask = flood_mask(layer.pixels.read(0, 0, frame_w, frame_h), *pixel)
-            self.stroke.paint(0, 0, mask, self.settings.foreground)
+            self.stroke.paint(0, 0, mask, global_colors().color_1)
 
     def drag(self, pixel):
         pass

@@ -273,7 +273,7 @@ def _ensure_high_performance_gpu_preference() -> bool:
     """Windows hybrid graphics: route this executable to the high-performance GPU.
 
     ModernGL's standalone context binds to the OS default adapter, which is the
-    integrated GPU on hybrid laptops — shared-memory OOM crashes on large
+    integrated GPU on hybrid laptops: shared-memory OOM crashes on large
     documents follow. The per-executable Windows graphics preference
     ("GpuPreference=2", what Settings > Graphics > High performance writes)
     reroutes the OpenGL driver to the discrete GPU. It applies from the next

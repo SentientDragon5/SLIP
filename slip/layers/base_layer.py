@@ -162,6 +162,9 @@ class BaseLayer(QObject):
         """A new layer named after `preset`, with its values."""
         return cls.from_dict({"name": preset.name, **preset.values})
 
+    def apply_global_colors(self, color_1, color_2):
+        """A layer just added takes the global Color 1 (fills) and Color 2 (outlines), QColors; most layers have neither."""
+
     def set_opacity(self, op: float):
         self.opacity = max(0.0, min(1.0, float(op)))
         self.changed.emit()

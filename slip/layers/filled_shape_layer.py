@@ -36,6 +36,10 @@ class FilledShapeLayer(ProceduralLayer):
         self.border_color = QColor("#000000")
         self.feather = 0.0
 
+    def apply_global_colors(self, color_1: QColor, color_2: QColor):
+        self.color = QColor(color_1)
+        self.border_color = QColor(color_2)
+
     def frame_wrap(self) -> str:
         """Clip draws the shape unclipped: the shape is its own edge, and a feathered
         edge reaches half its width past the frame."""
